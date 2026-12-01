@@ -189,7 +189,7 @@ export default function HomePage() {
       </dl>
 
       <section className="hm-section">
-        <h2>Everything an enrichment analysis needs</h2>
+        <h2>From gene lists to biological insights</h2>
         <p className="hm-sub">From the first gene list to the published figure, in one place.</p>
         <div className="hm-features">
           {FEATURES.map((f) => (

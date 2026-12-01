@@ -8,6 +8,8 @@ export const METHODS: { kind: InputKind; title: string; text: string; needsLists
   { kind: 'volcano', title: 'From a volcano plot', text: 'Upload differential expression results and select the genes you care about.' },
   { kind: 'reduction', title: 'From a 2D plot', text: 'Upload UMAP, t-SNE or PCA coordinates and lasso a cluster.' },
   { kind: 'expression', title: 'From expression data', text: 'Upload a genes × samples matrix: pick co-expressed clusters, lasso a gene map, or compare two groups of samples.' },
+  { kind: 'bench', title: 'Bench Data', text: 'Small lab experiments (qPCR, ELISA, western, viability, reporter, flow cytometry): group the samples, test, plot (bars, dots, box, violin), save the genes.' },
+  { kind: 'textmining', title: 'From text', text: 'Find gene and protein names in an abstract or any free text, or annotate a whole PDF (genes, chemicals, diseases, tissues…).' },
   { kind: 'mirna', title: 'From microRNAs', text: 'Paste microRNAs (e.g. hsa-miR-21-5p) and get the genes they are predicted to target (miRDB).' },
   { kind: 'snps', title: 'From SNPs', text: 'Map dbSNP rsIDs (human) to the genes they affect.' },
   { kind: 'disease', title: 'From a disease', text: 'Genes of a disease: Open Targets scores, DisGeNET, OMIM, Orphanet, ClinVar, GWAS Catalog.' },
@@ -17,8 +19,6 @@ export const METHODS: { kind: InputKind; title: string; text: string; needsLists
   { kind: 'tcga', title: 'From TCGA', text: 'Cancer genes from TCGA (32 cancer types): most mutated, amplified or deleted, co-expressed with a gene, or different between tumour groups; or import a MAF file.' },
   { kind: 'clinvar', title: 'From ClinVar', text: 'A gene, a condition, rsIDs or ClinVar accessions → variants, their clinical significance and genes.' },
   { kind: 'variants', title: 'From variants or GWAS', text: 'Annotate rsIDs, VCF variants or GWAS results (consequence, frequency, ClinVar, traits), then save the affected genes as a list.' },
-  { kind: 'bench', title: 'Bench Data', text: 'Small lab experiments (qPCR, ELISA, western, viability, reporter, flow cytometry): group the samples, test, plot (bars, dots, box, violin), save the genes.' },
-  { kind: 'textmining', title: 'From text', text: 'Find gene and protein names in an abstract or any free text, or annotate a whole PDF (genes, chemicals, diseases, tissues…).' },
   { kind: 'upset', title: 'Combine lists', text: 'Intersections, unique parts and unions of your lists (UpSet plot).', needsLists: 2 },
 ]
 
