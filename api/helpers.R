@@ -115,6 +115,19 @@ db_exec <- function(sql, params = list()) DBI::dbExecute(db(), sql, params = par
 # Per-address counter of new workspaces (shared by /api and /api/v1).
 .flame_ws_creations <- new.env()
 
+# The client address for the rate limits. X-Forwarded-For is set by whoever sends the
+# request, so it is only used when the request comes from the reverse proxy on this
+# machine (or FLAME_TRUST_PROXY=1), and then its last entry, the one the proxy added.
+# Defined here so the route files see it too (plumber.R's router has its own environment).
+client_address <- function(req) {
+  remote <- req$REMOTE_ADDR %||% "local"
+  xff <- req$HTTP_X_FORWARDED_FOR %||% ""
+  trusted <- remote %in% c("127.0.0.1", "::1", "::ffff:127.0.0.1") || identical(Sys.getenv("FLAME_TRUST_PROXY"), "1")
+  if (!trusted || !nzchar(xff)) return(paste0("ip:", remote))
+  hops <- trimws(strsplit(xff, ",")[[1]])
+  paste0("ip:", utils::tail(hops[nzchar(hops)], 1) %||% remote)
+}
+
 create_workspace <- function() {
   id <- new_workspace_id()
   db_exec("INSERT INTO workspaces (id, created, last_seen) VALUES (?, ?, ?)", list(id, now_s(), now_s()))
@@ -133,15 +146,17 @@ require_workspace <- function(req) {
 
 #' A short hash of what the workspace holds (lists, runs, sources, variant
 #' analyses). Saved with each export, so the status can say whether anything
-#' changed since the last save.
+#' changed since the last save. Lists count by content (an edit can keep the length), and
+#' runs by when they were made (a removed run's id comes back for the next run).
 workspace_fingerprint <- function(ws) {
   parts <- c(
     with(db_query("SELECT id, name, ids_json, COALESCE(scores_json, '') AS sc FROM lists WHERE ws = ? ORDER BY id", list(ws)),
-         paste("L", id, name, nchar(ids_json), nchar(sc))),
-    with(db_query("SELECT id, status FROM runs WHERE ws = ? ORDER BY id", list(ws)), paste("R", id, status)),
+         paste("L", id, name, ids_json, sc)),
+    with(db_query("SELECT id, status, created, finished, list_name, params_json FROM runs WHERE ws = ? ORDER BY id", list(ws)),
+         paste("R", id, status, created, finished, list_name, params_json)),
     with(db_query("SELECT id, name FROM sources WHERE ws = ? ORDER BY id", list(ws)), paste("S", id, name)),
-    with(db_query("SELECT id, name, status FROM variant_analyses WHERE ws = ? ORDER BY id", list(ws)), paste("V", id, name, status)),
-    with(db_query("SELECT id, label, status FROM analyses WHERE ws = ? ORDER BY id", list(ws)), paste("A", id, label, status))
+    with(db_query("SELECT id, name, status, created FROM variant_analyses WHERE ws = ? ORDER BY id", list(ws)), paste("V", id, name, status, created)),
+    with(db_query("SELECT id, label, status, created FROM analyses WHERE ws = ? ORDER BY id", list(ws)), paste("A", id, label, status, created))
   )
   substr(sodium::bin2hex(sodium::sha256(charToRaw(enc2utf8(paste(parts, collapse = "\n"))))), 1, 16)
 }
@@ -193,7 +208,8 @@ workspace_status <- function(ws) {
                   runsComplete = cnt(runs, "complete"), runsActive = cnt(runs, c("queued", "running")), runsFailed = cnt(runs, "error"),
                   variantAnalyses = sum(va$n), variantActive = cnt(va, c("queued", "running")),
                   analyses = sum(an$n), analysesActive = cnt(an, "running")),
-    storageBytes = as.numeric(bytes), maxSessionBytes = FLAME_LIMITS$maxSessionBytes
+    storageBytes = as.numeric(bytes), maxSessionBytes = FLAME_LIMITS$maxSessionBytes,
+    fingerprint = fp   # the web app compares it with an undo snapshot's, to tell whether a failed load changed anything
   )
 }
 
@@ -395,14 +411,32 @@ body_of <- function(req) {
 
 RESULT_COLUMNS <- c("Source", "Term_ID", "Function", "P-value", "-log10Pvalue", "Term Size",
                     "Query size", "Intersection Size", "Gene Ratio", "Term Coverage %",
-                    "Fold Enrichment", "Positive Hits", "Term_ID_noLinks", "link")
+                    "Fold Enrichment", "Positive Hits", "Term_ID_noLinks", "link", "NES", "ES")
+.NUMERIC_RESULT_COLUMNS <- c("P-value", "-log10Pvalue", "Term Size", "Query size", "Intersection Size",
+                             "Gene Ratio", "Term Coverage %", "Fold Enrichment", "NES", "ES")
 
 run_output_to_json <- function(out) {
   if (is.null(out)) return(NULL)
   list(results = out$results, conversionTable = out$conversionTable,
        parameters = out$parameters, backgroundSize = out$backgroundSize,
        noHitAnalytes = as.list(out$noHitAnalytes %||% character(0)),
-       messages = as.list(out$messages %||% character(0)))
+       messages = as.list(out$messages %||% character(0)),
+       # GSEA: the ranking the enrichment plot is drawn from (I() keeps one-item vectors as arrays).
+       gseaRanking = if (!is.null(rk <- out$gseaRanking)) list(
+         scoreType = rk$scoreType, scores = I(as.numeric(rk$scores)), genes = I(as.character(rk$genes)),
+         symbols = I(as.character(rk$symbols)), sets = lapply(rk$sets, function(s) I(as.character(s)))))
+}
+
+#' A GSEA ranking read back from a session file, or NULL if it does not hold together
+.ranking_from_json <- function(x) {
+  if (!is.list(x)) return(NULL)
+  scores <- suppressWarnings(as.numeric(unlist(x$scores)))
+  genes <- as.character(unlist(x$genes)); symbols <- as.character(unlist(x$symbols))
+  sets <- x$sets
+  if (!length(scores) || !all(is.finite(scores)) || length(genes) != length(scores) || length(symbols) != length(scores)) return(NULL)
+  if (!is.list(sets) || (length(sets) && (is.null(names(sets)) || any(!nzchar(names(sets)))))) return(NULL)
+  list(genes = genes, scores = scores, symbols = symbols,
+       sets = lapply(sets, function(s) as.character(unlist(s))), scoreType = as.character(unlist(x$scoreType))[1])
 }
 
 #' Rebuild a run output from JSON, keeping only known columns with safe types
@@ -421,12 +455,8 @@ run_output_from_json <- function(x) {
     res <- as.data.frame(res, stringsAsFactors = FALSE, check.names = FALSE)
     if (!all(c("Source", "Term_ID", "Function", "P-value") %in% names(res))) stop("bad results")
     res <- res[, intersect(RESULT_COLUMNS, names(res)), drop = FALSE]
-    for (col in c("P-value", "-log10Pvalue", "Term Size", "Query size", "Intersection Size",
-                  "Gene Ratio", "Term Coverage %", "Fold Enrichment")) {
-      if (col %in% names(res)) res[[col]] <- suppressWarnings(as.numeric(res[[col]]))
-    }
-    for (col in setdiff(names(res), c("P-value", "-log10Pvalue", "Term Size", "Query size",
-                                      "Intersection Size", "Gene Ratio", "Term Coverage %", "Fold Enrichment"))) {
+    for (col in intersect(.NUMERIC_RESULT_COLUMNS, names(res))) res[[col]] <- suppressWarnings(as.numeric(res[[col]]))
+    for (col in setdiff(names(res), .NUMERIC_RESULT_COLUMNS)) {
       res[[col]] <- as.character(res[[col]])
     }
     res$Function <- gsub("<[^>]*>", "", res$Function)
@@ -445,7 +475,8 @@ run_output_from_json <- function(x) {
        results = res, parameters = x$parameters, conversionTable = ct,
        backgroundSize = if (length(bg) == 1 && is.finite(bg)) bg else NULL,
        noHitAnalytes = as.character(unlist(x$noHitAnalytes)),
-       messages = as.character(unlist(x$messages)))
+       messages = as.character(unlist(x$messages)),
+       gseaRanking = .ranking_from_json(x$gseaRanking))
 }
 
 next_run_ids <- function(ws, toolKey, toolId) {
@@ -454,18 +485,23 @@ next_run_ids <- function(ws, toolKey, toolId) {
   list(seq = as.integer(seq), display = as.integer(display), id = paste0(toolKey, "_", seq))
 }
 
-import_completed_run <- function(ws, r, out) {
+#' `listMap`: lists loaded in the same import, by "id:<file id>" and "name:<file name>", each
+#' list(id, name) of the list it became (its name may have changed to stay unique).
+import_completed_run <- function(ws, r, out, listMap = NULL) {
   toolId <- as.character(r$tool %||% "Imported")[1]
   key <- gsub("[^a-z0-9]", "", tolower(as.character(r$toolKey %||% toolId)[1]))
   if (!nzchar(key)) key <- "run"
   ids <- next_run_ids(ws, key, toolId)
   taxid <- suppressWarnings(as.integer(r$organismTaxId)); if (is.na(taxid)) taxid <- 9606L
-  db_exec("INSERT INTO runs (id, ws, seq, display, tool, paradigm, list_name, bg_list_name, taxid, params_json,
+  lst <- listMap[[paste0("id:", as.character(r$listId %||% "")[1])]] %||% listMap[[paste0("name:", as.character(r$listName %||% "")[1])]]
+  bg <- if (is.null(r$backgroundList)) NA else as.character(r$backgroundList)[1]
+  if (!is.na(bg)) bg <- listMap[[paste0("name:", bg)]]$name %||% bg
+  db_exec("INSERT INTO runs (id, ws, seq, display, tool, paradigm, list_id, list_name, bg_list_name, taxid, params_json,
            status, result_count, result_blob, messages_json, created, finished)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?, ?)",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?, ?)",
           list(ids$id, ws, ids$seq, ids$display, toolId, as.character(r$paradigm %||% "ORA")[1],
-               substr(as.character(r$listName %||% "imported")[1], 1, 80),
-               if (is.null(r$backgroundList)) NA else as.character(r$backgroundList)[1],
+               if (is.null(lst)) NA_character_ else lst$id,
+               lst$name %||% substr(as.character(r$listName %||% "imported")[1], 1, 80), bg,
                taxid, to_json(out$parameters %||% list()), as.integer(out$resultCount),
                list(serialize(out, NULL)), to_json(as.list(out$messages)), now_s(), now_s()))
   ids$id

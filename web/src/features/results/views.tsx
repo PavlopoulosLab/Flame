@@ -55,12 +55,12 @@ const label = (t: Term, s: ViewSettings, max = 55) => {
 /** Per-term axis labels, unique within a chart: Plotly merges equal category labels into one row
  *  (e.g. two long names that truncate alike), which breaks the ordering. Repeats get invisible suffixes.
  *  A term listed twice (up and down in a mirrored plot) keeps one row. */
-const axisLabels = (terms: Term[], s: ViewSettings) => {
+const axisLabels = (terms: Term[], s: ViewSettings, max = 55) => {
   const seen = new Map<string, number>()
   const out = new Map<string, string>()
   terms.forEach((t) => {
     if (out.has(t.id)) return
-    const base = label(t, s), n = seen.get(base) ?? 0
+    const base = label(t, s, max), n = seen.get(base) ?? 0
     seen.set(base, n + 1)
     out.set(t.id, base + '\u200b'.repeat(n))
   })
@@ -267,45 +267,50 @@ export function ScatterView({ data, config, selected, onSelect, plotRef, exportN
     layout={{ xaxis: { title: { text: '−log10 p-value' } }, yaxis: { title: { text: 'Term coverage (%)' } }, legend: { orientation: 'h', y: -0.2 }, showlegend: new Set(data.terms.map((t) => t.source)).size > 1 }} />
 }
 
-/** Heatmaps: T×G presence, T×T similarity %, G×G shared terms. */
+/** Heatmaps: T×G presence, T×T similarity %, G×G shared terms. Term axes use unique labels: Plotly merges equal
+ *  labels (same name in two sources, or names that truncate alike), so one term's row would hide another's. */
+export function heatmapTraces(data: ViewData, settings: ViewSettings, cb: ReturnType<typeof usePaletteMode>) {
+  const cells = data.cells ?? []
+  const lab = axisLabels(data.terms, settings, 40)
+  if (data.view === 'heatmap-tg') {
+    const termIds = data.terms.map((t) => t.id)
+    const genes = [...new Set(cells.map((c) => String(c.gene)))].sort()
+    const has = new Set(cells.map((c) => `${c.term}|${c.gene}`))
+    const rowsAreTerms = settings.orientation !== 'genes-rows'
+    const rows = rowsAreTerms ? termIds : genes
+    const cols = rowsAreTerms ? genes : termIds
+    const name = (id: string) => lab.get(id) ?? id
+    return [{
+      type: 'heatmap' as const, x: cols.map(name), y: rows.map(name), showscale: false,
+      z: rows.map((r) => cols.map((c) => (has.has(rowsAreTerms ? `${r}|${c}` : `${c}|${r}`) ? 1 : 0))),
+      customdata: rows.map((r) => cols.map((c) => (rowsAreTerms ? r : c))) as unknown as string[],
+      colorscale: [[0, 'rgba(0,0,0,0.03)'], [1, cb === 'flame' ? '#f97316' : categoricalColor(cb, 'x', ['x'])]] as never, hovertemplate: '%{y} · %{x}<extra></extra>', xgap: 1, ygap: 1,
+    }]
+  }
+  if (data.view === 'heatmap-tt') {
+    const ids = data.terms.map((t) => t.id)
+    const sim = new Map(cells.map((c) => [`${c.source}|${c.target}`, Number(c.similarity)]))
+    const names = ids.map((id) => lab.get(id)!)
+    return [{
+      type: 'heatmap' as const, x: names, y: names, z: ids.map((a) => ids.map((b) => sim.get(`${a}|${b}`) ?? 0)),
+      customdata: ids.map((a) => ids.map((b) => `${a},${b}`)) as unknown as string[],
+      colorscale: settings.heatScale ?? sequentialScale(cb, 'YlOrRd'), reversescale: reverseScale(settings.heatScale ?? sequentialScale(cb, 'YlOrRd')), colorbar: { title: { text: 'Similarity %' }, thickness: 12 }, hovertemplate: '%{y}<br>%{x}<br>%{z}% shared genes<extra></extra>',
+    }]
+  }
+  const genes = [...new Set(cells.map((c) => String(c.source)))].sort()
+  const shared = new Map(cells.map((c) => [`${c.source}|${c.target}`, Number(c.shared)]))
+  return [{
+    type: 'heatmap' as const, x: genes, y: genes, z: genes.map((a) => genes.map((b) => shared.get(`${a}|${b}`) ?? 0)),
+    customdata: genes.map((a) => genes.map((b) => `gene:${a},gene:${b}`)) as unknown as string[],
+    colorscale: settings.heatScale ?? sequentialScale(cb, 'Blues'), reversescale: reverseScale(settings.heatScale ?? sequentialScale(cb, 'Blues')), colorbar: { title: { text: 'Shared terms' }, thickness: 12 }, hovertemplate: '%{y} · %{x}<br>%{z} shared terms<extra></extra>',
+  }]
+}
+
 export function HeatmapView({ data, settings, onSelect, plotRef, exportName, title }: ViewProps) {
   const cb = usePaletteMode()
   const termById = new Map(data.terms.map((t) => [t.id, t]))
   const cells = data.cells ?? []
-  const plot = useMemo(() => {
-    if (data.view === 'heatmap-tg') {
-      const termIds = data.terms.map((t) => t.id)
-      const genes = [...new Set(cells.map((c) => String(c.gene)))].sort()
-      const has = new Set(cells.map((c) => `${c.term}|${c.gene}`))
-      const rowsAreTerms = settings.orientation !== 'genes-rows'
-      const rows = rowsAreTerms ? termIds : genes
-      const cols = rowsAreTerms ? genes : termIds
-      const name = (id: string) => (termById.has(id) ? label(termById.get(id)!, settings, 40) : id)
-      return [{
-        type: 'heatmap' as const, x: cols.map(name), y: rows.map(name), showscale: false,
-        z: rows.map((r) => cols.map((c) => (has.has(rowsAreTerms ? `${r}|${c}` : `${c}|${r}`) ? 1 : 0))),
-        customdata: rows.map((r) => cols.map((c) => (rowsAreTerms ? r : c))) as unknown as string[],
-        colorscale: [[0, 'rgba(0,0,0,0.03)'], [1, cb === 'flame' ? '#f97316' : categoricalColor(cb, 'x', ['x'])]] as never, hovertemplate: '%{y} · %{x}<extra></extra>', xgap: 1, ygap: 1,
-      }]
-    }
-    if (data.view === 'heatmap-tt') {
-      const ids = data.terms.map((t) => t.id)
-      const sim = new Map(cells.map((c) => [`${c.source}|${c.target}`, Number(c.similarity)]))
-      const names = ids.map((id) => label(termById.get(id)!, settings, 40))
-      return [{
-        type: 'heatmap' as const, x: names, y: names, z: ids.map((a) => ids.map((b) => sim.get(`${a}|${b}`) ?? 0)),
-        customdata: ids.map((a) => ids.map((b) => `${a},${b}`)) as unknown as string[],
-        colorscale: settings.heatScale ?? sequentialScale(cb, 'YlOrRd'), reversescale: reverseScale(settings.heatScale ?? sequentialScale(cb, 'YlOrRd')), colorbar: { title: { text: 'Similarity %' }, thickness: 12 }, hovertemplate: '%{y}<br>%{x}<br>%{z}% shared genes<extra></extra>',
-      }]
-    }
-    const genes = [...new Set(cells.map((c) => String(c.source)))].sort()
-    const shared = new Map(cells.map((c) => [`${c.source}|${c.target}`, Number(c.shared)]))
-    return [{
-      type: 'heatmap' as const, x: genes, y: genes, z: genes.map((a) => genes.map((b) => shared.get(`${a}|${b}`) ?? 0)),
-      customdata: genes.map((a) => genes.map((b) => `gene:${a},gene:${b}`)) as unknown as string[],
-      colorscale: settings.heatScale ?? sequentialScale(cb, 'Blues'), reversescale: reverseScale(settings.heatScale ?? sequentialScale(cb, 'Blues')), colorbar: { title: { text: 'Shared terms' }, thickness: 12 }, hovertemplate: '%{y} · %{x}<br>%{z} shared terms<extra></extra>',
-    }]
-  }, [data.view, cells, data.terms, settings, termById, cb])
+  const plot = useMemo(() => heatmapTraces(data, settings, cb), [data, settings, cb])
   const n = data.view === 'heatmap-gg' ? new Set(cells.map((c) => c.source)).size : data.terms.length
   // Cell clicks: customdata holds term ids, "a,b" term pairs, or "gene:A,gene:B" gene pairs.
   const resolve = (keys: string[], additive: boolean) => {
@@ -338,20 +343,25 @@ export function NetworkView({ data, config, settings, selected, onSelect, networ
   })), [net, settings.labels, config, colorOf, cb])
   const edges = useMemo(() => (net?.edges ?? []).map((e) => ({ id: e.id, from: e.from, to: e.to, width: e.width, value: Number(e.weight) || 1,
     title: data.view === 'network-tt' ? `${e.weight}% similar` : data.view === 'network-gg' ? `${e.weight} shared terms` : undefined })), [net, data.view])
-  const termIds = new Set(data.terms.map((t) => t.id))
   const selectedNodes = [...selected].filter((id) => nodes.some((n) => n.id === id))
   if (!net || !net.nodes.length) {
     return <p className="muted">No edges pass the current cut-off. Lower the {data.view === 'network-tt' ? 'similarity' : 'shared-terms'} threshold or show more terms.</p>
   }
   return (
     <NetworkGraph title={title} exportName={exportName} nodes={nodes} edges={edges} selected={selectedNodes} handleRef={networkRef} height={600} style={networkStyle}
-      onSelect={(ids, add) => {
-        const terms = ids.filter((id) => termIds.has(id))
-        const genes = ids.filter((id) => !termIds.has(id))
-        const viaGenes = data.terms.filter((t) => genes.some((g) => splitGenes(t.genes).includes(g))).map((t) => t.id)
-        onSelect([...new Set([...terms, ...viaGenes])], add)
-      }} />
+      onSelect={(ids, add) => onSelect(networkSelection(data, ids), add)} />
   )
+}
+
+/** Terms picked in a network: term nodes as they are, gene nodes as the terms that contain the gene. A gene node's id
+ *  can carry a "gene:" prefix (a gene named like a term), so genes are matched by their label. */
+export function networkSelection(data: ViewData, ids: string[]): string[] {
+  const termIds = new Set(data.terms.map((t) => t.id))
+  const labelOf = new Map((data.network?.nodes ?? []).map((n) => [n.id, n.label]))
+  const terms = ids.filter((id) => termIds.has(id))
+  const genes = ids.filter((id) => !termIds.has(id)).map((id) => labelOf.get(id) ?? id)
+  const viaGenes = data.terms.filter((t) => genes.some((g) => splitGenes(t.genes).includes(g))).map((t) => t.id)
+  return [...new Set([...terms, ...viaGenes])]
 }
 
 /** The genes of a term: the first few, expandable to the full list (as in Flame 2.0) and collapsible again. */

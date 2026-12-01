@@ -14,6 +14,8 @@ services:
         # as "/" unless you're putting Flame behind a reverse-proxy subpath.
         FLAME_BASE_PATH: "${FLAME_BASE_PATH:-/}"
     image: pavlopouloslab/flame:3.0
+    # With FLAME_TRUST_PROXY=1, publish the port to the proxy only ("127.0.0.1:${FLAME_HTTP_PORT:-8000}:..."),
+    # so clients cannot reach the container directly and fake X-Forwarded-For.
     ports:
       - "${FLAME_HTTP_PORT:-8000}:${FLAME_PORT:-8000}"
     volumes:
@@ -27,6 +29,16 @@ services:
       FLAME_MAX_LISTS: "${FLAME_MAX_LISTS:-10}"
       FLAME_WORKSPACE_LIMIT: "${FLAME_WORKSPACE_LIMIT:-30}"
       FLAME_RATE_LIMIT: "${FLAME_RATE_LIMIT:-600}"
+      # Behind a reverse proxy set this to 1: the container never sees a loopback address, so
+      # without it every user shares the proxy's address, one rate limit and one limit on new
+      # workspaces (FLAME_WORKSPACE_LIMIT per hour, after which new visitors are turned away).
+      FLAME_TRUST_PROXY: "${FLAME_TRUST_PROXY:-}"
+      FLAME_FETCH_WORKERS: "${FLAME_FETCH_WORKERS:-2}"
+      FLAME_MAX_SESSION_MB: "${FLAME_MAX_SESSION_MB:-25}"
+      FLAME_MAX_EXPRESSION_MB: "${FLAME_MAX_EXPRESSION_MB:-20}"
+      FLAME_MAX_IDS: "${FLAME_MAX_IDS:-20000}"
+      FLAME_MAX_RANKED_IDS: "${FLAME_MAX_RANKED_IDS:-60000}"
+      FLAME_KEGG_CACHE_DAYS: "${FLAME_KEGG_CACHE_DAYS:-7}"
       FLAME_PUBLIC_URL: "${FLAME_PUBLIC_URL:-}"   # used in links and emails
       FLAME_NCBI_API_KEY: "${FLAME_NCBI_API_KEY:-}"   # PubMed / dbSNP inputs: 10 instead of 3 requests/s
       FLAME_SMTP_URL: "${FLAME_SMTP_URL:-}"

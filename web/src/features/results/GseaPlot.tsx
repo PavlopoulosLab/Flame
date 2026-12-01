@@ -11,14 +11,17 @@ type PlotData = Partial<Plotly.PlotData>[]
 /** Ranked-score band under the barcode: red = top of the ranking, blue = bottom (as in the GSEA desktop plot). */
 const BAND: [number, string][] = [[0, '#2166ac'], [0.5, '#f7f7f7'], [1, '#b2182b']]
 
+/** Terms to plot: the selected terms of the whole run (a term selected in another view may lie outside
+ *  this tab's top N), else the first terms shown. At most 12. */
+export const gseaPlotTerms = (terms: Term[], chosen: Term[]) => (chosen.length ? chosen : terms).slice(0, 12)
+
 /**
  * Classic GSEA enrichment plots, one standalone figure per term: the running enrichment score
  * with its peak, a barcode of where the set's genes sit in the ranking, and the ranked scores.
  */
-export function GseaPlots({ runId, terms, selected, exportName }: { runId: string; terms: Term[]; selected: Set<string>; exportName: string }) {
+export function GseaPlots({ runId, terms, chosen, exportName }: { runId: string; terms: Term[]; chosen: Term[]; exportName: string }) {
   const ws = getWorkspaceId()!
-  const chosen = terms.filter((t) => selected.has(t.id))
-  const shown = (chosen.length ? chosen : terms).slice(0, 12)
+  const shown = gseaPlotTerms(terms, chosen)
   const ids = shown.map((t) => t.id)
   const q = useQuery({
     queryKey: ['gsea-plot', ws, runId, ids],

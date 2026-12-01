@@ -24,8 +24,12 @@ describe('Bench Data export', () => {
     expect(c.rows[0]).toMatchObject({ target: 'FKBP5', comparison: 'Dex vs Control', fold: 11, p: 0.00012, stat: 't = 18.2, df = 4' })
     expect(c.rows[0].lo).toBeCloseTo(2 ** 3.1)                                                        // CI back on the fold-change scale
     const d = tables[1].rows.find((r) => r.target === 'FKBP5' && r.group === 'Dex')!
-    expect(d).toMatchObject({ n: 3, mean: 11, sd: 1, median: 11, min: 10, max: 12 })
-    expect(d.cihi as number).toBeCloseTo(11 + 4.303 / Math.sqrt(3))                                    // t(0.975, 2)
+    // a log scale: geometric mean, log2 SD, and the CI back-transformed from log2
+    expect(d).toMatchObject({ n: 3, median: 11, min: 10, max: 12 })
+    const l = [10, 11, 12].map(Math.log2), m = l.reduce((a, b) => a + b) / 3, sd = Math.sqrt(l.reduce((a, b) => a + (b - m) ** 2, 0) / 2)
+    expect(d.mean as number).toBeCloseTo(Math.cbrt(10 * 11 * 12))
+    expect(d.sd as number).toBeCloseTo(sd)
+    expect(d.cihi as number).toBeCloseTo(2 ** (m + 4.303 * sd / Math.sqrt(3)))                         // t(0.975, 2)
   })
   it('CSV quotes commas and quotes; TSV keeps one line per row', () => {
     const csv = delimited(tables[0], ',')

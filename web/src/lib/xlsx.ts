@@ -43,7 +43,8 @@ function sheetXml(sheet: Sheet) {
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
     '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
-    `<cols>${width.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` +
+    // Excel rejects an empty <cols> element, so a sheet with no columns has none.
+    (width.length ? `<cols>${width.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : '') +
     `<sheetData>${head}${body}</sheetData>` +
     (cols.length ? `<autoFilter ref="A1:${colName(cols.length - 1)}${sheet.rows.length + 1}"/>` : '') +
     '</worksheet>'

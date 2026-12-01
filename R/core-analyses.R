@@ -57,11 +57,13 @@ drug_connectivity <- function(up, down = character(0), kind = c("chemical", "cri
          genesMimic = as.list(unique(c(strsplit(uu$genes %||% "", ",")[[1]], strsplit(dd$genes %||% "", ",")[[1]]))),
          genesReverse = as.list(unique(c(strsplit(ud$genes %||% "", ",")[[1]], strsplit(du$genes %||% "", ",")[[1]]))))
   })
-  ord <- function(key) utils::head(rows[order(-vapply(rows, `[[`, 0, key))], top)
+  # List an agent only when at least one direction reaches adjusted p < 0.05 (Enrichr returns every overlap).
+  sig <- function(...) min(c(..., 1)) < 0.05
+  ord <- function(key, keep) utils::head(Filter(keep, rows[order(-vapply(rows, `[[`, 0, key))]), top)
   list(kind = kind, library = lib, upCount = length(up), downCount = length(down),
-       mimic = Filter(function(r) r$mimic > 0, ord("mimic")), reverse = Filter(function(r) r$reverse > 0, ord("reverse")),
+       mimic = ord("mimic", function(r) sig(r$upInUp, r$downInDown)), reverse = ord("reverse", function(r) sig(r$upInDown, r$downInUp)),
        citation = "LINCS L1000 consensus signatures (Subramanian et al. 2017, Cell 171:1437) via Enrichr (Kuleshov et al. 2016, Nucleic Acids Res 44:W90).",
-       note = "Score = −log10 adjusted p of the up genes plus −log10 adjusted p of the down genes in the matching signature direction. Reverse = candidates that may counteract the response; mimic = perturbations that produce a similar response.")
+       note = "Score = −log10 adjusted p of the up genes plus −log10 adjusted p of the down genes in the matching signature direction. Reverse = candidates that may counteract the response; mimic = perturbations that produce a similar response. Only perturbations with an adjusted p below 0.05 in at least one direction are listed.")
 }
 
 #' Split the STRING network of a list into modules (Louvain) and enrich each module.
@@ -109,9 +111,10 @@ ppi_modules <- function(ids, taxid, score = 700L, sources = c("GO:BP", "KEGG", "
 
 #' Robustness of an enrichment: bootstrap stability of each significant term and
 #' a random-list control, using MSigDB gene sets locally (fast hypergeometric test).
-enrichment_robustness <- function(ids, taxid, sources = c("GO:BP", "KEGG", "REAC"), nBoot = 50L, nRandom = 50L, fraction = 0.8, fdr = 0.05) {
+enrichment_robustness <- function(ids, taxid, sources = c("GO:BP", "REAC"), nBoot = 50L, nRandom = 50L, fraction = 0.8, fdr = 0.05) {
   flame_progress(0.05, "Loading gene sets")
-  sets <- msigdb_sets(taxid, sources)
+  sets <- msigdb_sets(taxid, sources)   # MSigDB has no current KEGG sets: KEGG is not tested
+  used <- intersect(sources, unique(sets$source))
   byTerm <- lapply(split(toupper(sets$symbol), sets$term), unique)
   byTerm <- byTerm[lengths(byTerm) >= 5 & lengths(byTerm) <= 2000]   # same limits as Flame's clusterProfiler ORA
   names_ <- sets$name[match(names(byTerm), sets$term)]; src <- sets$source[match(names(byTerm), sets$term)]
@@ -138,22 +141,30 @@ enrichment_robustness <- function(ids, taxid, sources = c("GO:BP", "KEGG", "REAC
   thresholds <- lapply(c(0.001, 0.01, 0.05, 0.1, 0.25), function(t) list(fdr = t, terms = sum(obs <= t)))
   list(query = length(query), universe = length(universe), sets = length(byTerm), significant = length(sig),
        randomSignificant = as.list(colSums(rnd)), medianRandom = stats::median(colSums(rnd)),
-       stable = sum(stab[sig] >= 0.8), terms = unname(utils::head(terms, 300)), thresholds = thresholds, nBoot = nBoot, nRandom = nRandom,
-       method = sprintf("Hypergeometric test with Benjamini–Hochberg (FDR < %.2f) on MSigDB sets of %s. Stability = share of %d subsamples (%.0f%% of the genes) in which a term stays significant. Random rate = share of %d random lists of the same size in which it is significant.",
-                        fdr, paste(sources, collapse = ", "), nBoot, fraction * 100, nRandom))
+       stable = sum(stab[sig] >= 0.8), terms = unname(terms),   # every significant term (about 2 MB for 2,000 genes and six collections)
+       thresholds = thresholds, nBoot = nBoot, nRandom = nRandom,
+       method = paste0(sprintf("Hypergeometric test with Benjamini–Hochberg (FDR < %.2f) on MSigDB sets of %s. Stability = share of %d subsamples (%.0f%% of the genes) in which a term stays significant. Random rate = share of %d random lists of the same size in which it is significant.",
+                        fdr, paste(used, collapse = ", "), nBoot, fraction * 100, nRandom),
+                if ("KEGG" %in% setdiff(sources, used)) " KEGG was not tested: MSigDB has no current KEGG pathway sets." else ""),
+       sources = as.list(used))
 }
 
 #' ssGSEA (Barbie et al. 2009): per-sample enrichment score of each gene set.
+#' The score is the sum of the running sums, so it has a closed form: with gene k at position p_k of the
+#' sample's ranking and weight w_k = N - p_k + 1, ES = sum_set(r w) / sum_set(r) - (N(N+1)/2 - sum_set(w)) / (N - n).
+#' All sets and samples are then a few sparse matrix products instead of a loop over every set and gene.
 .ssgsea <- function(m, sets, alpha = 0.25) {
-  sapply(seq_len(ncol(m)), function(j) {
-    x <- m[, j]; o <- order(x, decreasing = TRUE); g <- rownames(m)[o]; r <- abs(rank(x)[o])^alpha
-    vapply(sets, function(s) {
-      hit <- g %in% s; nh <- sum(hit)
-      if (nh < 3 || nh == length(g)) return(NA_real_)
-      ph <- cumsum(hit * r) / sum(r[hit]); pm <- cumsum(!hit) / (length(g) - nh)
-      sum(ph - pm)
-    }, 0)
-  })
+  N <- nrow(m)
+  hit <- lapply(sets, function(s) which(rownames(m) %in% s))
+  S <- Matrix::sparseMatrix(i = rep(seq_along(hit), lengths(hit)), j = unlist(hit, use.names = FALSE), x = 1, dims = c(length(sets), N))
+  nh <- lengths(hit)
+  R <- apply(m, 2, function(x) abs(rank(x))^alpha)                        # weight of each gene (row order)
+  W <- apply(m, 2, function(x) { p <- integer(N); p[order(x, decreasing = TRUE)] <- seq_len(N); N - p + 1 })
+  R <- matrix(R, N); W <- matrix(W, N)
+  es <- as.matrix(S %*% (R * W)) / as.matrix(S %*% R) - (N * (N + 1) / 2 - as.matrix(S %*% W)) / (N - nh)
+  es[nh < 3 | nh == N, ] <- NA_real_
+  dimnames(es) <- list(names(sets), NULL)
+  es
 }
 
 #' Pathway activity per sample from an expression matrix (list from parse_expression_matrix).

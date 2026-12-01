@@ -16,14 +16,19 @@ COMPARISON_SORTS <- c("Consensus", "Agreement", "Best rank", "-log10Pvalue", "Fo
 
 #' Tools write the same KEGG pathway as "hsa05210", "map05210", "ko05210" or
 #' "KEGG:05210". For matching terms across runs, KEGG rows use the
-#' organism-neutral reference ID ("map05210"); other sources are unchanged.
+#' organism-neutral reference ID ("map05210"). Reactome IDs that STRING stored without
+#' the "R-" prefix ("MMU-1640170") get it back. Other sources are unchanged.
 canonical_kegg_ids <- function(results) {
   if (!is.data.frame(results) || nrow(results) == 0 || !"Source" %in% names(results)) return(results)
   kegg <- grepl("KEGG", as.character(results$Source), ignore.case = TRUE)
-  if (!any(kegg)) return(results)
+  reac <- as.character(results$Source) %in% "REAC"
+  if (!any(kegg) && !any(reac)) return(results)
   canon <- function(x) sub("^(?:KEGG:|path:)?(?:[a-z]{2,4})?(\\d{5})$", "map\\1", trimws(as.character(x)), perl = TRUE)
-  for (col in intersect(c("Term_ID_noLinks", "Term_ID"), names(results)))
+  reacCanon <- function(x) sub("^([A-Z]{3}-[0-9]+)$", "R-\\1", trimws(as.character(x)))
+  for (col in intersect(c("Term_ID_noLinks", "Term_ID"), names(results))) {
     results[[col]][kegg] <- canon(results[[col]][kegg])
+    results[[col]][reac] <- reacCanon(results[[col]][reac])
+  }
   results
 }
 
@@ -119,6 +124,22 @@ cmp_comb_pvalue <- function(cs, data, activeRunIds) {
     if (length(pvals) == 1) return(pvals[1])
     stats::pchisq(-2 * sum(log(pvals)), df = 2 * length(pvals), lower.tail = FALSE)
   }, numeric(1), USE.NAMES = FALSE)
+}
+
+#' Genes of each term over the active runs that found it: shared by all of them, and found by any.
+#' Same as Intersection_Hits / Union_Hits, but without the runs that are switched off.
+cmp_active_genes <- function(cs, data, activeRunIds) {
+  perRun <- cs$getPerRunData()
+  if (is.null(perRun) || length(perRun) == 0) {
+    shared <- as.character(data$Intersection_Hits); all <- as.character(data$Union_Hits)
+  } else {
+    gl <- lapply(as.character(data$Term_ID_noLinks), function(t)
+      Filter(Negate(is.null), lapply(activeRunIds, function(r) { e <- perRun[[t]][[r]]; if (isTRUE(e$found)) as.character(e$genes) })))
+    shared <- vapply(gl, function(g) if (length(g)) paste(Reduce(intersect, g), collapse = ", ") else "", character(1))
+    all <- vapply(gl, function(g) paste(Reduce(union, g), collapse = ", "), character(1))
+  }
+  n <- function(s) vapply(strsplit(s %||% character(0), ",\\s*"), function(x) sum(nzchar(trimws(x))), integer(1))
+  list(shared = shared, all = all, sharedCount = n(shared), allCount = n(all))
 }
 
 # ---- Consensus ranking (Robust Rank Aggregation) ----------------------------
@@ -287,7 +308,12 @@ comparison_view <- function(cs, view, filters = list(), top = 20L,
     terms <- .comparison_terms(filtered, cs$getRunMembership())
     # Per-run detail for the comparison table: which run found the term, its p-value and gene count.
     perRun <- cs$getPerRunData()
+    # Combined p and genes over the active runs, like the agreement (not over runs switched off).
+    cp <- cmp_comb_pvalue(cs, filtered, active); gs <- cmp_active_genes(cs, filtered, active)
     for (i in seq_along(terms)) {
+      terms[[i]]$combPvalue <- if (is.finite(cp[i])) cp[i] else NULL
+      terms[[i]]$intersectionHits <- gs$shared[i]; terms[[i]]$unionHits <- gs$all[i]
+      terms[[i]]$intersectionCount <- gs$sharedCount[i]; terms[[i]]$unionCount <- gs$allCount[i]
       e <- perRun[[terms[[i]]$id]]
       terms[[i]]$byRun <- lapply(stats::setNames(active, active), function(r) {
         x <- e[[r]]
@@ -315,11 +341,12 @@ comparison_view <- function(cs, view, filters = list(), top = 20L,
   if (view == "bubble") return(c(meta, list(shownCount = length(terms), terms = terms)))
 
   # Heatmap: −log10(p) per (term, run); NULL where the run did not find the term.
+  # p = 0 is the strongest evidence: clamp it like comparison_statistics, do not leave the cell blank.
   perRun <- cs$getPerRunData()
   cells <- list()
   for (t in terms) for (rid in active) {
     e <- perRun[[t$id]][[rid]]
-    v <- if (!is.null(e) && isTRUE(e$found) && is.finite(e$pvalue) && e$pvalue > 0) -log10(e$pvalue) else NULL
+    v <- if (!is.null(e) && isTRUE(e$found) && is.finite(e$pvalue)) -log10(max(e$pvalue, 1e-300)) else NULL
     cells[[length(cells) + 1]] <- list(term = t$id, run = rid, value = v)
   }
   c(meta, list(shownCount = length(terms), terms = terms, cells = cells))
@@ -393,7 +420,7 @@ cmp_top_terms <- function(cs, filtered, active, top, sortBy, settings = list()) 
     terms[[i]]$cells <- lapply(stats::setNames(active, active), function(r) {
       e <- perRun[[tid]][[r]]
       if (is.null(e) || !isTRUE(e$found)) return(NULL)
-      list(p = e$pvalue, negLog10p = if (is.finite(e$pvalue) && e$pvalue > 0) -log10(e$pvalue) else NULL,
+      list(p = e$pvalue, negLog10p = if (is.finite(e$pvalue)) -log10(max(e$pvalue, 1e-300)) else NULL,
            rank = cc$rank[i, r], normRank = round(cc$norm[i, r], 4), genes = e$geneCount,
            geneRatio = { m <- runMeta[[r]]$mappedSize %||% 0; if (m > 0) round(e$geneCount / m, 4) else NULL })
     })
@@ -526,14 +553,25 @@ comparison_statistics <- function(cs, filters = list(), catMax = 100L) {
     detection = if (length(active) >= 3) cochran_q(found * 1) else if (length(pairs)) {
       if (!is.null(pairs[[1]]$mcnemarP)) list(p = pairs[[1]]$mcnemarP, method = "McNemar's test") else NULL
     } else NULL,
+    # Runs share most terms, so their term sets are not independent groups. Kruskal-Wallis only on
+    # the terms each run found alone (disjoint groups); significance is tested on the terms every run found.
     termSize = {
-      v <- unlist(lapply(active, function(r) size[found[, r]])); g <- unlist(lapply(active, function(r) rep(r, sum(found[, r]))))
+      own <- found & rowSums(found) == 1
+      v <- unlist(lapply(active, function(r) size[own[, r]])); g <- unlist(lapply(active, function(r) rep(r, sum(own[, r]))))
       ok <- is.finite(v)
-      if (length(unique(g[ok])) >= 2) .test_out(.safe_test(stats::kruskal.test(v[ok], factor(g[ok])))) else NULL
+      kt <- if (length(unique(g[ok])) >= 2) .test_out(.safe_test(stats::kruskal.test(v[ok], factor(g[ok])))) else NULL
+      if (!is.null(kt)) kt$method <- "Kruskal-Wallis test on the terms only one run found"
+      kt
     },
     significance = {
-      v <- unlist(lapply(active, function(r) L[found[, r], r])); g <- unlist(lapply(active, function(r) rep(r, sum(found[, r]))))
-      if (length(unique(g)) >= 2) .test_out(.safe_test(stats::kruskal.test(v, factor(g)))) else NULL
+      every <- rowSums(found) == length(active)
+      if (length(active) >= 3 && sum(every) >= 3) {
+        kt <- .test_out(.safe_test(stats::friedman.test(L[every, active, drop = FALSE])))
+        if (!is.null(kt)) kt$method <- "Friedman test on the terms every run found"
+        kt
+      } else if (length(active) == 2 && length(pairs) && is.finite(pairs[[1]]$wilcoxonP %||% NA_real_)) {
+        list(p = pairs[[1]]$wilcoxonP, method = "Paired Wilcoxon test on the terms both runs found")
+      } else NULL
     }
   )
 

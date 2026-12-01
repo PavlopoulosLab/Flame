@@ -71,17 +71,19 @@ normalize_tool_metric <- function(toolId, metricCandidate = NULL, hasBackground 
 resolve_tool_datasources <- function(toolId, taxid, requestedSources) {
   shortName <- NULL
   orgRow <- ORGANISMS[ORGANISMS$taxid == taxid, ]
-  if (nrow(orgRow) > 0) shortName <- as.character(orgRow$short_name[[1]])
+  if (nrow(orgRow) > 0) shortName <- organismDatasourceKey(taxid)
 
   supported <- unique(as.character(getDatasourcesForTool(toolId, shortName) %||% character(0)))
   supported <- supported[!is.na(supported) & nzchar(supported)]
   requested <- normalize_datasources(requestedSources)
 
   if (length(supported) == 0) return(requested)
-  if (length(requested) == 0) requested <- DATASOURCES_DEFAULT_SELECTED
+  asked <- length(requested) > 0
+  if (!asked) requested <- DATASOURCES_DEFAULT_SELECTED  # no choice: the usual GO and KEGG
 
   resolved <- intersect(requested, supported)
-  if (length(resolved) > 0) return(resolved)
+  # Chosen sources the tool does not offer give nothing to run, not an unrequested GO/KEGG run.
+  if (length(resolved) > 0 || asked) return(resolved)
   fallback <- intersect(DATASOURCES_DEFAULT_SELECTED, supported)
   if (length(fallback) > 0) return(fallback)
   supported
@@ -116,13 +118,17 @@ build_run_params <- function(toolId, lst, datasources = NULL, threshold = 0.05,
   if (is.null(toolConfig)) stop("Unknown tool: ", toolId)
   taxid <- list_taxid(lst)
 
+  # A background of another organism or analyte type is not a valid universe for this list.
   useBackground <- !is.null(backgroundList) &&
     isTRUE(toolConfig$supportsBackground) &&
     identical(normalizeAnalyteType(backgroundList$analyteType),
-              normalizeAnalyteType(lst$analyteType))
+              normalizeAnalyteType(lst$analyteType)) &&
+    identical(list_taxid(backgroundList), taxid)
 
   thr <- suppressWarnings(as.numeric(threshold))
   if (length(thr) == 0 || is.na(thr) || thr <= 0 || thr > 1) thr <- 0.05
+  # STRING returns only terms with FDR below 0.05, so record the cutoff that is really applied.
+  if (identical(toolId, ToolId$STRING)) thr <- min(thr, 0.05)
 
   list(
     geneListName = lst$name,
@@ -142,14 +148,17 @@ run_params_match <- function(a, b, organismA, organismB) {
     identical(as.integer(organismA), as.integer(organismB)) &&
     isTRUE(all.equal(as.numeric(a$threshold), as.numeric(b$threshold))) &&
     identical(sort(as.character(unlist(a$datasources))), sort(as.character(unlist(b$datasources)))) &&
-    identical(a$namespace, b$namespace) &&
+    # A finished run stores the namespace it resolved (e.g. USERINPUT); a new request says "Default namespace".
+    (identical(a$namespace, b$namespace) || "Default namespace" %in% c(a$namespace, b$namespace)) &&
     identical(a$backgroundMode, b$backgroundMode) &&
     identical(a$backgroundList %||% NULL, b$backgroundList %||% NULL) &&
     identical(a$metric, b$metric)
 }
 
 .as_analyte_list <- function(lst) {
-  UnrankedAnalyteList$new(
+  # A ranked list may hold up to MAX_RANKED_IDS IDs (e.g. a whole volcano table used as background).
+  cls <- if (is.null(lst$scores)) UnrankedAnalyteList else .LargeUnrankedAnalyteList
+  cls$new(
     name = lst$name,
     analyteType = normalizeAnalyteType(lst$analyteType %||% AnalyteType$GENE),
     ids = as.character(unlist(lst$ids)),
@@ -157,6 +166,10 @@ run_params_match <- function(a, b, organismA, organismB) {
     idFormat = lst$idFormat %||% "USERINPUT"
   )
 }
+
+# Same as UnrankedAnalyteList, with the ranked-list size limit (the parent class is looked up when used).
+.LargeUnrankedAnalyteList <- R6::R6Class("LargeUnrankedAnalyteList", inherit = UnrankedAnalyteList,
+                                         private = list(.maxIds = MAX_RANKED_IDS))
 
 #' Allowed URL schemes for term links (defence against javascript: URLs)
 safe_link <- function(href) {
@@ -186,6 +199,7 @@ clean_result_links <- function(results) {
 #'   backgroundSize, noHitAnalytes, details, messages)
 execute_ora_run <- function(toolId, lst, params, backgroundList = NULL) {
   messages <- character(0)
+  if (length(unlist(params$datasources)) == 0) stop(sprintf("%s offers none of the chosen sources for this organism.", toolId))
   session <- ORAEnrichmentSession$new(
     id = paste0("run_", toolId), runId = paste0("run_", toolId),
     uniqueId = 1L, displayNumber = 1L,
@@ -203,6 +217,18 @@ execute_ora_run <- function(toolId, lst, params, backgroundList = NULL) {
       invokeRestart("muffleWarning")
     }
   )
+
+  # A run that failed (IDs not mapped, tool error) ends as an error, so it is not reused as if it had no terms.
+  if (!session$hasResults()) {
+    custom <- identical(params$backgroundMode, "custom") && !is.null(backgroundList)
+    # Strategies that catch their own outage warn in their own words; "No significant ..." warnings are not failures.
+    failed <- grep("^Enrichment failed for |^No strategy registered|^enrichR strategy error|^Connection to |could not be established|^GeneCodis (job timed out|API error)|^Failed to (retrieve|parse) ", messages, value = TRUE)
+    if (is.null(session$getConversionTable()))
+      stop(sprintf("%s could not map the list's IDs. Check the organism and ID type, or try again later.", toolId))
+    if (custom && is.null(session$getBackgroundConversionTable()))
+      stop(sprintf("%s could not map the background list's IDs. Check its organism and ID type, or try again later.", toolId))
+    if (length(failed)) stop(failed[1])
+  }
 
   flame_progress(0.85, "Processing results")
   results <- if (session$hasResults()) clean_result_links(session$getResults()) else NULL
@@ -231,13 +257,14 @@ rollback_hit_ids <- function(results, conversionTable) {
   if (is.null(results) || !nrow(results) || !"Positive Hits" %in% names(results)) return(results)
   ct <- conversionTable
   if (is.null(ct) || !nrow(ct) || !all(c("input", "target") %in% names(ct))) return(results)
-  map <- stats::setNames(as.character(ct$input), as.character(ct$target))
+  # Keyed on upper case: some tools change the case of hits (Enrichr: Trp53 -> TRP53).
+  map <- stats::setNames(as.character(ct$input), toupper(as.character(ct$target)))
   map <- map[!duplicated(names(map)) & nzchar(names(map))]
   hits <- as.character(results$`Positive Hits`)
-  needs <- grepl("(^|,)\\s*[0-9]+\\.[A-Za-z]", hits) | vapply(strsplit(hits, ",\\s*"), function(g) any(g %in% names(map) & !g %in% map), logical(1))
+  needs <- grepl("(^|,)\\s*[0-9]+\\.[A-Za-z]", hits) | vapply(strsplit(hits, ",\\s*"), function(g) any(toupper(g) %in% names(map) & !g %in% map), logical(1))
   if (!any(needs)) return(results)
   results$`Positive Hits`[needs] <- vapply(strsplit(hits[needs], ",\\s*"), function(g) {
-    back <- unname(map[g]); back[is.na(back)] <- g[is.na(back)]
+    back <- unname(map[toupper(g)]); back[is.na(back)] <- g[is.na(back)]
     paste(unique(back), collapse = ",")
   }, character(1))
   results

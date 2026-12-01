@@ -18,6 +18,14 @@ interface ThemesResult {
   runs?: { id: string; label: string; tool: string; listName: string }[]; activeRunIds?: string[]
 }
 
+/** Words of a term name, split as the server splits them for the word cloud (term_keywords in R/core-themes.R). */
+const nameWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]+/g, ' ').split(/\s+/).map((w) => w.replace(/^-+|-+$/g, ''))
+/** Terms behind a cloud word: those the themes were built from whose name has that whole word. */
+export function wordTermIds(word: string, terms: { id: string; name: string }[], themes: { terms: string[] }[]): string[] {
+  const inCloud = new Set(themes.flatMap((t) => t.terms))
+  return terms.filter((t) => inCloud.has(t.id) && nameWords(t.name).includes(word)).map((t) => t.id)
+}
+
 /**
  * Functional themes: overlapping terms grouped by shared genes, each named by
  * its most significant term and summarised by weighted keywords, plus a word
@@ -41,7 +49,7 @@ export function ThemesView({ path, body, terms, onSelect, colorOf, baseName }: {
   const pickWord = (w: string) => {
     const next = word === w ? null : w
     setWord(next)
-    if (next) onSelect(terms.filter((t) => t.name.toLowerCase().includes(next)).map((t) => t.id), false)
+    if (next) onSelect(wordTermIds(next, terms, d?.themes ?? []), false)
   }
   if (q.isLoading) return <Spinner label="Grouping terms into themes" />
   if (q.error) return <ErrorNote error={q.error} />

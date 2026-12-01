@@ -30,10 +30,11 @@ const fin = (x: number | null | undefined) => (x == null || !Number.isFinite(x) 
 /** All the tables of a result: comparisons, descriptive statistics, values, two-way ANOVA and assumptions (when present). */
 export function resultTables(res: ExportResult): Table[] {
   const tested = res.targets.filter((t) => t.comparisons?.length)
-  const across = tested.some((t) => t.omnibus?.pAcross != null)
+  // One-sample tests of several groups have no main p per row: only their comparisons (pRaw) show the correction.
+  const across = tested.some((t) => t.omnibus?.pAcross != null || t.comparisons!.some((c) => c.pRaw != null))
   // With a correction across rows, c.p is adjusted (stars follow it) and c.pRaw is the p before; the main test's adjusted p
   // gets its own column when a row has several comparisons.
-  const testAcross = across && tested.some((t) => t.comparisons!.length > 1)
+  const testAcross = tested.some((t) => t.omnibus?.pAcross != null && t.comparisons!.length > 1)
   // Rows (or groups) that could not be tested, with the reason: so a table is never silently empty.
   const notTested = res.targets.flatMap((t) => [...(t.error ? [t.error] : []), ...(t.error ? [] : t.notes ?? [])].map((note) => ({ target: t.target, note })))
   const acrossLabel = res.across === 'bh' ? 'q (BH FDR across rows)' : 'p (Holm across rows)'
@@ -55,18 +56,23 @@ export function resultTables(res: ExportResult): Table[] {
       test: t.omnibus?.name ?? '', stat: t.omnibus?.detail ?? '', testp: fin(t.omnibus?.p), ...(testAcross ? { testpAcross: fin(t.omnibus?.pAcross) } : {}), posthoc: t.posthoc ?? '',
     }))), ...notTested.map((x) => ({ target: x.target, comparison: 'Not tested', note: x.note }))],
   }
+  // On a log scale (fold changes) the statistics are done on log2 values: the geometric mean and its CI back on the
+  // fold-change scale (as the comparisons' fold change), and the SD and SEM of the log2 values.
+  const lg = res.logScale
   const descriptive: Table = {
     id: 'descriptive', title: 'Descriptive statistics',
     cols: [{ key: 'target', label: 'Gene / readout', kind: 'text' }, { key: 'group', label: 'Group', kind: 'text' }, { key: 'n', label: 'n', kind: 'int' },
-      { key: 'mean', label: 'Mean', kind: 'num' }, { key: 'sd', label: 'SD', kind: 'num' }, { key: 'sem', label: 'SEM', kind: 'num' },
-      { key: 'cilo', label: '95% CI of mean, low', kind: 'num' }, { key: 'cihi', label: '95% CI of mean, high', kind: 'num' },
+      { key: 'mean', label: lg ? 'Geometric mean' : 'Mean', kind: 'num' }, { key: 'sd', label: lg ? 'log2 SD' : 'SD', kind: 'num' }, { key: 'sem', label: lg ? 'log2 SEM' : 'SEM', kind: 'num' },
+      { key: 'cilo', label: lg ? '95% CI of geometric mean, low' : '95% CI of mean, low', kind: 'num' }, { key: 'cihi', label: lg ? '95% CI of geometric mean, high' : '95% CI of mean, high', kind: 'num' },
       { key: 'median', label: 'Median', kind: 'num' }, { key: 'min', label: 'Minimum', kind: 'num' }, { key: 'max', label: 'Maximum', kind: 'num' }],
     rows: res.targets.flatMap((t) => res.groups.map((g) => {
       const v = t.values.filter((x) => x.group === g).map((x) => x.value).sort((a, b) => a - b)
-      const n = v.length, m = n ? v.reduce((a, b) => a + b, 0) / n : NaN
-      const sd = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1)) : NaN, sem = sd / Math.sqrt(n)
+      const l = lg ? v.map((x) => (x > 0 ? Math.log2(x) : NaN)) : v
+      const n = v.length, m = n ? l.reduce((a, b) => a + b, 0) / n : NaN
+      const sd = n > 1 ? Math.sqrt(l.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1)) : NaN, sem = sd / Math.sqrt(n)
+      const back = (x: number) => (lg ? 2 ** x : x)
       const med = n ? (n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2) : NaN
-      return { target: t.target, group: g, n, mean: fin(m), sd: fin(sd), sem: fin(sem), cilo: fin(m - t975(n - 1) * sem), cihi: fin(m + t975(n - 1) * sem),
+      return { target: t.target, group: g, n, mean: fin(back(m)), sd: fin(sd), sem: fin(sem), cilo: fin(back(m - t975(n - 1) * sem)), cihi: fin(back(m + t975(n - 1) * sem)),
         median: fin(med), min: fin(v[0]), max: fin(v[n - 1]) }
     })),
   }

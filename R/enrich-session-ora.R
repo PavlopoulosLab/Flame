@@ -109,10 +109,13 @@ ORAEnrichmentSession <- R6::R6Class(
       if (!is.null(self$background)) {
         backgroundIds <- self$background$getIds()
         backgroundConversionTable <- private$convertGeneIds(backgroundIds, namespace, private$numericNs(self$background))
-        if (!is.null(backgroundConversionTable)) {
-          convertedBackgroundIds <- backgroundConversionTable$target
-          private$.backgroundConversionTable <- backgroundConversionTable
+        # Stop rather than silently use the genome background while the run says custom.
+        if (is.null(backgroundConversionTable) || nrow(backgroundConversionTable) == 0) {
+          warning(sprintf("The background list could not be mapped for %s. The run was stopped instead of using the default background.", self$toolName))
+          return(invisible(self))
         }
+        convertedBackgroundIds <- backgroundConversionTable$target
+        private$.backgroundConversionTable <- backgroundConversionTable
       }
 
       # Step 2: Call strategyRegistry strategy
@@ -158,6 +161,12 @@ ORAEnrichmentSession <- R6::R6Class(
 
       # Step 5: Attach database links
       results <- private$attachDBLinks(results)
+      # A tool's own term link (WebGestalt) is used only where Flame made no link.
+      if ("Term_Link" %in% names(results)) {
+        fb <- !is.na(results$Term_Link) & !grepl("^<a ", results$Term_ID)
+        results$Term_ID[fb] <- paste0("<a href='", flameUrlPart(results$Term_Link[fb]), "' target='_blank' rel='noopener noreferrer'>", htmltools::htmlEscape(results$Term_ID[fb]), "</a>")
+        results$Term_Link <- NULL
+      }
 
       # Step 6: Store final results
       private$.results <- results
@@ -281,9 +290,14 @@ ORAEnrichmentSession <- R6::R6Class(
       mapInput <- mapInput[validMap]
       mapTarget <- mapTarget[validMap]
 
-      hitFromTargets <- unique(mapInput[mapTarget %in% hitIds])
-      hitFromInputs <- mappedInputs[mappedInputs %in% hitIds]
-      hitInputs <- unique(c(hitFromTargets, hitFromInputs))
+      # Case-insensitive: some tools (Enrichr) return hits upper-cased (Trp53 -> TRP53).
+      hitKey <- toupper(hitIds)
+      hitFromTargets <- unique(mapInput[toupper(mapTarget) %in% hitKey])
+      hitFromInputs <- mappedInputs[toupper(mappedInputs) %in% hitKey]
+      # Some tools (clusterProfiler) report hits as symbols, which are in the table's name column.
+      mapName <- if ("name" %in% names(conversionTable)) trimws(as.character(conversionTable$name))[validMap] else character(0)
+      hitFromNames <- if (length(mapName)) unique(mapInput[!is.na(mapName) & toupper(mapName) %in% hitKey]) else character(0)
+      hitInputs <- unique(c(hitFromTargets, hitFromInputs, hitFromNames))
 
       mappedInputs[!mappedInputs %in% hitInputs]
     },
@@ -574,7 +588,7 @@ ORAEnrichmentSession <- R6::R6Class(
       url <- "https://string-db.org/api/json/get_string_ids"
       params <- list(
         "identifiers" = paste0(geneList, collapse = "%0d"),
-        "species" = self$organism
+        "species" = stringSpecies(self$organism)
       )
       request <- httr::POST(url, body = params)
       if (httr::status_code(request) == 200) {
@@ -709,7 +723,7 @@ ORAEnrichmentSession <- R6::R6Class(
       matches <- grepl(pattern, df$Source)
 
       if (any(matches)) {
-        linksVector <- df$Term_ID[matches]
+        linksVector <- (df$Term_ID_noLinks %||% df$Term_ID)[matches]  # plain IDs, never an anchor
         gSubLinksVector <- if (!is.null(gSub)) gsub(gSub, "", linksVector) else linksVector
 
         df$Term_ID[matches] <- paste0(
@@ -746,7 +760,7 @@ ORAEnrichmentSession <- R6::R6Class(
       keggName <- ORGANISMS[ORGANISMS$taxid == self$organism, ]$kegg_name
       if (is.na(keggName)) return(df)  # No KEGG support for this organism
 
-      linksVector <- df$Term_ID[keggMatches]
+      linksVector <- (df$Term_ID_noLinks %||% df$Term_ID)[keggMatches]  # plain IDs, never an anchor
 
       if (self$toolName == "STRING") {
         # STRING provides organism-specific KEGG IDs already
@@ -795,7 +809,7 @@ ORAEnrichmentSession <- R6::R6Class(
     transformResultTable = function(df) {
       df$`-log10Pvalue` <- as.numeric(
         format(
-          -log10(df$`P-value`),
+          -log10(pmax(as.numeric(df$`P-value`), .Machine$double.xmin)),  # p = 0 would give Inf
           format = "e", digits = 3
         )
       )
@@ -828,6 +842,7 @@ ORAEnrichmentSession <- R6::R6Class(
       if ("Term_ID_noLinks" %in% colnames(df)) {
         baseColumns <- c(baseColumns, "Term_ID_noLinks")
       }
+      if ("Term_Link" %in% colnames(df)) baseColumns <- c(baseColumns, "Term_Link")  # tool's own link, a fallback
 
       df[, baseColumns]
     },

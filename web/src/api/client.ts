@@ -31,7 +31,11 @@ export const isWorkspaceId = (value: string | undefined | null): value is string
 
 export async function api<T>(
   path: string,
-  options: { method?: string; body?: unknown; workspace?: string | null; signal?: AbortSignal } = {},
+  options: {
+    method?: string; body?: unknown; workspace?: string | null; signal?: AbortSignal
+    /** Let the request finish when the page is closed (e.g. a delete sent from a pagehide handler). */
+    keepalive?: boolean
+  } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   const ws = options.workspace === undefined ? currentWorkspace : options.workspace
@@ -48,6 +52,7 @@ export async function api<T>(
       headers,
       body,
       signal: options.signal,
+      keepalive: options.keepalive,
       credentials: 'omit',
     })
   } catch (e) {

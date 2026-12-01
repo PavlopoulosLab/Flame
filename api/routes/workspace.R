@@ -11,11 +11,15 @@ function(req, res) {
     limit <- suppressWarnings(as.numeric(Sys.getenv("FLAME_WORKSPACE_LIMIT", "30")))
     if (is.na(limit)) limit <- 30
     if (limit > 0) {
-      ip <- trimws(strsplit(req$HTTP_X_FORWARDED_FOR %||% req$REMOTE_ADDR %||% "local", ",")[[1]][1])
-      key <- paste(ip, floor(now_s() / 3600))
+      # Same address as the rate limit (X-Forwarded-For only from a trusted proxy). Counters
+      # live for one hour, so no client can reset the others' counters by flooding the table.
+      key <- client_address(req)
+      hour <- floor(now_s() / 3600)
+      if (!identical(.flame_ws_creations$.hour, hour)) {
+        rm(list = ls(.flame_ws_creations, all.names = TRUE), envir = .flame_ws_creations); .flame_ws_creations$.hour <- hour
+      }
       n <- (.flame_ws_creations[[key]] %||% 0) + 1
       .flame_ws_creations[[key]] <- n
-      if (length(ls(.flame_ws_creations)) > 5000) rm(list = ls(.flame_ws_creations), envir = .flame_ws_creations)
       if (n > limit) api_abort(429, "Too many new workspaces from this address in the last hour. Please reuse your workspace link or try again later.")
     }
     res$status <- 201
@@ -108,10 +112,11 @@ function(req, res) {
 
 #* Export the workspace as a session file (JSON).
 #* Query: parts=lists,sources,runs,variants,analyses (default all); runIds=a,b (default all finished runs);
-#*        listIds=..., variantIds=... (default all); prefs (client display settings are added by the web app).
+#*        listIds=..., variantIds=... (default all); prefs (client display settings are added by the web app);
+#*        snapshot=1 for a copy kept by the web app to undo with (not a save: the status does not change).
 #* @get /export
 #* @serializer flamejson
-function(req, res, parts = "", runIds = "", listIds = "", variantIds = "") {
+function(req, res, parts = "", runIds = "", listIds = "", variantIds = "", snapshot = "") {
   api_handle(res, {
     ws <- require_workspace(req)
     parts <- .split_arg(parts); if (!length(parts)) parts <- c("lists", "sources", "runs", "variants", "analyses")
@@ -122,13 +127,15 @@ function(req, res, parts = "", runIds = "", listIds = "", variantIds = "") {
     runs <- if (want("runs")) pick(db_query("SELECT * FROM runs WHERE ws = ? AND status = 'complete' ORDER BY seq", list(ws)), runIds) else NULL
     vas <- if (want("variants")) pick(db_query("SELECT * FROM variant_analyses WHERE ws = ? AND status = 'complete' ORDER BY created", list(ws)), variantIds) else NULL
     ans <- if (want("analyses")) db_query("SELECT * FROM analyses WHERE ws = ? AND status = 'complete' AND run_id IS NULL ORDER BY created", list(ws)) else NULL
-    # A full export marks the workspace as saved.
+    # A full export marks the workspace as saved, unless it is only an undo snapshot.
     full <- all(c("lists", "sources", "runs", "variants", "analyses") %in% parts) && !length(.split_arg(runIds)) &&
       !length(.split_arg(listIds)) && !length(.split_arg(variantIds))
-    if (full) db_exec("UPDATE workspaces SET last_export = ?, export_fingerprint = ? WHERE id = ?", list(now_s(), workspace_fingerprint(ws), ws))
+    snap <- nzchar(as.character(snapshot %||% "")[1])
+    if (full && !snap) db_exec("UPDATE workspaces SET last_export = ?, export_fingerprint = ? WHERE id = ?", list(now_s(), workspace_fingerprint(ws), ws))
     res$setHeader("Content-Disposition", "attachment; filename=\"flame-session.json\"")
     n <- function(df) if (is.null(df)) 0L else nrow(df)
-    list(
+    # A snapshot carries the workspace fingerprint, so the web app can tell whether a failed load changed anything.
+    c(if (snap) list(fingerprint = workspace_fingerprint(ws)), list(
       format = "flame-session", version = 2L, flameVersion = as.character(utils::packageVersion("flame")),
       exported = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"), complete = full,
       contents = list(lists = n(lists), sources = n(sources), runs = n(runs), variants = n(vas), analyses = n(ans)),
@@ -149,7 +156,7 @@ function(req, res, parts = "", runIds = "", listIds = "", variantIds = "") {
         list(type = a$type, label = a$label, created = a$created, meta = from_json(a$meta_json) %||% list(),
              result = jsonlite::fromJSON(a$result_json, simplifyVector = FALSE))
       }) else list()
-    )
+    ))
   })
 }
 
@@ -170,14 +177,29 @@ function(req, res, mode = "add", parts = "") {
     oldRuns <- if (replace) db_query("SELECT id FROM runs WHERE ws = ?", list(ws))$id else character(0)
     added <- list(lists = 0L, runs = 0L, sources = 0L, variants = 0L, analyses = 0L, skipped = list())
     skip <- function(what, why) added$skipped[[length(added$skipped) + 1]] <<- paste0(what, ": ", why)
+    listMap <- list()   # the file's lists (by id and by name) to the lists they became, for their runs
+    # Imports keep to the same caps as new work: runs per workspace and what one session file can load back.
+    # Variant analyses and other analyses have no count cap when made, so only the storage cap applies to them.
+    maxMB <- round(FLAME_LIMITS$maxSessionBytes / 1024^2)
+    bytes <- 0; count <- function(sql) db_query(sql, list(ws))$n
+    fits <- function(what, b, n = -Inf) {
+      if (n >= FLAME_LIMITS$maxRuns) { skip(what, sprintf("the workspace already holds %d runs", FLAME_LIMITS$maxRuns)); return(FALSE) }
+      if (bytes + b > FLAME_LIMITS$maxSessionBytes) { skip(what, sprintf("the workspace would hold more than %d MB, the most a session file can load back", maxMB)); return(FALSE) }
+      bytes <<- bytes + b; TRUE
+    }
     import_all <- function() {   # counts go to `added` above (hence <<-)
       if ("lists" %in% parts) for (l in b$lists %||% list()) {
-        ok <- tryCatch({
+        nl <- tryCatch({
           create_list(ws, l$name, unlist(l$ids), l$organismTaxId %||% 9606L, l$analyteType %||% "GENE", l$idFormat %||% "USERINPUT",
                       l$meta %||% list(), uniquify = TRUE, scores = if (length(l$scores)) unlist(l$scores) else NULL)
-          TRUE
-        }, flame_api_error = function(e) { skip(paste("List", substr(as.character(l$name %||% "?"), 1, 60)), conditionMessage(e)); FALSE })
-        if (ok) added$lists <<- added$lists + 1L
+        }, flame_api_error = function(e) { skip(paste("List", substr(as.character(l$name %||% "?"), 1, 60)), conditionMessage(e)); NULL })
+        if (!is.null(nl)) added$lists <<- added$lists + 1L
+        # A list that was not loaded must not hand its runs to an unrelated list of the same name.
+        to <- if (is.null(nl)) list(id = NA_character_, name = paste0(substr(as.character(l$name %||% "List")[1], 1, 60), " (not loaded)"))
+              else list(id = nl$id, name = nl$name)
+        if (length(l$id)) listMap[[paste0("id:", as.character(l$id)[1])]] <<- to
+        k <- paste0("name:", as.character(l$name %||% "")[1])
+        if (length(l$name) && (!is.null(nl) || is.null(listMap[[k]]))) listMap[[k]] <<- to
       }
       if ("sources" %in% parts) for (s in b$sources %||% list()) {
         sets <- lapply(s$sets, function(x) list(id = x$id, name = x$name, genes = unlist(x$genes)))
@@ -185,21 +207,28 @@ function(req, res, mode = "add", parts = "") {
                        flame_api_error = function(e) { skip(paste("Source", substr(as.character(s$name %||% "?"), 1, 60)), conditionMessage(e)); FALSE })
         if (ok) added$sources <<- added$sources + 1L
       }
+      bytes <<- workspace_bytes(ws)   # with the lists and sources just added
       # Session files carry plain JSON only (never R-serialized data, which is
       # unsafe to deserialize from untrusted input).
       if ("runs" %in% parts) for (r in b$runs %||% list()) {
+        what <- paste("Run", substr(as.character(r$title %||% r$id %||% "?"), 1, 60))
         out <- tryCatch(run_output_from_json(r$output), error = function(e) NULL)
-        if (is.null(out)) { skip(paste("Run", substr(as.character(r$title %||% r$id %||% "?"), 1, 60)), "results could not be read"); next }
-        import_completed_run(ws, r, out)
+        if (is.null(out)) { skip(what, "results could not be read"); next }
+        # Measured as workspace_bytes() measures runs: the JSON they export to.
+        if (!fits(what, nchar(to_json(run_output_to_json(out)), type = "bytes"), count("SELECT COUNT(*) AS n FROM runs WHERE ws = ?"))) next
+        import_completed_run(ws, r, out, listMap)
         added$runs <<- added$runs + 1L
       }
       if ("variants" %in% parts) for (v in b$variants %||% list()) {
         result <- tryCatch(variant_result_from_json(v$result), error = function(e) NULL)
-        if (is.null(result)) { skip(paste("Variant analysis", substr(as.character(v$name %||% "?"), 1, 60)), "could not be read"); next }
+        what <- paste("Variant analysis", substr(as.character(v$name %||% "?"), 1, 60))
+        if (is.null(result)) { skip(what, "could not be read"); next }
+        blob <- serialize(result, NULL)
+        if (!fits(what, length(blob))) next
         db_exec("INSERT INTO variant_analyses (id, ws, name, taxid, status, input_count, result_blob, created, finished)
                  VALUES (?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
                 list(new_object_id(), ws, .import_label(v$name, "Imported analysis", 80), result$organismTaxId,
-                     result$inputCount, list(serialize(result, NULL)), now_s(), now_s()))
+                     result$inputCount, list(blob), now_s(), now_s()))
         added$variants <<- added$variants + 1L
       }
       # Analyses: plain JSON results of a known type, re-encoded before storing.
@@ -208,8 +237,10 @@ function(req, res, mode = "add", parts = "") {
         if (!type %in% c("tf", "kinase", "drugs", "modules", "robustness") || !is.list(a$result)) {
           skip(paste("Analysis", substr(as.character(a$label %||% "?"), 1, 60)), "could not be read"); next
         }
+        json <- .task_json(a$result)
+        if (!fits(paste("Analysis", substr(as.character(a$label %||% "?"), 1, 60)), nchar(json, type = "bytes"))) next
         db_exec("INSERT INTO analyses (id, ws, type, label, status, result_json, meta_json, created, finished) VALUES (?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
-                list(new_object_id(), ws, type, .import_label(a$label, type, 200), .task_json(a$result),
+                list(new_object_id(), ws, type, .import_label(a$label, type, 200), json,
                      .task_json(if (is.list(a$meta)) a$meta else list()), now_s(), now_s()))
         added$analyses <<- added$analyses + 1L
       }

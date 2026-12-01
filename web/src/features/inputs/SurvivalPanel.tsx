@@ -6,7 +6,7 @@ import { Plot } from '../../components/charts'
 import { BusyBar, ErrorNote, Field, FileDrop, Note, Segmented } from '../../components/ui'
 import { categorical, roleColors, usePaletteMode } from '../../lib/palette'
 import { GenePicker, type GeneResult } from './FetchInput'
-import { kmDelimited, kmTables, kmXlsx } from './kmExport'
+import { kmArrays, kmDelimited, kmTables, kmXlsx, requestGate, textSig } from './kmExport'
 
 export interface ClinicalTable { text: string; fileName: string }
 interface SurvGene { gene: string; z: number; hr: number; lo: number; hi: number; p: number; q: number }
@@ -90,7 +90,9 @@ export function SurvivalPanel({ text, fileName, log, clinical, setClinical, onCr
   const [km, setKm] = useState<{ r: KmResult; key: string } | null>(null)
   const [kmErr, setKmErr] = useState<unknown>(null)
   const [kmBusy, setKmBusy] = useState(false)
-  const kmKey = JSON.stringify([text.length, text.slice(0, 200), clinical?.text.length, timeCol, eventCol, kmBy, kmBy === 'gene' ? [kmGene.trim(), split, split === 'percentile' ? percent : 0] : kmCol, log])
+  // Both tables by their whole contents, so an edit that keeps the length still redraws the curves.
+  const textKey = useMemo(() => textSig(text), [text]), clinicalKey = useMemo(() => textSig(clinical?.text ?? ''), [clinical])
+  const kmKey = JSON.stringify([textKey, clinicalKey, timeCol, eventCol, kmBy, kmBy === 'gene' ? [kmGene.trim(), split, split === 'percentile' ? percent : 0] : kmCol, log])
   const kmReady = !!text && !!clinical && !!timeCol && !!eventCol && (kmBy === 'gene' ? !!kmGene.trim() : !!kmCol)
   const seq = useRef(0)
   // The curves follow the choices (after a short pause while typing a gene).
@@ -101,7 +103,7 @@ export function SurvivalPanel({ text, fileName, log, clinical, setClinical, onCr
       setKmBusy(true); setKmErr(null)
       api<KmResult>('/inputs/expression/km', { body: { text, fileName, log, clinical: clinical.text, clinicalFileName: clinical.fileName, timeColumn: timeCol, eventColumn: eventCol,
         by: kmBy, gene: kmGene.trim(), split, percent, column: kmCol } })
-        .then((r) => { if (id === seq.current) setKm({ r, key }) }).catch((e) => { if (id === seq.current) { setKmErr(e); setKm(null) } })
+        .then((r) => { if (id === seq.current) setKm({ r: kmArrays(r), key }) }).catch((e) => { if (id === seq.current) { setKmErr(e); setKm(null) } })
         .finally(() => { if (id === seq.current) setKmBusy(false) })
     }, 450)
     return () => clearTimeout(tm)
@@ -117,13 +119,17 @@ export function SurvivalPanel({ text, fileName, log, clinical, setClinical, onCr
       .then((c) => { setCols(c); setTimeCol(c.timeColumn ?? ''); setEventCol(c.eventColumn ?? ''); setStrataCol('') })
       .catch(setErr)
   }, [clinical])
-  useEffect(() => { setRes(null) }, [text, timeCol, eventCol, strataCol])
+  // A Cox run still in flight when the inputs change is dropped: its answer is for the old inputs.
+  const [cox] = useState(requestGate)
+  useEffect(() => { cox.drop(); setRes(null); setBusy(false) }, [cox, text, timeCol, eventCol, strataCol, clinical, log])
 
   const run = () => {
     if (!clinical) return
+    const id = cox.next()
     setBusy(true); setErr(null)
     api<SurvResult>('/inputs/expression/survival', { body: { text, fileName, log, clinical: clinical.text, clinicalFileName: clinical.fileName, timeColumn: timeCol, eventColumn: eventCol, strataColumn: strataCol || null } })
-      .then((r) => { setRes(r); if (!kmGene.trim() && r.genes[0]) { setKmBy('gene'); setKmGene(r.genes[0].gene) } }).catch(setErr).finally(() => setBusy(false))
+      .then((r) => { if (!cox.isCurrent(id)) return; setRes(r); if (!kmGene.trim() && r.genes[0]) { setKmBy('gene'); setKmGene(r.genes[0].gene) } })
+      .catch((e) => { if (cox.isCurrent(id)) setErr(e) }).finally(() => { if (cox.isCurrent(id)) setBusy(false) })
   }
 
   const result: GeneResult | null = useMemo(() => {

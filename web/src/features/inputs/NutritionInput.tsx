@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
 import { BusyBar, ErrorNote, Field, Modal, Note, Segmented } from '../../components/ui'
@@ -40,27 +40,31 @@ export function NutritionInput({ title, example, onClose, onCreated }: { title: 
   const [err, setErr] = useState<unknown>(null)
   const [dir, setDir] = useState<'any' | 'up' | 'down'>('any')
   const [searched, setSearched] = useState('')
+  const seq = useRef(0)
 
   const search = async (q = term) => {
     const t = q.trim()
     if (t.length < 2) return
+    const my = ++seq.current, live = () => my === seq.current   // a newer search makes this one's late answers stale
     setTerm(t); setSearched(t); setErr(null); setResults({}); setTraits(null); setTrait(null); setDir('any')
     setBusy(`Searching ${[...sources].map((s) => SOURCES.find((x) => x.id === s)!.label).join(', ')} for “${t}”`)
     const jobs = [...sources].map(async (s) => {
       try {
         if (s === 'gwas') {
           const r = await api<{ traits: Trait[] }>('/inputs/nutrition/traits', { body: { term: t } })
-          setTraits(r.traits)
+          if (live()) setTraits(r.traits)
           return
         }
         const r = await api<NResult>('/inputs/nutrition/genes', { body: { term: t, source: s, organisms, minPchembl: minP } })
-        setResults((cur) => ({ ...cur, [s]: r }))
+        if (live()) setResults((cur) => ({ ...cur, [s]: r }))
       } catch (e) {
+        if (!live()) return
         const msg = e instanceof Error ? e.message : String(e)
         if (s === 'gwas') setTraits([]); else setResults((cur) => ({ ...cur, [s]: { error: msg } }))
       }
     })
     await Promise.all(jobs)
+    if (!live()) return
     setBusy(null)
     setTab((cur) => cur)
   }
@@ -119,7 +123,7 @@ export function NutritionInput({ title, example, onClose, onCreated }: { title: 
       <div className="stack">
         <div className="row">
           <input className="input" value={term} placeholder="A nutrient, food compound or food — e.g. curcumin, vitamin D, green tea" aria-label="Nutrient, compound or food"
-            onChange={(e) => setTerm(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search() }} />
+            onChange={(e) => setTerm(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !busy && sources.size) search() }} />
           <button className="btn btn-primary" disabled={term.trim().length < 2 || !!busy || !sources.size} onClick={() => search()}>Search</button>
         </div>
         <div className="row wrap small"><span className="muted">Try:</span>

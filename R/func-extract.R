@@ -25,13 +25,17 @@ EXTRACT_TEXT_MAX_CHARS <- 500000L
 #'
 #' @param text Character. The text to analyze.
 #' @param species Integer. NCBI taxonomy ID (e.g., 9606 for human).
+#' @param strict Logical. When TRUE, a tagger that fails or does not answer is an error
+#'   (class flame_tagger_down) instead of NULL, so callers can tell it from "no entities".
 #' @return Data frame with columns (Name, Type, ID) or NULL if no entities found.
 #'
 #' @examples
 #' \dontrun{
 #' result <- extract_entities("TP53 and BRCA1 are tumor suppressors", 9606)
 #' }
-extract_entities <- function(text, species, types = NULL) {
+extract_entities <- function(text, species, types = NULL, strict = FALSE) {
+  down <- function() stop(structure(class = c("flame_tagger_down", "error", "condition"),
+    list(message = "The EXTRACT tagger did not answer. Please try again later.", call = NULL)))
   tryCatch({
     encoded <- encode_for_extract_api(text, species, types)
     url <- paste0(EXTRACT_API_URL, "/GetEntities")
@@ -39,6 +43,8 @@ extract_entities <- function(text, species, types = NULL) {
                       encoded$text, encoded$entityTypes)
 
     request <- httr::POST(url, body = params, httr::timeout(120))   # never wait forever on the tagger
+    # The tagger answers text with no entities with an empty body.
+    if (request$status_code == 200 && !nzchar(trimws(rawToChar(httr::content(request, "raw"))))) return(NULL)
 
     if (isPOSTResponseValid(request)) {
       result <- data.table::fread(
@@ -55,10 +61,13 @@ extract_entities <- function(text, species, types = NULL) {
       return(result)
     } else {
       cat("[extract_entities] GetEntities request failed\n")
+      if (strict) down()
       return(NULL)
     }
   }, error = function(e) {
+    if (inherits(e, "flame_tagger_down")) stop(e)
     cat(paste("[extract_entities] error:", conditionMessage(e), "\n"))
+    if (strict && inherits(e, "curl_error")) down()
     return(NULL)
   })
 }
@@ -298,7 +307,7 @@ extract_document_entities <- function(text, species, kinds = names(EXTRACT_KINDS
   kinds <- intersect(as.character(unlist(kinds)), names(EXTRACT_KINDS))
   if (!length(kinds)) stop("Choose at least one kind of entity.")
   codes <- vapply(kinds, function(k) if (k == "genes") as.integer(species) else EXTRACT_KINDS[[k]]$code, integer(1))
-  res <- extract_entities(text, species, codes)
+  res <- extract_entities(text, species, codes, strict = TRUE)
   if (is.null(res) || !nrow(res)) return(data.frame(name = character(0), kind = character(0), id = character(0), url = character(0)))
   kindOf <- stats::setNames(kinds, as.character(codes))[as.character(res$Type)]
   df <- data.frame(name = trimws(as.character(res$Name)), kind = unname(kindOf), id = trimws(as.character(res$ID)), stringsAsFactors = FALSE)

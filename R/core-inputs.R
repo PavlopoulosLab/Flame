@@ -20,6 +20,7 @@ parse_id_text <- function(text, skipFirstRow = FALSE) {
   lines <- strsplit(text, "\r\n|\n|\r", perl = TRUE)[[1]]
   if (isTRUE(skipFirstRow) && length(lines) > 0) lines <- lines[-1]
   tokens <- trimws(unlist(strsplit(lines, "[\t,;\\s]+", perl = TRUE)))
+  tokens <- gsub("^[\"']|[\"']$", "", tokens)   # quoted cells, e.g. a column saved by R write.csv
   tokens <- tokens[nzchar(tokens)]
   valid <- grepl("^[A-Za-z0-9_.:-]+$", tokens)
   okTokens <- tokens[valid]
@@ -38,6 +39,7 @@ parse_ranked_text <- function(text, skipFirstRow = FALSE) {
   if (isTRUE(skipFirstRow) && length(lines) > 0) lines <- lines[-1]
   lines <- trimws(lines[nzchar(trimws(lines))])
   parts <- strsplit(lines, "[\t,; ]+", perl = TRUE)
+  parts <- lapply(parts, function(p) gsub("^[\"']|[\"']$", "", p))   # quoted cells
   id <- vapply(parts, function(p) p[1] %||% "", character(1))
   score <- suppressWarnings(vapply(parts, function(p) as.numeric(p[2] %||% NA), numeric(1)))
   valid <- nzchar(id) & grepl("^[A-Za-z0-9_.:-]+$", id) & is.finite(score)
@@ -64,21 +66,34 @@ parse_delimited_table <- function(text, fileName = "", maxBytes = MAX_INPUT_BYTE
   if (nchar(text, type = "bytes") > maxBytes) stop(sprintf("The input is larger than the %s MB limit.", format(round(maxBytes / 1024^2, 1))))
   ext <- tolower(tools::file_ext(fileName %||% ""))
   firstLine <- strsplit(text, "\r\n|\n|\r", perl = TRUE)[[1]][1]
-  mode <- if (ext %in% c("csv", "tsv")) ext
-          else if (grepl("\t", firstLine, fixed = TRUE)) "tsv"
-          else if (grepl(",", firstLine, fixed = TRUE)) "csv"
+  nSemi <- nchar(gsub("[^;]", "", firstLine)); nComma <- nchar(gsub("[^,]", "", firstLine))
+  # Semicolon tables (European Excel exports) usually have decimal commas: read.csv2 reads them.
+  mode <- if (ext == "tsv" || (ext != "csv" && grepl("\t", firstLine, fixed = TRUE))) "tsv"
+          else if (nSemi > 0 && nSemi >= nComma) "csv2"
+          else if (ext == "csv" || nComma > 0) "csv"
           else "txt"
-  args <- list(text = text, header = TRUE, na.strings = c("", "NA"),
+  # row.names = NULL: a header one field short (R write.table output) keeps the first column as data, named "row.names".
+  args <- list(text = text, header = TRUE, na.strings = c("", "NA"), row.names = NULL,
                stringsAsFactors = FALSE, check.names = FALSE, comment.char = "")
   df <- tryCatch(switch(mode,
     csv = do.call(utils::read.csv, args),
+    csv2 = do.call(utils::read.csv2, c(args, list(dec = .csv2_dec(text)))),
     tsv = do.call(utils::read.delim, args),
     txt = do.call(utils::read.table, c(args, list(sep = "")))),
     error = function(e) stop("Could not parse the table. Check the delimiter, header row and file encoding."))
   df <- as.data.frame(df, stringsAsFactors = FALSE, check.names = FALSE)
+  if (identical(names(df)[1], "row.names")) names(df)[1] <- "ID"
   names(df) <- clean_column_names(names(df))
   if (nrow(df) == 0) stop("No rows were detected in the table.")
   df
+}
+
+# Decimal mark of a semicolon table, from number-like cells only (a text cell such as "chr1,2" does not count).
+.csv2_dec <- function(text) {
+  cells <- unlist(strsplit(utils::head(strsplit(text, "\r\n|\n|\r", perl = TRUE)[[1]], 200), ";", fixed = TRUE))
+  nC <- sum(grepl("^\\s*\"?[-+]?[0-9]*,[0-9]+([eE][-+]?[0-9]+)?\"?\\s*$", cells, perl = TRUE))
+  nD <- sum(grepl("^\\s*\"?[-+]?[0-9]*\\.[0-9]+([eE][-+]?[0-9]+)?\"?\\s*$", cells, perl = TRUE))
+  if (nC > nD) "," else "."
 }
 
 table_columns <- function(df) {
@@ -98,8 +113,9 @@ volcano_default_mapping <- function(df) {
   nl <- tolower(numericCols)
   lfc <- numericCols[grepl("log.?2?fc|log.?fold|fold.?change|logfc|log_fc", nl, perl = TRUE)]
   pv <- numericCols[grepl("p.?value|pval|padj|adj.?p|fdr", nl, perl = TRUE)]
+  adj <- numericCols[grepl("p.?adj|adj.?p|fdr|q.?val", nl, perl = TRUE)]   # adjusted p first (DESeq2 padj, limma adj.P.Val)
   logfc <- if (length(lfc)) lfc[1] else if (length(numericCols)) numericCols[1] else ""
-  pvalue <- if (length(pv)) pv[1] else if (length(setdiff(numericCols, logfc))) setdiff(numericCols, logfc)[1] else ""
+  pvalue <- if (length(adj)) adj[1] else if (length(pv)) pv[1] else if (length(setdiff(numericCols, logfc))) setdiff(numericCols, logfc)[1] else ""
   if (id %in% c(logfc, pvalue)) { rest <- setdiff(allCols, c(logfc, pvalue)); if (length(rest)) id <- rest[1] }
   list(id = id, logfc = logfc, pvalue = pvalue)
 }
@@ -158,6 +174,13 @@ volcano_points <- function(text, fileName = "", mapping, pThreshold = 0.05, lfcT
   points <- data.frame(pointId = paste0("row_", which(ok)), id = ids[ok], logfc = lfc[ok],
                        pvalue = pv[ok], negLog10p = -log10(pmax(pv[ok], 1e-300)), status = status,
                        stringsAsFactors = FALSE)
+  # GSEA scores: an adjusted p is capped and tied, so rank on the raw p when the table has one.
+  nl <- tolower(names(df)); adjRe <- "p.?adj|adj.?p|fdr|q.?val"
+  raw <- names(df)[grepl("p.?value|pval", nl, perl = TRUE) & !grepl(adjRe, nl, perl = TRUE) & vapply(df, is.numeric, logical(1))]
+  if (grepl(adjRe, tolower(mapping$pvalue), perl = TRUE) && length(raw)) {
+    rp <- suppressWarnings(as.numeric(df[[raw[1]]]))[ok]
+    points$rankNegLog10p <- ifelse(is.finite(rp) & rp >= 0 & rp <= 1, -log10(pmax(rp, 1e-300)), points$negLog10p)
+  }
   excluded <- c(missingIds = sum(missingId), missingLog2FC = sum(missingLfc), invalidPValues = sum(badP))
   list(points = points, total = nrow(df), plotted = sum(ok), excluded = as.list(excluded),
        counts = list(significant = sum(status != "ns"), up = sum(status == "up"), down = sum(status == "down")),

@@ -31,6 +31,7 @@ string_network_get_link <- function(ids_post, taxid, network_type, network_flavo
     required_score = as.character(required_score),
     caller_identity = "Flame@bib.fleming"
   )
+  curl::handle_setopt(h, timeout = 60L)   # a stalled STRING answer must not hold a worker
   response <- curl::curl_fetch_memory("https://string-db.org/api/tsv-no-header/get_link", h)
   trimws(rawToChar(response$content))
 }
@@ -56,6 +57,7 @@ string_network_get_data <- function(ids_post, taxid, network_type, network_flavo
     required_score = as.character(required_score),
     caller_identity = "Flame@bib.fleming"
   )
+  curl::handle_setopt(h, timeout = 60L)   # a stalled STRING answer must not hold a worker
   response <- curl::curl_fetch_memory("https://string-db.org/api/tsv/network", h)
   rawToChar(response$content)
 }

@@ -6,7 +6,7 @@ import { useConfig, useInvalidateWorkspace, useStartRuns } from '../api/hooks'
 import type { AnalyteList, CustomSource, ToolConfig } from '../api/types'
 import { BusyBar, ErrorNote, Field, Modal, Note, Segmented } from '../components/ui'
 import { ToolLogo } from '../components/ToolLogo'
-import { SplitUpDown } from './UpDownRunPanel'
+import { SplitUpDown, offersAny } from './UpDownRunPanel'
 
 const METRIC_HELP: Record<string, string> = {
   gSCS: 'g:SCS — g:Profiler’s own correction, accounts for the GO structure',
@@ -23,6 +23,22 @@ const METRIC_HELP: Record<string, string> = {
 }
 
 interface ToolSettings { correction?: string; threshold?: number; backgroundListId?: string }
+
+/** Per-tool settings sent for one list: a background of another organism, or one of the analysed lists, is left out. */
+export function perToolFor(perTool: Record<string, ToolSettings>, l: AnalyteList, lists: AnalyteList[], listIds: string[], threshold: number) {
+  return Object.fromEntries(Object.entries(perTool).map(([k, v]) => {
+    const bg = lists.find((x) => x.id === v.backgroundListId)
+    const ok = !!bg && bg.organismTaxId === l.organismTaxId && !listIds.includes(bg.id)
+    return [k, { ...v, threshold: v.threshold ?? threshold, backgroundListId: ok ? bg.id : undefined }]
+  }))
+}
+
+/** Clears a chosen background that is no longer offered (the picked lists changed). Same object when nothing changes. */
+export function dropHiddenBackgrounds(perTool: Record<string, ToolSettings>, optionIds: string[]) {
+  const stale = Object.entries(perTool).filter(([, v]) => v.backgroundListId && !optionIds.includes(v.backgroundListId))
+  if (!stale.length) return perTool
+  return { ...perTool, ...Object.fromEntries(stale.map(([k, v]) => [k, { ...v, backgroundListId: undefined }])) }
+}
 
 export function NewRunPanel({ lists, sources, initialListId, initialListIds, onClose, preset, onUpDown }: { lists: AnalyteList[]; sources: CustomSource[]; initialListId?: string; /** Several lists ticked in the lists panel: the same analysis is started on each. */ initialListIds?: string[]; onClose: () => void; preset?: 'celltypes' | 'literature'; /** Open the up/down GO step for a volcano pair. */ onUpDown?: (pairId: string) => void }) {
   const { data: config } = useConfig()
@@ -99,7 +115,12 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
     [tools, config])
   const chosenSources = datasources.filter((d) => supportedSources.has(d))
   const backgroundOptions = lists.filter((l) => !listIds.includes(l.id) && l.organismTaxId === list?.organismTaxId)
-  const canSubmit = !!list && (tools.length > 0 || customIds.length > 0) && (customIds.length > 0 || chosenSources.length > 0)
+  const bgOptionIds = backgroundOptions.map((l) => l.id).join(',')
+  useEffect(() => setPerTool((p) => dropHiddenBackgrounds(p, bgOptionIds.split(','))), [bgOptionIds])
+  // A ticked tool that offers none of the chosen sources is not run (it would otherwise run on other sources).
+  const idleTools = chosenSources.length ? tools.filter((k) => !offersAny(toolCfg(k), chosenSources)) : []
+  const runTools = tools.filter((k) => !idleTools.includes(k))
+  const canSubmit = !!list && (runTools.length > 0 || customIds.length > 0) && (customIds.length > 0 || chosenSources.length > 0)
     && (paradigm === 'ORA' || picked.every((l) => l.ranked))
 
   const submit = async () => {
@@ -110,8 +131,8 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
       for (const [i, l] of picked.entries()) {
         if (picked.length > 1) setProgress(`Starting runs for ${l.name} (${i + 1} of ${picked.length})`)
         const r = await start.mutateAsync({
-          listId: l.id, paradigm, tools, sourceIds: customIds, datasources: chosenSources, threshold,
-          perTool: Object.fromEntries(Object.entries(perTool).map(([k, v]) => [k, { ...v, threshold: v.threshold ?? threshold }])),
+          listId: l.id, paradigm, tools: runTools, sourceIds: customIds, datasources: chosenSources, threshold,
+          perTool: perToolFor(perTool, l, lists, listIds, threshold),
         })
         total.created.push(...r.created); total.reused.push(...r.reused)
         total.skipped.push(...r.skipped.map((x) => ({ tool: picked.length > 1 ? `${l.name} · ${x.tool}` : x.tool, reason: x.reason })))
@@ -128,7 +149,7 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
     <Modal title="New enrichment run" size="xl" onClose={onClose} palette={false}
       subtitle="Each selected tool runs separately; you can compare them afterwards."
       footer={<>
-        <span className="muted small">{picked.length > 1 ? `${picked.length} lists × ` : ''}{tools.length + customIds.length} run{tools.length + customIds.length === 1 ? '' : 's'}{picked.length > 1 ? ` = ${picked.length * (tools.length + customIds.length)} runs` : ''} · {chosenSources.length} sources</span>
+        <span className="muted small">{picked.length > 1 ? `${picked.length} lists × ` : ''}{runTools.length + customIds.length} run{runTools.length + customIds.length === 1 ? '' : 's'}{picked.length > 1 ? ` = ${picked.length * (runTools.length + customIds.length)} runs` : ''} · {chosenSources.length} sources</span>
         <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
         <button className="btn btn-primary" disabled={!canSubmit || start.isPending} onClick={submit}>{start.isPending ? 'Starting…' : picked.length > 1 ? `Run enrichment on ${picked.length} lists` : 'Run enrichment'}</button>
       </>}>
@@ -260,9 +281,9 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
               <button className="btn btn-ghost btn-sm" onClick={() => setDatasources([...supportedSources])}>Select all</button>
               <button className="btn btn-ghost btn-sm" onClick={() => setDatasources((paradigm === 'GSEA' ? config?.gseaDefaultDatasources : config?.defaultDatasources) ?? [])}>Defaults</button>
               {cellTypeSources.length > 0 && <button className="btn btn-ghost btn-sm" title="PanglaoDB, CellMarker, Azimuth, Tabula Sapiens and MSigDB C8 marker sets (Enrichr and clusterProfiler)"
-                onClick={() => { setParadigm('ORA'); setTools((t) => [...new Set([...t, 'enrichr', 'clusterprofiler'])]); setDatasources(cellTypeSources) }}>Cell types</button>}
+                onClick={() => { setParadigm('ORA'); setTools((t) => [...new Set([...t.filter((k) => offersAny(toolCfg(k), cellTypeSources)), 'enrichr', 'clusterprofiler'])]); setDatasources(cellTypeSources) }}>Cell types</button>}
               {literatureSources.length > 0 && <button className="btn btn-ghost btn-sm" title="PubMed (STRING), GeneSigDB and Rummagene (Enrichr): published gene sets"
-                onClick={() => { setParadigm('ORA'); setTools((t) => [...new Set([...t, 'string', 'enrichr'])]); setDatasources(literatureSources) }}>Literature</button>}
+                onClick={() => { setParadigm('ORA'); setTools((t) => [...new Set([...t.filter((k) => offersAny(toolCfg(k), literatureSources)), 'string', 'enrichr'])]); setDatasources(literatureSources) }}>Literature</button>}
               <button className="btn btn-ghost btn-sm" onClick={() => setDatasources([])}>Clear</button>
             </span>
           </div>
@@ -313,6 +334,7 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
             })}
           </div>
           )}
+          {idleTools.length > 0 && <Note kind="warning">{idleTools.map((k) => toolCfg(k)?.name ?? k).join(', ')} {idleTools.length === 1 ? 'offers' : 'offer'} none of the chosen sources and will not run.</Note>}
         </section>
 
         <section>
@@ -341,7 +363,7 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
                     <Field label="Threshold">
                       <input className="input input-narrow" type="number" min="0.0001" max="1" step="0.01" value={s.threshold ?? threshold} onChange={(e) => setTool(k, { threshold: Number(e.target.value) })} />
                     </Field>
-                    {paradigm === 'ORA' && <Field label="Background (statistical universe)" hint={t.supportsBackground ? 'By default, all annotated genes of the organism. Use a list when your experiment measured only some genes.' : 'This tool always uses its own background.'}>
+                    {paradigm === 'ORA' && <Field label="Background (statistical universe)" hint={!t.supportsBackground ? 'This tool always uses its own background.' : mixedOrganisms ? 'A background list is used only for the lists of its own organism. The others use the whole genome.' : 'By default, all annotated genes of the organism. Use a list when your experiment measured only some genes.'}>
                       <select className="input" disabled={!t.supportsBackground} value={s.backgroundListId ?? ''} onChange={(e) => setTool(k, { backgroundListId: e.target.value || undefined })}>
                         <option value="">Tool default (whole genome)</option>
                         {backgroundOptions.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.size} IDs)</option>)}

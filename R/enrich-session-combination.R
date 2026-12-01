@@ -211,7 +211,7 @@ CombinationSession <- R6::R6Class(
     #' 3. Consensus min/max on effective agreement
     #' 4. Source filter
     #' 5. Search filter (case-insensitive on Function, "Term ID", Term_ID_noLinks)
-    #' 6. P-value filter on CombPvalue
+    #' 6. P-value filter on the combined p-value over the selected runs
     #' 7. Term size filter on "Term Size"
     #'
     #' @param data DataFrame — raw combined results from getResults()
@@ -330,17 +330,11 @@ CombinationSession <- R6::R6Class(
         effectiveAgreement <- effectiveAgreement[as.character(data$Term_ID_noLinks)]
       }
 
-      # --- Step 6: P-value filter on CombPvalue ---
-      # TODO: This filters rows using the static CombPvalue column (Fisher's
-      # combined p-value across ALL runs). But bubble/heatmap sessions now
-      # recompute CombPvalue at render time for only the active (filtered)
-      # runs. This creates an inconsistency: a term might be discarded here
-      # because its all-runs CombPvalue exceeds the threshold, even though
-      # its active-runs CombPvalue would pass — or vice versa.
-      # Fix: recompute CombPvalue for active runs here before filtering.
-      # Requires access to perRunData + the active run IDs from filters$runs.
+      # --- Step 6: P-value filter on the combined p-value ---
+      # Fisher's p over the selected runs only, as the views show it (not the
+      # static all-runs CombPvalue, which counts runs the user switched off).
       if (!is.null(filters$pvalueMax) && is.finite(as.numeric(filters$pvalueMax))) {
-        pvals <- suppressWarnings(as.numeric(as.character(data$CombPvalue)))
+        pvals <- cmp_comb_pvalue(self, data, as.character(unlist(selectedRuns)))
         keep <- !is.na(pvals) & pvals <= as.numeric(filters$pvalueMax)
         data <- data[keep, , drop = FALSE]
         effectiveAgreement <- effectiveAgreement[as.character(data$Term_ID_noLinks)]

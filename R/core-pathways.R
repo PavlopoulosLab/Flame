@@ -52,7 +52,9 @@ kegg_gene_ids <- function(genes, taxid) {
   key <- paste(org, paste(sort(genes), collapse = ","))
   if (!is.null(.kegg_cache[[key]])) return(.kegg_cache[[key]])
   short <- ORGANISMS$short_name[ORGANISMS$taxid == taxid][1]
-  conv <- tryCatch(gprofiler2::gconvert(genes, organism = short, target = "ENTREZGENE_ACC", mthreshold = 1, filter_na = TRUE),
+  # Plain numbers are Entrez Gene IDs (a list of Entrez IDs): g:Profiler needs numeric_ns for them.
+  ns <- if (any(grepl("^[0-9]+$", genes))) "ENTREZGENE_ACC" else ""
+  conv <- tryCatch(gprofiler2::gconvert(genes, organism = short, target = "ENTREZGENE_ACC", numeric_ns = ns, mthreshold = 1, filter_na = TRUE),
                    error = function(e) NULL)
   if (is.null(conv) || !nrow(conv)) return(character(0))
   entrez <- stats::setNames(as.character(conv$target), conv$input)

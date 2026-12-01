@@ -119,7 +119,7 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
   min(1, max(1 / (k - 1), sum(diag(Sc))^2 / ((k - 1) * sum(Sc^2))))
 }
 
-.fmt_stat <- function(x, digits = 3) formatC(x, format = "f", digits = if (abs(x) >= 100) 1 else 2)
+.fmt_stat <- function(x, digits = 3) if (!is.finite(x)) "NA" else formatC(x, format = "f", digits = if (abs(x) >= 100) 1 else 2)
 
 #' Test one target. d: rows with group, pair, y. Returns omnibus (name, p, detail), posthoc, comparisons, assumptions.
 .bench_test_target <- function(d, groups, ctrl, ch, hypo = 0) {
@@ -200,6 +200,11 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
     return(list(omnibus = list(name = BENCH_TESTS$many[[test]], p = p, detail = detail), posthoc = postName, comparisons = cmp, assumptions = assumptions))
   }
   if (test %in% c("welch_anova", "bf_anova")) {
+    # Welch ANOVA weighs each group by n / variance: a group with identical values has no variance to weigh by.
+    flatG <- groups[vapply(groups, function(g) stats::var(d$y[d$group == g]) == 0, TRUE)]
+    if (test == "welch_anova" && length(flatG))
+      return(list(error = sprintf("Welch ANOVA needs some spread in every group, but all values of %s are the same (e.g. a control set to 100 or 1). Use Brown–Forsythe ANOVA or ordinary ANOVA instead.",
+                                  paste(flatG, collapse = " and "))))
     if (test == "welch_anova") { o <- stats::oneway.test(y ~ group, data = d, var.equal = FALSE); st <- list(stat = o$statistic, df1 = o$parameter[1], df2 = o$parameter[2], p = o$p.value) }
     else st <- .bf_anova(d$y, d$group)
     cmp <- .unequal_cmp(d, prs, post, k)
@@ -358,6 +363,12 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
     passLog <- unlist(lapply(unique(lg$target), function(tg) lapply(groups, function(g) { x <- lg$value[lg$target == tg & lg$group == g]; r <- one(x); pp <- primary(r); if (is.finite(pp)) pp >= 0.05 else NA })))
     passLog <- passLog[!is.na(passLog)]
     logSuggest <- length(passLog) > 0 && all(passLog)
+    # The test is then run on log2 values: check the SDs on that scale too.
+    if (logSuggest) sdOK <- all(vapply(unique(lg$target), function(tg) {
+      dt <- lg[lg$target == tg, , drop = FALSE]; dt$y <- dt$value
+      e <- .bench_assumptions(dt, groups)$equalSD
+      is.null(e) || !is.finite(e$p) || e$p >= 0.05
+    }, TRUE))
   }
   parametric <- allNormal || logSuggest
   test <- if (k == 2) { if (!parametric) (if (matched) "wilcoxon" else "mann_whitney") else if (matched) (if (logSuggest) "t_ratio" else "t_paired") else if (sdOK) "t_unpaired" else "t_welch" }

@@ -96,9 +96,10 @@ comparison_themes <- function(cs, filters = list(), cutoff = 0.35) {
   if (is.null(data) || !nrow(data)) stop("No terms match the current filters.")
   membership <- cs$getRunMembership()
   ids <- as.character(data$Term_ID_noLinks)
+  # p-values and genes over the active runs only, so runs switched off do not shape the themes.
   terms <- data.frame(id = ids, name = as.character(data$Function), source = as.character(data$Source),
-                      pvalue = suppressWarnings(as.numeric(data$CombPvalue)),
-                      genes = as.character(data$Union_Hits), stringsAsFactors = FALSE)
+                      pvalue = cmp_comb_pvalue(cs, data, active),
+                      genes = cmp_active_genes(cs, data, active)$all, stringsAsFactors = FALSE)
   terms$pvalue[!is.finite(terms$pvalue)] <- 1
   terms$runs <- lapply(ids, function(t) intersect(membership[[t]] %||% character(0), active))
   out <- term_themes(terms, cutoff)

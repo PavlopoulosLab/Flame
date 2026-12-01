@@ -136,10 +136,31 @@ notify_by_email <- function(ws, runId) {
   pending <- db_query("SELECT COUNT(*) AS n FROM runs WHERE ws = ? AND status IN ('queued','running')", list(ws))$n
   if (pending > 0) return(invisible(FALSE))   # one mail when the batch is done
   base <- Sys.getenv("FLAME_PUBLIC_URL", "")
-  body <- paste0("Subject: Your Flame results are ready\r\n\r\n",
+  # curl sends the message as it is: it needs its own From, To and Date headers (RFC 5322).
+  body <- paste0("From: ", from, "\r\n", "To: ", email, "\r\n", "Date: ", .mail_date(), "\r\n",
+                 "Subject: Your Flame results are ready\r\n",
+                 "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n",
                  "All enrichment runs in your Flame workspace have finished.\r\n",
                  if (nzchar(base)) paste0("Open your results: ", base, "/w/", ws, "\r\n") else "")
-  try(curl::send_mail(from, email, body, smtp_server = smtp, use_ssl = "try"), silent = TRUE)
+  tryCatch(curl::send_mail(from, email, body, smtp_server = smtp, use_ssl = "try", verbose = FALSE),
+           error = function(e) message("[email] sending failed: ", conditionMessage(e)))
+  invisible(TRUE)
+}
+
+# RFC 5322 date in English whatever the server's locale, e.g. "Tue, 01 Dec 2026 10:23:33 +0000".
+.mail_date <- function(t = Sys.time()) {
+  u <- as.POSIXlt(t, tz = "UTC")
+  sprintf("%s, %02d %s %d %s +0000", c("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")[u$wday + 1], u$mday,
+          month.abb[u$mon + 1], u$year + 1900, format(u, "%H:%M:%S"))
+}
+
+#' At startup no worker holds a job yet: runs and variant analyses left queued or running by
+#' the previous server process can never finish. Mark them as errors, so they can be run again
+#' (and no longer block reuse, the results email or the client's polling).
+reset_interrupted_jobs <- function() {
+  msg <- "Interrupted by a server restart. Please run it again."
+  for (tab in c("runs", "variant_analyses"))
+    db_exec(paste0("UPDATE ", tab, " SET status = 'error', error = ?, finished = ? WHERE status IN ('queued','running')"), list(msg, now_s()))
   invisible(TRUE)
 }
 

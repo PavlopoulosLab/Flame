@@ -96,7 +96,8 @@ export function autoFigWidth(nTargets: number, nGroups: number, o: PlotOpts): nu
 export interface FigTarget {
   target: string; error?: string
   values: { group: string; sample: string; value: number }[]
-  summary: { group: string; n: number; mean: number; sd: number | null; sem: number | null }[]
+  /** On a log scale: mean = geometric mean fold change; log2Mean / log2Sd / log2Sem give multiplicative error bars. */
+  summary: { group: string; n: number; mean: number; sd: number | null; sem: number | null; log2Mean?: number | null; log2Sd?: number | null; log2Sem?: number | null }[]
   comparisons?: { a: string; b: string; p: number; stars: string }[]
 }
 export interface FigInput { targets: FigTarget[]; groups: string[]; control: string; logScale: boolean }
@@ -170,22 +171,39 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
   const pos = (ti: number, gi: number) => ti + (gi - (k - 1) / 2) * step
   const stat = (t: FigTarget, g: string) => t.summary.find((x) => x.group === g)
   const mean = (t: FigTarget, g: string) => stat(t, g)?.mean ?? NaN
-  const err = (t: FigTarget, g: string) => {
+  // Error bar above and below the mean. Fold changes (log scale): SD / SEM / CI of log2 values, as multiples of the
+  // geometric mean, so the bar is uneven; otherwise the same both ways.
+  const errs = (t: FigTarget, g: string): [number, number] => {
     const s = stat(t, g)
-    if (!s) return 0
-    return (o.errBar === 'sd' ? s.sd : o.errBar === 'sem' ? s.sem : s.sem != null ? s.sem * t975(s.n - 1) : null) ?? 0
+    if (!s) return [0, 0]
+    const pick = (sd: number | null | undefined, sem: number | null | undefined) => (o.errBar === 'sd' ? sd : o.errBar === 'sem' ? sem : sem != null ? sem * t975(s.n - 1) : null) ?? 0
+    if (res.logScale && s.log2Mean != null && Number.isFinite(s.log2Mean)) {
+      const e = pick(s.log2Sd, s.log2Sem)
+      return [Math.max(0, 2 ** (s.log2Mean + e) - s.mean), Math.max(0, s.mean - 2 ** (s.log2Mean - e))]
+    }
+    const e = pick(s.sd, s.sem)
+    return [e, e]
   }
   const vals = (t: FigTarget, g: string) => t.values.filter((v) => v.group === g).map((v) => v.value)
   const showsBars = o.kind === 'bar' || o.kind === 'dots'
-  const top = (t: FigTarget, g: string) => Math.max(showsBars ? mean(t, g) + err(t, g) : -Infinity, ...(o.points || !showsBars ? vals(t, g) : [-Infinity]))
-  const bottom = (t: FigTarget, g: string) => Math.min(showsBars ? mean(t, g) - err(t, g) : Infinity, ...(o.points || !showsBars ? vals(t, g) : [Infinity]))
+  const top = (t: FigTarget, g: string) => Math.max(showsBars ? mean(t, g) + errs(t, g)[0] : -Infinity, ...(o.points || !showsBars ? vals(t, g) : [-Infinity]))
+  const bottom = (t: FigTarget, g: string) => Math.min(showsBars ? mean(t, g) - errs(t, g)[1] : Infinity, ...(o.points || !showsBars ? vals(t, g) : [Infinity]))
   // Brackets, labels and the range are placed in axis units: log10 of the value on a log axis (as Plotly wants).
   const T = (y: number) => (o.logY ? Math.log10(Math.max(y, 1e-12)) : y)
   const rawTops = ts.flatMap((t) => groups.map((g) => top(t, g))).filter(Number.isFinite)
   const rawBottoms = ts.flatMap((t) => groups.map((g) => bottom(t, g))).filter(Number.isFinite)
   const dataSpan = (Math.max(...rawTops, 0) - Math.min(0, ...rawBottoms)) || 1
   let ymax = Math.max(...rawTops.map(T), res.logScale ? T(1) : o.logY ? -Infinity : 0)
-  const ymin = o.logY ? Math.min(...rawBottoms.map(T)) : Math.min(0, ...rawBottoms)
+  // Log axis: a bottom at or below 0 (mean − SD, or a zero value) cannot be shown; the group's lowest positive point
+  // or mean is used instead, and Plotly clips the error bar at the axis.
+  const posBottom = (t: FigTarget, g: string) => {
+    const b = bottom(t, g)
+    if (b > 0) return b
+    const p = [...(o.points || !showsBars ? vals(t, g) : []), showsBars ? mean(t, g) : NaN].filter((v) => v > 0)
+    return p.length ? Math.min(...p) : NaN
+  }
+  const logBottoms = o.logY ? ts.flatMap((t) => groups.map((g) => posBottom(t, g))).filter(Number.isFinite) : []
+  const ymin = o.logY ? T(logBottoms.length ? Math.min(...logBottoms) : 1) : Math.min(0, ...rawBottoms)
   // One readout (e.g. viability): its name is the y-axis title; with several, the default title.
   const yTitleXY = o.yTitle.trim() || (one && !res.logScale && ts[0].target !== 'value' ? ts[0].target : defaultYTitle)
 
@@ -230,13 +248,13 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
     const line = { color: bw ? ink : fill(gi), width: 1.5 }
     if (o.kind === 'bar') {
       out.push({ type: 'bar', name: g, showlegend: ai === 0 && !one, legendgroup: g, yaxis: ax, x: xs, y: ts.map((t) => mean(t, g)), width: w,
-        error_y: { type: 'data', array: ts.map((t) => err(t, g)), visible: true, color: bw ? ink : '#374151', thickness: 1.3, width: o.cap },
+        error_y: { type: 'data', symmetric: false, array: ts.map((t) => errs(t, g)[0]), arrayminus: ts.map((t) => errs(t, g)[1]), visible: true, color: bw ? ink : '#374151', thickness: 1.3, width: o.cap },
         marker: bw ? { color: fill(gi), line: { color: ink, width: 1.2 } } : { color: fill(gi), opacity: o.points ? 0.35 : 0.8, line },
         hovertemplate: `${g}: %{y:.3g}<extra></extra>` })
     } else if (o.kind === 'dots') {
       out.push({ type: 'scatter', mode: 'markers', name: g, showlegend: ai === 0 && !one, legendgroup: g, yaxis: ax, x: xs, y: ts.map((t) => mean(t, g)),
         marker: { symbol: 'line-ew', size: Math.max(12, w * 260), line: { color: bw ? ink : fill(gi), width: 2.5 } },
-        error_y: { type: 'data', array: ts.map((t) => err(t, g)), visible: true, color: bw ? ink : fill(gi), thickness: 1.5, width: o.cap },
+        error_y: { type: 'data', symmetric: false, array: ts.map((t) => errs(t, g)[0]), arrayminus: ts.map((t) => errs(t, g)[1]), visible: true, color: bw ? ink : fill(gi), thickness: 1.5, width: o.cap },
         hovertemplate: `${g} mean: %{y:.3g}<extra></extra>` })
     } else if (o.kind === 'box') {
       const xv = ts.flatMap((t, ti) => vals(t, g).map(() => pos(ti, gi)))

@@ -85,7 +85,7 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
 
         # Parse results into standard format
         phase <- "parse"
-        enrichrResult <- private$parseResult(enrichrResult, length(inputList), shortName)
+        enrichrResult <- private$parseResult(enrichrResult, length(inputList), shortName, inputList)
 
         # Filter by datasources
         phase <- "datasource-filter"
@@ -227,7 +227,7 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
       return(databases)
     },
 
-    parseResult = function(enrichrResult, numInputs, shortName) {
+    parseResult = function(enrichrResult, numInputs, shortName, inputIds = NULL) {
       # Add database column from rownames
       enrichrResult$database <- sapply(strsplit(rownames(enrichrResult), "\\."), "[[", 1)
       rownames(enrichrResult) <- NULL
@@ -242,6 +242,14 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
 
       enrichrResult$querySize <- numInputs
       enrichrResult$Genes <- gsub(";", ",", enrichrResult$Genes)
+      # Enrichr upper-cases gene names (Trp53 -> TRP53): give hits back the case they were sent in.
+      if (length(inputIds)) {
+        caseMap <- stats::setNames(inputIds, toupper(inputIds)); caseMap <- caseMap[!duplicated(names(caseMap))]
+        enrichrResult$Genes <- vapply(strsplit(as.character(enrichrResult$Genes), ",", fixed = TRUE), function(g) {
+          if (all(is.na(g))) return(NA_character_)
+          back <- unname(caseMap[toupper(g)]); back[is.na(back)] <- g[is.na(back)]; paste(back, collapse = ",")
+        }, character(1))
+      }
 
       # Split overlap column
       enrichrResult <- tidyr::separate(

@@ -182,8 +182,8 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
         <ul className="stat-tests">
           <li><strong>Number of terms.</strong> {interpret(d.tests.detection, 'terms found by at least one run', 'Some runs report more terms than others, more than expected by chance.', 'No evidence that the runs report different numbers of terms.')}
             <br /><span className="muted small">This compares how many terms each run reports, not which terms are right. For agreement on the terms themselves, see Concordance at the top and Pairwise similarity.</span></li>
-          <li><strong>Term size.</strong> {interpret(d.tests.termSize, 'genes per term', 'The runs favour terms of different sizes (broad vs. specific).', 'The runs report terms of similar size.')}</li>
-          <li><strong>Significance.</strong> {interpret(d.tests.significance, '−log10 p of found terms', 'Some runs report systematically smaller p-values.', 'The runs report similar significance levels.')}
+          <li><strong>Term size.</strong> {interpret(d.tests.termSize, 'genes per term', 'The terms each run found alone differ in size (broad vs. specific).', 'The terms each run found alone are of similar size.')}</li>
+          <li><strong>Significance.</strong> {interpret(d.tests.significance, '−log10 p per term', 'Some runs give the shared terms systematically smaller p-values.', 'The runs give the shared terms similar p-values.')}
             <br /><span className="muted small">Tools compute and correct p-values differently, so a difference here describes how each tool reports, not which one is more reliable.</span></li>
         </ul>
       </section>

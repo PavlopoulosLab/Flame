@@ -60,24 +60,31 @@ apply_result_filters <- function(data, filters = list()) {
   data
 }
 
-#' Sort (descending by metric, ties by term ID) and keep the top N rows
+#' Sort (descending by metric, ties by term ID) and keep the top N rows.
+#' A metric missing on every term (fold enrichment without a background size, NES of an ORA run)
+#' ranks by significance instead; attr(, "sortBy") says which ranking was used.
 apply_top_sort <- function(data, top = 20L, sortBy = "-log10Pvalue") {
   if (is.null(data) || nrow(data) == 0) return(data)
-  orderCol <- switch(as.character(sortBy %||% "-log10Pvalue"),
+  sortBy <- as.character(sortBy %||% "-log10Pvalue")[1]
+  orderCol <- switch(sortBy,
                      "Term Coverage" = "Term Coverage %",
                      "Gene Ratio" = "Gene Ratio",
                      "Fold Enrichment" = "Fold Enrichment",
                      "NES" = "NES",
                      "-log10Pvalue")
-  if (orderCol %in% names(data)) {
-    values <- .num(data[[orderCol]])
-    if (orderCol == "NES") values <- abs(values)   # strongest enrichment in either direction
+  values <- if (orderCol %in% names(data)) .num(data[[orderCol]]) else NA_real_
+  if (orderCol == "NES") values <- abs(values)   # strongest enrichment in either direction
+  if (!any(is.finite(values))) { orderCol <- "-log10Pvalue"; values <- .num(data[[orderCol]]) }
+  used <- if (orderCol == "-log10Pvalue") "-log10Pvalue" else sortBy
+  if (length(values) == nrow(data)) {
     tieBreak <- if ("Term_ID_noLinks" %in% names(data)) as.character(data$Term_ID_noLinks) else seq_len(nrow(data))
     data <- data[order(-values, tieBreak, na.last = TRUE), , drop = FALSE]
   }
-  topN <- suppressWarnings(as.integer(unlist(top)[1]))
+  topN <- if (identical(as.character(unlist(top)[1]), "all")) .Machine$integer.max else suppressWarnings(as.integer(unlist(top)[1]))
   if (is.na(topN) || topN < 1L) topN <- 20L
-  data[seq_len(min(topN, nrow(data))), , drop = FALSE]
+  data <- data[seq_len(min(topN, nrow(data))), , drop = FALSE]
+  attr(data, "sortBy") <- used
+  data
 }
 
 #' Rows as a list of named records for JSON (stable column names)
@@ -123,28 +130,41 @@ apply_top_sort <- function(data, top = 20L, sortBy = "-log10Pvalue") {
   if (is.null(pairs)) data.frame(term = character(0), gene = character(0)) else unique(pairs)
 }
 
+# Pairwise views (term × term, gene × gene) show at most this many terms, so "all" stays quick to build and send.
+PAIRWISE_VIEW_MAX_TERMS <- 200L
+
+# Nonzero cells of a product of a sparse 0/1 incidence matrix (i, j, count), column by column.
+.pair_counts <- function(rows, cols, nrow, ncol, byRow = TRUE) {
+  M <- Matrix::sparseMatrix(i = rows, j = cols, x = 1, dims = c(nrow, ncol))
+  C <- if (byRow) Matrix::tcrossprod(M, M) else Matrix::crossprod(M, M)   # two arguments: a general (not symmetric) matrix
+  s <- as.data.frame(Matrix::summary(C))
+  s[order(s$j, s$i), , drop = FALSE]
+}
+
 #' Term × term similarity: common genes / union of genes × 100 (rounded to 2 dp)
 term_similarity_edges <- function(data) {
   pairs <- .term_pairs(data)
   terms <- unique(as.character(data$Term_ID_noLinks))
-  genesBy <- split(pairs$gene, pairs$term)
-  grid <- expand.grid(a = terms, b = terms, stringsAsFactors = FALSE)
-  common <- mapply(function(a, b) length(intersect(genesBy[[a]], genesBy[[b]])), grid$a, grid$b)
-  total <- mapply(function(a, b) length(union(genesBy[[a]], genesBy[[b]])), grid$a, grid$b)
-  keep <- common > 0
-  data.frame(source = grid$a[keep], target = grid$b[keep],
-             common = common[keep], total = total[keep],
-             similarity = round(common[keep] / total[keep] * 100, 2),
-             stringsAsFactors = FALSE)
+  if (nrow(pairs) == 0) return(data.frame(source = character(0), target = character(0), common = integer(0), total = integer(0),
+                                          similarity = numeric(0), stringsAsFactors = FALSE))
+  # Shared genes of every pair of terms in one sparse matrix product (seconds for thousands of terms).
+  genes <- unique(pairs$gene)
+  ti <- match(pairs$term, terms)
+  sz <- tabulate(ti, length(terms))
+  s <- .pair_counts(ti, match(pairs$gene, genes), length(terms), length(genes))
+  common <- as.integer(round(s$x)); total <- as.integer(sz[s$i] + sz[s$j] - common)
+  data.frame(source = terms[s$i], target = terms[s$j], common = common, total = total,
+             similarity = round(common / total * 100, 2), stringsAsFactors = FALSE)
 }
 
 #' Gene × gene shared functions: number of terms both genes hit
 gene_cooccurrence_edges <- function(data) {
   pairs <- .term_pairs(data)
   if (nrow(pairs) == 0) return(data.frame(source = character(0), target = character(0), shared = numeric(0)))
-  m <- merge(pairs, pairs, by = "term")
-  agg <- stats::aggregate(term ~ gene.x + gene.y, data = m, FUN = length)
-  data.frame(source = agg$gene.x, target = agg$gene.y, shared = agg$term, stringsAsFactors = FALSE)
+  # Sparse term × gene matrix: shared terms of every gene pair in one product, not a merge of all pairs.
+  terms <- unique(pairs$term); genes <- sort(unique(pairs$gene))
+  s <- .pair_counts(match(pairs$term, terms), match(pairs$gene, genes), length(terms), length(genes), byRow = FALSE)
+  data.frame(source = genes[s$i], target = genes[s$j], shared = as.integer(round(s$x)), stringsAsFactors = FALSE)
 }
 
 # ---- Networks ---------------------------------------------------------------
@@ -184,6 +204,13 @@ reduction_method <- function(filters) {
   if (m %in% REDUNDANCY_METHODS) m else "genes"
 }
 
+#' Similarity cut-off of the redundancy filter (a missing or non-numeric value gives the default).
+.reduce_cutoff <- function(filters, method) {
+  x <- .num(filters$reduceCutoff %||% NA)[1]
+  if (!length(x) || !is.finite(x)) x <- if (method == "genes") 0.5 else 0.7
+  x
+}
+
 #' REVIGO request a view needs and does not have cached yet (NULL otherwise): lets the
 #' API fetch it in a background worker instead of blocking.
 revigo_pending <- function(results, filters = list(), taxid = 9606L) {
@@ -191,7 +218,7 @@ revigo_pending <- function(results, filters = list(), taxid = 9606L) {
   if (!isTRUE(filters$reduce) || reduction_method(filters) != "revigo") return(NULL)
   inp <- revigo_input(apply_result_filters(results, filters))
   if (length(inp$ids) < 2) return(NULL)
-  cutoff <- .num(filters$reduceCutoff %||% 0.7)
+  cutoff <- .reduce_cutoff(filters, "revigo")   # as build_view, so both use the same cache key
   measure <- filters$reduceMeasure %||% "SIMREL"
   if (!is.null(revigo_table(inp$ids, inp$pvalues, taxid, cutoff, measure, fetch = FALSE))) return(NULL)
   list(ids = inp$ids, pvalues = inp$pvalues, taxid = taxid, cutoff = cutoff, measure = measure,
@@ -218,7 +245,7 @@ build_view <- function(results, view, filters = list(), top = 20L,
   reduction <- NULL
   if (isTRUE(filters$reduce) && filteredCount > 1) {
     method <- reduction_method(filters)
-    cutoff <- .num(filters$reduceCutoff %||% NA); if (!length(cutoff) || !is.finite(cutoff)) cutoff <- if (method == "genes") 0.5 else 0.7
+    cutoff <- .reduce_cutoff(filters, method)
     measure <- toupper(as.character(filters$reduceMeasure %||% "SIMREL"))[1]
     goTerms <- sum(.is_go_source(as.character(filtered$Source)))
     filtered <- reduce_redundancy(filtered, cutoff, method = method, taxid = taxid, measure = measure)
@@ -228,11 +255,18 @@ build_view <- function(results, view, filters = list(), top = 20L,
                       untouched = if (method == "genes") 0L else filteredCount - goTerms)
   }
   data <- apply_top_sort(filtered, top, sortBy)
+  sortUsed <- attr(data, "sortBy") %||% sortBy   # the ranking used (significance when the metric is missing)
+  # Term × term and gene × gene views grow with the square of the terms: cap them.
+  topCap <- NULL
+  if (view %in% c("heatmap-tt", "heatmap-gg", "network-tt", "network-gg") && !is.null(data) && nrow(data) > PAIRWISE_VIEW_MAX_TERMS) {
+    data <- data[seq_len(PAIRWISE_VIEW_MAX_TERMS), , drop = FALSE]
+    topCap <- PAIRWISE_VIEW_MAX_TERMS
+  }
 
   meta <- list(view = view, totalCount = total, filteredCount = filteredCount, reduction = reduction,
                shownCount = if (is.null(data)) 0L else nrow(data),
                availableSources = if (total > 0) as.list(sort(unique(as.character(results$Source)))) else list(),
-               sortBy = sortBy, top = top)
+               sortBy = sortUsed, top = top, topCap = topCap)
 
   if (is.null(data) || nrow(data) == 0) return(c(meta, list(terms = list())))
   terms <- .term_rows(data)
@@ -246,10 +280,11 @@ build_view <- function(results, view, filters = list(), top = 20L,
     return(c(meta, list(terms = terms, cells = .records(pairs))))
   }
   if (view == "heatmap-tt") {
-    return(c(meta, list(terms = terms, cells = .records(term_similarity_edges(data)))))
+    # A data frame is sent as the same JSON records, without one R list per cell.
+    return(c(meta, list(terms = terms, cells = term_similarity_edges(data))))
   }
   if (view == "heatmap-gg") {
-    return(c(meta, list(terms = terms, cells = .records(gene_cooccurrence_edges(data)))))
+    return(c(meta, list(terms = terms, cells = gene_cooccurrence_edges(data))))
   }
 
   layout <- as.character(settings$layout %||% "force")
@@ -259,15 +294,17 @@ build_view <- function(results, view, filters = list(), top = 20L,
     pairs <- .term_pairs(data)
     termIds <- unique(pairs$term)
     genes <- unique(pairs$gene)
+    # A gene named like a term (e.g. a regulon "STAT3" with STAT3 among its targets) needs its own node id.
+    geneIds <- ifelse(genes %in% termIds, paste0("gene:", genes), genes)
     nodes <- data.frame(
-      id = c(termIds, genes),
+      id = c(termIds, geneIds),
       label = c(termIds, genes),
       kind = c(rep("term", length(termIds)), rep("gene", length(genes))),
       group = c(as.character(data$Source[match(termIds, data$Term_ID_noLinks)]), rep("Gene", length(genes))),
       name = c(as.character(data$Function[match(termIds, data$Term_ID_noLinks)]), genes),
       stringsAsFactors = FALSE
     )
-    edges <- data.frame(from = pairs$term, to = pairs$gene, weight = 1, stringsAsFactors = FALSE)
+    edges <- data.frame(from = pairs$term, to = geneIds[match(pairs$gene, genes)], weight = 1, stringsAsFactors = FALSE)
     return(c(meta, list(terms = terms, network = .network_payload(nodes, edges, layout))))
   }
 
@@ -313,7 +350,11 @@ norma_payload_for_view <- function(results, view, filters = list(), top = 20L,
   net <- v$network
   if (is.null(net) || length(net$edges) == 0) stop("The current view has no edges to send.")
   terms <- v$terms
+  # Gene nodes go by their symbol (their id may carry a "gene:" prefix).
+  isGene <- vapply(net$nodes, function(n) identical(n$kind, "gene"), TRUE)
+  geneLabel <- stats::setNames(vapply(net$nodes[isGene], function(n) as.character(n$label), ""), vapply(net$nodes[isGene], function(n) as.character(n$id), ""))
   label <- function(id) {
+    if (id %in% names(geneLabel)) return(unname(geneLabel[[id]]))
     t <- Filter(function(x) identical(x$id, id), terms)
     if (length(t)) paste0(t[[1]]$name, " (", id, ")") else id
   }

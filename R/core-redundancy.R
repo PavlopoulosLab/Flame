@@ -204,7 +204,9 @@ revigo_input <- function(df, maxTerms = 3000L) {
 }
 
 .revigo_params <- function(taxid, cutoff, measure) {
-  cutoff <- REVIGO_CUTOFFS[which.min(abs(REVIGO_CUTOFFS - (suppressWarnings(as.numeric(cutoff))[1] %||% 0.7)))]
+  x <- suppressWarnings(as.numeric(cutoff))[1]
+  if (!length(x) || !is.finite(x)) x <- 0.7   # NA, NaN, Inf or text: use the default
+  cutoff <- REVIGO_CUTOFFS[which.min(abs(REVIGO_CUTOFFS - x))]
   measure <- toupper(as.character(measure %||% "SIMREL"))[1]
   if (!measure %in% REVIGO_MEASURES) measure <- "SIMREL"
   taxid <- suppressWarnings(as.integer(taxid))[1]

@@ -14,7 +14,7 @@ import { PaletteSelect } from '../components/PaletteSelect'
 import { CircosBundle } from '../components/viz'
 import { usePlainSelection } from '../lib/imageExport'
 import { ProgressBar, type JobProgress } from '../components/Progress'
-import { saveXlsx, sheetsByCategory } from '../lib/xlsx'
+import { saveXlsx, sheetsByCategory, type Sheet } from '../lib/xlsx'
 
 interface Analysis { id: string; name: string; organismTaxId: number; status: string; error?: string; inputCount: number; created: number; finished?: number; progress?: JobProgress | null }
 interface VariantRow {
@@ -36,7 +36,25 @@ function useImpactColors(): Record<string, string> {
   const rc = roleColors(usePaletteMode())
   return { HIGH: rc.high, MODERATE: rc.moderate, LOW: rc.low, MODIFIER: rc.modifier }
 }
-const CHR_ORDER = [...Array.from({ length: 22 }, (_, i) => String(i + 1)), 'X', 'Y', 'MT']
+// Chromosome order for any species: numbers first (1, 2, … 38), then X, Y, Z, W, MT, then other names.
+const chrKey = (c: string): [number, number, string] => {
+  const n = Number(c)
+  if (c !== '' && Number.isFinite(n)) return [0, n, '']
+  const k = ['X', 'Y', 'Z', 'W', 'MT', 'M'].indexOf(c)
+  return k >= 0 ? [1, k, ''] : [2, 0, c]
+}
+export const chrCmp = (a: string, b: string) => { const x = chrKey(a), y = chrKey(b); return x[0] - y[0] || x[1] - y[1] || x[2].localeCompare(y[2]) }
+export const chrOrder = (cs: Iterable<string>) => [...new Set(cs)].sort(chrCmp)
+/** The "Traits" sheet of the Excel export; it keeps its headers when no variant has a trait. */
+export const traitsSheet = (phenotypes: Phenotype[]): Sheet => ({
+  name: 'Traits', columns: ['Variant', 'Trait', 'Source', 'Risk allele', 'P-value', 'Study'],
+  rows: phenotypes.map((ph) => ({ Variant: ph.variant, Trait: ph.trait, Source: ph.source, 'Risk allele': ph.riskAllele ?? '', 'P-value': ph.pvalue ?? '', Study: ph.study ?? '' })),
+})
+/** Variants associated with a trait; trait names match without regard to case, as on the server. */
+export const traitVariantIds = (phenotypes: { trait: string; variant: string }[], trait: string) => {
+  const t = trait.toLowerCase()
+  return new Set(phenotypes.filter((p) => p.trait.toLowerCase() === t).map((p) => p.variant))
+}
 
 export default function VariantsPage() {
   return <PaletteScope id="variants"><VariantsPageBody /></PaletteScope>
@@ -207,7 +225,7 @@ function Report({ id }: { id: string }) {
         <BarCard title="Impact" onPick={(l, add) => byField(`impact ${l}`, (v) => v.impact === l, add)} rows={r.summary.impacts.filter((i) => i.count).map((i) => ({ label: i.impact, value: i.count, color: IMPACT_COLOR[i.impact] }))} />
         <BarCard title="Consequence" onPick={(l, add) => byField(l, (v) => v.consequence.replace(/_/g, ' ') === l, add)} color={pmR === 'flame' ? '#8b5cf6' : series[1]} rows={r.summary.consequences.slice(0, 10).map((c) => ({ label: c.consequence.replace(/_/g, ' '), value: c.count }))} />
         <BarCard title="Clinical significance (ClinVar)" onPick={(l, add) => byField(`ClinVar ${l}`, (v) => (v.clinicalSignificance ?? '').replace(/_/g, ' ').split(/,\s*/).includes(l), add)} color={pmR === 'flame' ? '#e11d48' : series[2]} rows={r.summary.clinical.slice(0, 10).map((c) => ({ label: c.significance.replace(/_/g, ' '), value: c.count }))} />
-        <BarCard title="Chromosome" onPick={(l, add) => byField(l, (v) => `chr${v.chr}` === l, add)} color={pmR === 'flame' ? '#6366f1' : series[0]} rows={[...r.summary.chromosomes].sort((x, y) => CHR_ORDER.indexOf(x.chromosome) - CHR_ORDER.indexOf(y.chromosome)).map((c) => ({ label: `chr${c.chromosome}`, value: c.count }))} vertical />
+        <BarCard title="Chromosome" onPick={(l, add) => byField(l, (v) => `chr${v.chr}` === l, add)} color={pmR === 'flame' ? '#6366f1' : series[0]} rows={[...r.summary.chromosomes].sort((x, y) => chrCmp(x.chromosome, y.chromosome)).map((c) => ({ label: `chr${c.chromosome}`, value: c.count }))} vertical />
       </div>
 
       {r.phenotypes.length > 0 && <VariantSankey result={r} onPick={pick} />}
@@ -242,13 +260,14 @@ function BarCard({ title, rows, vertical, color = '#f97316', onPick }: { title: 
 function Manhattan({ variants, selected, onSelect }: { variants: VariantRow[]; selected?: Set<string>; onSelect: (ids: string[], additive: boolean) => void }) {
   const series = roleColors(usePaletteMode()).series
   const pts = variants.filter((v) => v.pvalue && v.chr && v.pos)
+  const chrs = chrOrder(pts.map((p) => p.chr))
   const offsets = new Map<string, number>()
   let acc = 0
-  CHR_ORDER.forEach((c) => {
+  chrs.forEach((c) => {
     const max = Math.max(0, ...pts.filter((p) => p.chr === c).map((p) => p.pos))
     if (max) { offsets.set(c, acc); acc += max + 5e6 }
   })
-  const data = CHR_ORDER.filter((c) => offsets.has(c)).map((c, i) => {
+  const data = chrs.filter((c) => offsets.has(c)).map((c, i) => {
     const sub = pts.filter((p) => p.chr === c)
     return { type: 'scatter' as const, mode: 'markers' as const, name: `chr${c}`, showlegend: false,
       x: sub.map((p) => offsets.get(c)! + p.pos), y: sub.map((p) => -Math.log10(p.pvalue!)),
@@ -256,7 +275,7 @@ function Manhattan({ variants, selected, onSelect }: { variants: VariantRow[]; s
       customdata: sub.map((p) => p.id),
       marker: { size: sub.map((p) => (selected?.has(p.id) ? 12 : 8)), color: series[i % 2], line: { width: sub.map((p) => (selected?.has(p.id) ? 2 : 0)), color: '#111827' } } }
   })
-  const ticks = CHR_ORDER.filter((c) => offsets.has(c))
+  const ticks = chrs.filter((c) => offsets.has(c))
   return (
     <div className="chart-card">
       <h3>Manhattan plot</h3>
@@ -342,7 +361,7 @@ function VariantsTable({ variants, phenotypes, traitFilter, onClearTrait, name, 
   const [saved, setSaved] = useState<string | null>(null)
   const IMPACT_COLOR = useImpactColors()
   const [impact, setImpact] = useState<'all' | 'HIGH' | 'MODERATE+'>('all')
-  const traitVars = traitFilter ? new Set(phenotypes.filter((p) => p.trait === traitFilter).map((p) => p.variant)) : null
+  const traitVars = traitFilter ? traitVariantIds(phenotypes, traitFilter) : null
   const rows = variants.filter((v) => (!selection || selection.ids.has(v.id)) && (impact === 'all' || (impact === 'HIGH' ? v.impact === 'HIGH' : ['HIGH', 'MODERATE'].includes(v.impact))) && (!traitVars || traitVars.has(v.id)))
   const cols = [{ key: 'id', label: 'Variant' }, { key: 'location', label: 'Location' }, { key: 'alleles', label: 'Alleles' }, { key: 'consequence', label: 'Consequence' },
     { key: 'impact', label: 'Impact' }, { key: 'gene', label: 'Gene' }, { key: 'aminoAcids', label: 'Amino acids' }, { key: 'sift', label: 'SIFT' }, { key: 'polyphen', label: 'PolyPhen' },
@@ -367,7 +386,7 @@ function VariantsTable({ variants, phenotypes, traitFilter, onClearTrait, name, 
             ...sheetsByCategory(rows.map((v) => ({ Variant: v.id, Input: v.input, Location: v.location, Alleles: v.alleles, Consequence: v.consequence, Impact: v.impact,
               Gene: v.gene ?? '', 'All genes': v.allGenes, Biotype: v.biotype ?? '', 'Amino acids': v.aminoAcids ?? '', SIFT: v.sift ?? '', PolyPhen: v.polyphen ?? '',
               'gnomAD AF': v.gnomadAF ?? '', ClinVar: v.clinicalSignificance ?? '', 'P-value': v.pvalue ?? '' })), 'Impact', 'Variants'),
-            { name: 'Traits', rows: phenotypes.map((ph) => ({ Variant: ph.variant, Trait: ph.trait, Source: ph.source, 'Risk allele': ph.riskAllele ?? '', 'P-value': ph.pvalue ?? '', Study: ph.study ?? '' })) },
+            traitsSheet(phenotypes),
           ], `${name}_variants.xlsx`)}>Excel</button>
           <button className="btn btn-ghost btn-sm" onClick={() => saveText(toCsv(rows as unknown as Record<string, unknown>[], cols), `${name}_variants.csv`, 'text/csv')}>CSV</button>
         </div>
@@ -448,10 +467,9 @@ function GenomeCircos({ result, traitFilter, onTrait, selected, onPick }: { resu
   const [nTraits, setNTraits] = useState(8)
   const gwas = result.mode === 'gwas'
   const { sectors, items, links, traits } = useMemo(() => {
-    const vs = result.variants.filter((v) => v.chr && v.pos && CHR_ORDER.includes(v.chr))
-      .sort((a, b) => CHR_ORDER.indexOf(a.chr) - CHR_ORDER.indexOf(b.chr) || a.pos - b.pos)
+    const vs = result.variants.filter((v) => v.chr && v.pos).sort((a, b) => chrCmp(a.chr, b.chr) || a.pos - b.pos)
     const ids = new Set(vs.map((v) => v.id))
-    const chrs = CHR_ORDER.filter((c) => vs.some((v) => v.chr === c))
+    const chrs = chrOrder(vs.map((v) => v.chr))
     const shade = pm === 'gray' ? ['#525252', '#a3a3a3'] : ['#6366f1', '#a78bfa']
     const sectors = chrs.map((c, i) => ({ id: c, label: `chr${c}`, color: shade[i % 2] }))
     const rank: Record<string, number> = { HIGH: 4, MODERATE: 3, LOW: 2, MODIFIER: 1 }
@@ -464,7 +482,7 @@ function GenomeCircos({ result, traitFilter, onTrait, selected, onPick }: { resu
     const palette = categorical(pm)
     const top = (traitFilter ? [{ trait: traitFilter }] : result.summary.traits.slice(0, nTraits)).map((t, i) => ({ trait: t.trait, color: palette[i % palette.length] }))
     const links = top.flatMap(({ trait, color }) => {
-      const vars = [...new Set(result.phenotypes.filter((p) => p.trait === trait && ids.has(p.variant)).map((p) => p.variant))]
+      const vars = [...traitVariantIds(result.phenotypes, trait)].filter((v) => ids.has(v))
         .sort((a, b) => items.findIndex((x) => x.id === a) - items.findIndex((x) => x.id === b))
       // Small groups: every pair; large groups: a chain in genomic order (keeps the link count linear).
       const pairs = vars.length <= 8 ? vars.flatMap((a, i) => vars.slice(i + 1).map((b) => [a, b])) : vars.slice(1).map((b, i) => [vars[i], b])

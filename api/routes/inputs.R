@@ -10,11 +10,6 @@
 # Volcano / 2D tables: checked against TABLE_INPUT_MAX_BYTES by the parser instead of the 1 MB text limit.
 .table_text_arg <- function(b) paste(as.character(unlist(b$text %||% "")), collapse = "\n")
 
-.as_records <- function(df) {
-  if (is.null(df) || nrow(df) == 0) return(list())
-  lapply(seq_len(nrow(df)), function(i) as.list(df[i, , drop = FALSE]))
-}
-
 #* Example input for a method (upload, snps, textmining, volcano, reduction)
 #* @get /examples/<kind>
 #* @serializer flamejson
@@ -66,12 +61,16 @@ function(req, res) {
   api_handle(res, {
     parsed <- parse_snp_ids(.text_arg(body_of(req)))
     if (length(parsed$ids) == 0) api_abort(400, "No valid SNP rsIDs found. Use dbSNP IDs such as rs1130233.")
-    result <- gsnpense_convert(parsed$ids)
-    if (is.null(result) || nrow(result) == 0) api_abort(502, "Could not map the SNPs to genes. Check the rsIDs or try again later.")
-    stats <- summarize_gsnpense_mapping(parsed, result)
-    list(rows = .as_records(format_gsnpense_mapping_rows(result)), stats = stats,
-         genes = list(USERINPUT = as.list(extract_gsnpense_list_ids(result, "USERINPUT")),
-                      ENSG = as.list(extract_gsnpense_list_ids(result, "ENSG"))))
+    # g:SNPense is a web service: ask it from the external-service workers.
+    fetch_async(res, quote({
+      result <- gsnpense_convert(parsed$ids)
+      if (is.null(result) || nrow(result) == 0) api_abort(502, "Could not map the SNPs to genes. Check the rsIDs or try again later.")
+      rows <- format_gsnpense_mapping_rows(result)
+      list(rows = if (is.null(rows) || !nrow(rows)) list() else lapply(seq_len(nrow(rows)), function(i) as.list(rows[i, , drop = FALSE])),
+           stats = summarize_gsnpense_mapping(parsed, result),
+           genes = list(USERINPUT = as.list(extract_gsnpense_list_ids(result, "USERINPUT")),
+                        ENSG = as.list(extract_gsnpense_list_ids(result, "ENSG"))))
+    }), list(parsed = parsed))
   })
 }
 
@@ -86,15 +85,19 @@ function(req, res) {
     if (!isTRUE(validation$ok)) api_abort(400, validation$message)
     taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L))
     if (is.na(taxid) || !taxid %in% ORGANISMS$taxid) api_abort(400, "Unknown organism.")
-    extracted <- extract_entities(text, taxid)
-    if (is.null(extracted) || nrow(extracted) == 0)
-      api_abort(422, "No gene or protein names were found for this organism. Try another organism or more specific text.")
-    rows <- format_extract_entity_rows(extracted)
-    if (is.null(rows) || nrow(rows) == 0) api_abort(422, "No valid IDs were found in the text.")
-    # The client highlights matches itself from these rows (text nodes only);
-    # third-party HTML is never sent to the browser.
-    list(rows = .as_records(rows), stats = summarize_extract_entity_rows(rows, validation, rawResult = extracted),
-         organismTaxId = taxid, organismLabel = .organism_label(taxid))
+    # EXTRACT is a web service: ask it from the external-service workers.
+    fetch_async(res, quote({
+      extracted <- extract_entities(text, taxid, strict = TRUE)   # a tagger outage is not 'no names found'
+      if (is.null(extracted) || nrow(extracted) == 0)
+        api_abort(422, "No gene or protein names were found for this organism. Try another organism or more specific text.")
+      rows <- format_extract_entity_rows(extracted)
+      if (is.null(rows) || nrow(rows) == 0) api_abort(422, "No valid IDs were found in the text.")
+      # The client highlights matches itself from these rows (text nodes only);
+      # third-party HTML is never sent to the browser.
+      list(rows = lapply(seq_len(nrow(rows)), function(i) as.list(rows[i, , drop = FALSE])),
+           stats = summarize_extract_entity_rows(rows, validation, rawResult = extracted),
+           organismTaxId = taxid, organismLabel = label)
+    }), list(text = text, taxid = taxid, validation = validation, label = .organism_label(taxid)))
   })
 }
 
@@ -192,7 +195,7 @@ function(req, res) {
     b <- body_of(req)
     x <- tryCatch(parse_expression_matrix(paste(as.character(unlist(b$text %||% "")), collapse = "\n"), as.character(b$fileName %||% ""), if (is.null(b$log)) NA else isTRUE(b$log)),
                   error = function(e) api_abort(400, conditionMessage(e)))
-    expression_overview(x, b$topN %||% 1000L, b$k %||% 6L)
+    tryCatch(expression_overview(x, b$topN %||% 1000L, b$k %||% 6L), error = function(e) api_abort(400, conditionMessage(e)))
   })
 }
 
@@ -319,9 +322,14 @@ function(req, res) {
                                           if (is.null(b$log)) NA else isTRUE(b$log)), error = function(e) api_abort(400, conditionMessage(e)))
     method <- as.character(b$method %||% "ssgsea"); if (!method %in% c("ssgsea", "zscore", "progeny")) method <- "ssgsea"
     taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L)); if (is.na(taxid)) taxid <- 9606L
-    src <- intersect(as.character(unlist(b$sources %||% "HALLMARK")), names(TOOLS[[ToolId$CLUSTERPROFILER]]$datasourceCodes))
+    src <- as.character(unlist(b$sources %||% "HALLMARK"))
+    # MSigDB has no current KEGG sets, so KEGG would be dropped or fail later.
+    if (method != "progeny" && "KEGG" %in% src)
+      api_abort(400, "KEGG gene sets are not available for pathway activity. Use HALLMARK, REAC, WP or GO:BP.")
+    src <- intersect(src, names(TOOLS[[ToolId$CLUSTERPROFILER]]$datasourceCodes))
     if (!length(src)) src <- "HALLMARK"
-    tryCatch(pathway_activity(x, method, src, taxid), error = function(e) api_abort(422, conditionMessage(e)))
+    # Gene sets may be downloaded and scoring can be slow: run it off the API thread.
+    fetch_async(res, quote(pathway_activity(x, method, src, taxid)), list(x = x, method = method, src = src, taxid = taxid))
   })
 }
 

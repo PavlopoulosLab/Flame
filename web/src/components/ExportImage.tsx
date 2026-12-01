@@ -32,7 +32,8 @@ function ExportImageDialog({ source, onClose }: { source: ImageSource; onClose: 
   const transparentOk = !!fmt.alpha
   // JPEG and PDF have no transparency: fall back to white.
   const background: Background = bgChoice === 'transparent' && !transparentOk ? 'white' : bgChoice
-  const { w, h } = source.size(area)
+  // Same size as the saved file: without the legend when it is left out.
+  const { w, h } = source.size(area, legend)
 
   const save = async () => {
     Object.assign(last, { format, scale, background, area, legend, plain })

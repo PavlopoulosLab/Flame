@@ -306,15 +306,16 @@ survival_km <- function(x, clin, gene = NULL, by = c("gene", "column"), split = 
     s <- grp == g
     k <- km_fit(time[s], event[s])
     cens <- k$time[k$ncens > 0]
+    # I(): these stay JSON arrays even with a single value (a group with one time point, or no censoring).
     list(group = g, n = sum(s), events = sum(event[s]), median = r(k$median),
-         time = r(k$time), surv = r(k$surv), lower = r(k$lower), upper = r(k$upper),
-         nrisk = as.integer(k$nrisk), nevent = as.integer(k$nevent), ncens = as.integer(k$ncens),
-         censorTime = r(cens), censorSurv = r(k$surv[k$ncens > 0]),
-         atRisk = vapply(ticks, function(t) sum(time[s] >= t), 0L))
+         time = I(r(k$time)), surv = I(r(k$surv)), lower = I(r(k$lower)), upper = I(r(k$upper)),
+         nrisk = I(as.integer(k$nrisk)), nevent = I(as.integer(k$nevent)), ncens = I(as.integer(k$ncens)),
+         censorTime = I(r(cens)), censorSurv = I(r(k$surv[k$ncens > 0])),
+         atRisk = I(vapply(ticks, function(t) sum(time[s] >= t), 0L)))
   })
   list(by = by, gene = geneName, column = if (by == "column") column else NULL, split = if (by == "gene") split else NULL,
        splitLabel = if (by == "gene") KM_SPLITS[[split]] else NULL, cut = if (is.null(cut)) NULL else r(cut),
-       samples = length(time), events = sum(event), groups = groups, ticks = ticks,
+       samples = length(time), events = sum(event), groups = groups, ticks = I(ticks),
        logrank = list(chisq = r(lr$chisq), df = lr$df, p = r(lr$p)), hr = hr, note = note,
        timeColumn = clin$timeColumn, eventColumn = clin$eventColumn)
 }

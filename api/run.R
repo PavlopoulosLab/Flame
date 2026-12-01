@@ -26,6 +26,7 @@ source(file.path(FLAME_ROOT, "api", "helpers.R"))
 source(file.path(FLAME_ROOT, "api", "jobs.R"))
 
 invisible(db())
+reset_interrupted_jobs()
 purge_expired_workspaces()
 later::later(function() {
   hourly <- function() { try(purge_expired_workspaces(), silent = TRUE); later::later(hourly, 3600) }

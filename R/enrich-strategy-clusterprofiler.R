@@ -69,7 +69,8 @@ msigdb_sets <- function(taxid, sources) {
 }
 
 #' One standard frame from a clusterProfiler result (enrichResult or gseaResult) of one source:
-#' Source, ID, Function, p.adjust, setSize, hits ("/"-separated NCBI IDs), NES, ES.
+#' Source, ID, Function, p.adjust, setSize, hits ("/"-separated NCBI IDs), NES, ES, and for ORA
+#' each term's own query size n and universe size N (GeneRatio k/n, BgRatio M/N).
 .cp_std <- function(res, source, threshold, names = NULL) {
   if (is.null(res)) return(NULL)
   df <- as.data.frame(res)
@@ -85,6 +86,8 @@ msigdb_sets <- function(taxid, sources) {
              setSize = if (gsea) as.numeric(df$setSize) else as.numeric(sub("/.*", "", df$BgRatio)),
              hits = as.character(if (gsea) df$core_enrichment else df$geneID),
              NES = if (gsea) df$NES else NA_real_, ES = if (gsea) df$enrichmentScore else NA_real_,
+             n = if (gsea) NA_real_ else as.numeric(sub(".*/", "", df$GeneRatio)),
+             N = if (gsea) NA_real_ else as.numeric(sub(".*/", "", df$BgRatio)),
              stringsAsFactors = FALSE)
 }
 
@@ -165,14 +168,18 @@ cp_enrich <- function(mode, taxid, sources, genes = NULL, geneList = NULL, unive
   list(df = df, sets = sets, symbols = symbols, universeSize = length(univ), notes = notes)
 }
 
-#' Standard clusterProfiler frame -> FLAME result table
+#' Standard clusterProfiler frame -> FLAME result table. ORA rows keep the n and N each term was
+#' tested with (engines differ in universe), so Gene Ratio and Fold Enrichment match clusterProfiler.
 .cp_flame_frame <- function(df, symbols, querySize) {
   hitIds <- strsplit(df$hits, "/", fixed = TRUE)
   hits <- vapply(hitIds, function(g) { s <- unname(symbols[g]); s[is.na(s)] <- g[is.na(s)]; paste(unique(s), collapse = ",") }, character(1))
-  data.frame(Source = df$Source, Term_ID = df$ID, Function = df$Function,
-             `P-value` = df$p.adjust, `Term Size` = df$setSize,
-             `Query size` = querySize, `Intersection Size` = lengths(hitIds),
-             `Positive Hits` = hits, check.names = FALSE, stringsAsFactors = FALSE)
+  n <- if (!is.null(df[["n"]])) ifelse(is.na(df[["n"]]), querySize, df[["n"]]) else querySize
+  out <- data.frame(Source = df$Source, Term_ID = df$ID, Function = df$Function,
+                    `P-value` = df$p.adjust, `Term Size` = df$setSize,
+                    `Query size` = n, `Intersection Size` = lengths(hitIds),
+                    `Positive Hits` = hits, check.names = FALSE, stringsAsFactors = FALSE)
+  if (!is.null(df[["N"]]) && any(!is.na(df[["N"]]))) out$`Background Size` <- df[["N"]]   # per-term universe (ORA)
+  out
 }
 
 ClusterProfilerORAStrategy <- R6::R6Class("ClusterProfilerORAStrategy",
@@ -210,7 +217,10 @@ execute_gsea_run <- function(lst, params, customSets = NULL) {
   if (length(ids) != length(scores) || length(ids) < 15) stop("GSEA needs a ranked list (IDs with scores).")
 
   flame_progress(0.08, sprintf("Mapping %d ranked genes to NCBI Gene IDs", length(ids)))
-  conv <- gprofiler2::gconvert(ids, organism = shortName, target = "ENTREZGENE_ACC", mthreshold = 1, filter_na = TRUE)
+  # Plain Entrez Gene numbers need numeric_ns, else g:Profiler does not resolve them (as for ORA).
+  entrez <- isTRUE(lst$idFormat %in% c("ENTREZGENE_ACC", "ENTREZGENE")) && all(grepl("^[0-9]+$", ids))
+  conv <- gprofiler2::gconvert(ids, organism = shortName, target = "ENTREZGENE_ACC", numeric_ns = if (entrez) "ENTREZGENE_ACC" else "",
+                               mthreshold = 1, filter_na = TRUE)
   if (is.null(conv) || !nrow(conv)) stop("The list's IDs could not be mapped to NCBI Gene IDs.")
   ct <- data.frame(input = conv$input, target = as.character(conv$target), name = conv$name, stringsAsFactors = FALSE)
   sc <- scores[match(ct$input, ids)]

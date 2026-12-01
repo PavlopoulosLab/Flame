@@ -1,6 +1,9 @@
 # /api/utilities — quick actions on a list: convert IDs, find orthologs, PPI network
 
 .list_ids <- function(r) as.character(from_json(r$ids_json))
+# Arguments of ppi_network() for the external-service workers (which only know the flame package).
+.ppi_args <- function(r, b, extra = list())
+  c(list(ids = .list_ids(r), taxid = r$taxid, nt = b$networkType %||% "functional", ne = b$networkEdges %||% "evidence", sc = b$score %||% 400), extra)
 
 #* Convert a list's IDs (g:Convert). Body: { listId, targetFormat, mappingMode: all|best }
 #* @post /convert
@@ -10,11 +13,10 @@ function(req, res) {
     ws <- require_workspace(req)
     b <- body_of(req)
     r <- get_list(ws, as.character(b$listId %||% ""))
-    out <- tryCatch(convert_list_ids(.list_ids(r), r$taxid, as.character(b$targetFormat %||% ""),
-                                     if (identical(b$mappingMode, "best")) "best" else "all"),
-                    error = function(e) api_abort(422, conditionMessage(e)))
-    out$source <- list_row_to_obj(r)
-    out
+    # g:Convert is a web service: ask it from the external-service workers (errors become 422 there).
+    fetch_async(res, quote({ out <- convert_list_ids(ids, taxid, target, mode); out$source <- src; out }),
+                list(ids = .list_ids(r), taxid = r$taxid, target = as.character(b$targetFormat %||% ""),
+                     mode = if (identical(b$mappingMode, "best")) "best" else "all", src = list_row_to_obj(r)))
   })
 }
 
@@ -27,9 +29,9 @@ function(req, res) {
     ws <- require_workspace(req)
     b <- body_of(req)
     r <- get_list(ws, as.character(b$listId %||% ""))
-    out <- tryCatch(annotate_genes(.list_ids(r), r$taxid), error = function(e) api_abort(422, conditionMessage(e)))
-    out$source_list <- list_row_to_obj(r)
-    out
+    # MyGene.info is a web service: ask it from the external-service workers.
+    fetch_async(res, quote({ out <- annotate_genes(ids, taxid); out$source_list <- src; out }),
+                list(ids = .list_ids(r), taxid = r$taxid, src = list_row_to_obj(r)))
   })
 }
 
@@ -43,12 +45,10 @@ function(req, res) {
     r <- get_list(ws, as.character(b$listId %||% ""))
     target <- suppressWarnings(as.integer(b$targetTaxId))
     if (is.na(target) || !target %in% ORGANISMS$taxid) api_abort(400, "Choose a target organism.")
-    out <- tryCatch(find_orthologs(.list_ids(r), r$taxid, target, r$id_format,
-                                   if (identical(b$mappingMode, "best")) "best" else "all"),
-                    error = function(e) api_abort(422, conditionMessage(e)))
-    out$source <- list_row_to_obj(r)
-    out$targetTaxId <- target
-    out
+    # g:Orth is a web service: ask it from the external-service workers.
+    fetch_async(res, quote({ out <- find_orthologs(ids, taxid, target, idFormat, mode); out$source <- src; out$targetTaxId <- target; out }),
+                list(ids = .list_ids(r), taxid = r$taxid, target = target, idFormat = r$id_format,
+                     mode = if (identical(b$mappingMode, "best")) "best" else "all", src = list_row_to_obj(r)))
   })
 }
 
@@ -61,11 +61,9 @@ function(req, res) {
     ws <- require_workspace(req)
     b <- body_of(req)
     r <- get_list(ws, as.character(b$listId %||% ""))
-    out <- tryCatch(ppi_network(.list_ids(r), r$taxid, b$networkType %||% "functional",
-                                b$networkEdges %||% "evidence", b$score %||% 400),
-                    error = function(e) api_abort(422, conditionMessage(e)))
-    out$source <- list_row_to_obj(r)
-    out
+    # STRING is a web service: ask it from the external-service workers.
+    fetch_async(res, quote({ out <- ppi_network(ids, taxid, nt, ne, sc); out$source <- src; out }),
+                .ppi_args(r, b, list(src = list_row_to_obj(r))))
   })
 }
 
@@ -77,10 +75,7 @@ function(req, res) {
     ws <- require_workspace(req)
     b <- body_of(req)
     r <- get_list(ws, as.character(b$listId %||% ""))
-    net <- tryCatch(ppi_network(.list_ids(r), r$taxid, b$networkType %||% "functional",
-                                b$networkEdges %||% "evidence", b$score %||% 400),
-                    error = function(e) api_abort(422, conditionMessage(e)))
-    body <- tryCatch(arena3d_payload_for_ppi(net), error = function(e) api_abort(422, conditionMessage(e)))
-    fetch_async(res, quote(arena3d_open(body)), list(body = body))   # web service: from the external-service workers
+    # STRING and Arena3D are web services: both run on the external-service workers.
+    fetch_async(res, quote(arena3d_open(arena3d_payload_for_ppi(ppi_network(ids, taxid, nt, ne, sc)))), .ppi_args(r, b))
   })
 }

@@ -748,6 +748,16 @@ TOOLS[[ToolId$GENECODIS]] <- list(
   supportsBackground = TRUE
 )
 
+# Organisms without a g:Profiler short name, keyed by taxid for organismDatasources (E. coli K-12).
+ORGANISM_DATASOURCE_ALIASES <- c("511145" = "ecoli", "83333" = "ecoli")
+
+#' Key into a tool's organismDatasources: the organism's short name, else its alias (NA if neither)
+organismDatasourceKey <- function(taxid) {
+  key <- as.character(ORGANISMS$short_name[ORGANISMS$taxid == as.integer(taxid)][1])
+  if (is.na(key) || !nzchar(key)) key <- unname(ORGANISM_DATASOURCE_ALIASES[as.character(as.integer(taxid))])
+  key
+}
+
 # =============================================================================
 # 4. ORGANISMS - Loaded from RDS files at package load time
 # =============================================================================
@@ -756,6 +766,11 @@ ORGANISMS <- tryCatch(
   readRDS(getOrganismsPath("organismsDF.RDS")),
   error = function(e) readRDS("./organisms/organismsDF.RDS")
 )
+
+# Pig and wheat use g:Profiler's reference assembly, not the Meishan breed or the Robigus cultivar
+# the table kept (those lack sources such as WP and HP, and WebGestalt and GeneCodis do not know them).
+ORGANISMS[ORGANISMS$taxid == 9823L, c("short_name", "print_name")] <- list("sscrofa", "Sus scrofa (Pig) [NCBI Tax. ID: 9823]")
+ORGANISMS[ORGANISMS$taxid == 4565L, c("short_name", "print_name")] <- list("taestivum", "Triticum aestivum (Wheat) [NCBI Tax. ID: 4565]")
 
 TOOL_ORGANISMS <- tryCatch(
   readRDS(getOrganismsPath("toolOrganismsList.RDS")),
@@ -826,6 +841,13 @@ MSIGDB_SPECIES <- c(
 TOOL_ORGANISMS[[ToolId$CLUSTERPROFILER]] <- as.integer(names(MSIGDB_SPECIES))
 TOOL_ORGANISMS[[ToolId$REACTOME]] <- intersect(c(9606L, 10090L, 10116L, 9913L, 9823L, 9615L, 9031L, 8364L, 7955L, 7227L, 6239L,
                                                  4932L, 559292L, 4896L, 284812L, 44689L, 5833L, 1773L), ORGANISMS$taxid)
+# Yeast S288C (559292) is sent to STRING as 4932 (see stringSpecies).
+TOOL_ORGANISMS[[ToolId$STRING]] <- unique(c(TOOL_ORGANISMS[[ToolId$STRING]], 559292L))
+
+#' Taxid to send to STRING: STRING knows yeast only as 4932, not as S288C (559292)
+stringSpecies <- function(taxid) {
+  if (isTRUE(as.integer(taxid)[1] == 559292L)) 4932L else taxid
+}
 
 # Special organisms with non-standard tool/namespace preferences
 SPECIAL_ORGANISMS <- c("amellifera", "dmelanogaster")
@@ -885,7 +907,7 @@ WORKSPACE_COMMON_ORGANISM_TAXIDS <- c(
   7227L,   # Drosophila melanogaster
   7955L,   # Danio rerio
   6239L,   # Caenorhabditis elegans
-  4932L,   # Saccharomyces cerevisiae
+  559292L, # Saccharomyces cerevisiae S288C (the taxid g:Profiler, Enrichr, WebGestalt, PANTHER and GeneCodis use)
   3702L,   # Arabidopsis thaliana
   9913L,   # Bos taurus
   9823L,   # Sus scrofa
@@ -899,15 +921,15 @@ buildWorkspaceIdFormats <- function() {
   namespacePool <- c("Gene Symbol" = "USERINPUT", CORE_NAMESPACES, unlist(ORGANISM_NAMESPACES))
   namespacePool <- namespacePool[!duplicated(unname(namespacePool))]
 
-  commonValues <- c("USERINPUT", "ENSG", "ENSP", "ENTREZGENE", "UNIPROT_GN_ACC", "REFSEQ_MRNA")
+  commonValues <- c("USERINPUT", "ENSG", "ENSP", "ENTREZGENE_ACC", "UNIPROT_GN_ACC", "REFSEQ_MRNA")
 
   labelOverrides <- c(
     USERINPUT = "Gene Symbol",
     ENSG = "Ensembl Gene",
     ENSP = "Ensembl Protein",
     ENST = "Ensembl Transcript",
-    ENTREZGENE = "Entrez Gene",
-    ENTREZGENE_ACC = "Entrez Accession",
+    ENTREZGENE = "Entrez Gene Name",   # g:Profiler's ENTREZGENE is the gene name (TP53)
+    ENTREZGENE_ACC = "Entrez Gene ID",  # the number (7157)
     ENTREZGENE_TRANS_NAME = "Entrez Transcript",
     UNIPROT_GN = "UniProt Gene Name",
     UNIPROT_GN_ACC = "UniProt Accession",
@@ -928,10 +950,10 @@ buildWorkspaceIdFormats <- function() {
     ENSG = "ENSG00000141510",
     ENSP = "ENSP00000269305",
     ENST = "ENST00000269305",
-    ENTREZGENE = "7157",
+    ENTREZGENE = "TP53",
     ENTREZGENE_ACC = "7157",
     ENTREZGENE_TRANS_NAME = "NM_000546",
-    UNIPROT_GN = "TP53_HUMAN",
+    UNIPROT_GN = "TP53",
     UNIPROT_GN_ACC = "P04637",
     UNIPARC = "UPI0000000001",
     REFSEQ_PEPTIDE_ACC = "NP_000537",
@@ -1483,7 +1505,7 @@ normalizeWorkspaceIdFormat <- function(value) {
   legacyAliases <- c(
     SYMBOL = "USERINPUT",
     ENSEMBL = "ENSG",
-    ENTREZ = "ENTREZGENE",
+    ENTREZ = "ENTREZGENE_ACC",
     UNIPROT = "UNIPROT_GN_ACC"
   )
   if (normalized %in% names(legacyAliases)) {

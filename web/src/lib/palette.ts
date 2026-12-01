@@ -156,12 +156,15 @@ export function categoricalColor(m: PaletteMode | boolean, key: string, keys: st
 
 export type ColourScale = string | [number, string][]
 
-/** Continuous colour scale for the palette: a Plotly scale name, or low → high stops for "My colours".
+/** Plasma, as stops: Plotly has no scale of that name and would quietly use its own default (Reds). */
+export const PLASMA: [number, string][] = [[0, '#0d0887'], [0.25, '#7e03a8'], [0.5, '#cc4778'], [0.75, '#f89540'], [1, '#f0f921']]
+
+/** Continuous colour scale for the palette: a Plotly scale name, or low → high stops (Plasma, "My colours").
  *  `flameDefault` is used in the Flame palette. */
 export function sequentialScale(m: PaletteMode | boolean, flameDefault: string): ColourScale {
   const pm: PaletteMode = typeof m === 'boolean' ? (m ? 'cb' : 'flame') : m
   if (pm === 'custom') return [[0, custom.low], [1, custom.high]]
-  return { flame: flameDefault, cb: 'Cividis', vivid: 'Plasma', pastel: 'Blues', gray: 'Greys' }[pm]
+  return { flame: flameDefault, cb: 'Cividis', vivid: PLASMA, pastel: 'Blues', gray: 'Greys' }[pm]
 }
 
 /** Whether a Plotly scale needs reversing so that larger = darker/stronger (never for explicit stops). */

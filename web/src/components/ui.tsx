@@ -84,13 +84,16 @@ export function Modal({
   const titleId = useId()
   const inherited = useContext(ModalPaletteContext)
   const showPalette = palette ?? inherited
+  // Parents pass a new onClose on every render: keep the latest in a ref so focus is set only when the dialog opens.
+  const onCloseRef = useRef(onClose)
+  useEffect(() => { onCloseRef.current = onClose })
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null
     ref.current?.focus()
     // Only the top-most dialog reacts to Escape (dialogs can open on top of each other).
     const onKey = (e: KeyboardEvent) => {
       const all = document.querySelectorAll('.modal')
-      if (e.key === 'Escape' && all[all.length - 1] === ref.current) onClose()
+      if (e.key === 'Escape' && all[all.length - 1] === ref.current) onCloseRef.current()
     }
     document.addEventListener('keydown', onKey)
     document.body.classList.add('modal-open')
@@ -99,7 +102,7 @@ export function Modal({
       if (!document.querySelector('.modal-backdrop')) document.body.classList.remove('modal-open')
       prev?.focus?.()
     }
-  }, [onClose])
+  }, [])
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal modal-${size}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={ref}>
@@ -314,9 +317,14 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   )
 }
 
+/** Notes the viewer sent with its link (for example links left out), as plain text. */
+export const externalWarnings = (r: { warnings?: unknown }) =>
+  (Array.isArray(r.warnings) ? r.warnings : r.warnings == null ? [] : [r.warnings]).map(String).filter((w) => w.trim() !== '')
+
 /**
  * Sends the current data to an external viewer (Arena3D, NORMA) through the API
  * and opens the returned link in a new tab. Only http(s) links are opened.
+ * Notes the viewer returns with the link are shown under the button.
  */
 export function OpenExternalButton({ path, body, label, title, className = 'btn btn-secondary btn-sm', icon, caption }: {
   path: string; body: unknown; label: string; title: string; className?: string
@@ -325,17 +333,19 @@ export function OpenExternalButton({ path, body, label, title, className = 'btn 
 }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
+  const [warnings, setWarnings] = useState<string[]>([])
   return (
     <>
       <button type="button" className={className} disabled={busy} title={title} aria-busy={busy}
         onClick={() => {
-          setBusy(true); setErr(null)
+          setBusy(true); setErr(null); setWarnings([])
           // Open the tab synchronously (popup blockers), then point it at the link.
           const win = window.open('', '_blank')
-          api<{ url: string }>(path, { body })
+          api<{ url: string; warnings?: unknown }>(path, { body })
             .then((r) => {
               if (!/^https?:\/\//i.test(r.url)) throw new Error('The viewer returned an unexpected link.')
               if (win) { win.opener = null; win.location.href = r.url } else window.open(r.url, '_blank', 'noopener')
+              setWarnings(externalWarnings(r))
             })
             .catch((e) => { win?.close(); setErr(e) })
             .finally(() => setBusy(false))
@@ -349,6 +359,7 @@ export function OpenExternalButton({ path, body, label, title, className = 'btn 
         ) : busy ? 'Sending…' : label}
       </button>
       {err ? <ErrorNote error={err} /> : null}
+      {warnings.length > 0 && <Note kind="warning">{warnings.join(' ')}</Note>}
     </>
   )
 }

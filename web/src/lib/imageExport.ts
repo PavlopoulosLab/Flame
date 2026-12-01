@@ -42,8 +42,8 @@ export interface RenderOptions {
 export interface ImageSource {
   /** Default file name (no extension). */
   name: string
-  /** Size of the exported image in CSS px at 1×. */
-  size: (area: Area) => { w: number; h: number }
+  /** Size of the exported image in CSS px at 1×; `legend` says whether the legend is drawn (default: yes). */
+  size: (area: Area, legend?: boolean) => { w: number; h: number }
   /** Which options apply to this figure. */
   features: { legend?: boolean; area?: boolean; selection?: boolean }
   /** Vector rendering (also rasterised for PNG/JPEG/WebP/PDF unless `raster` is given). */
@@ -222,12 +222,13 @@ export function svgElementToString(svg: SVGSVGElement, o: RenderOptions, legend?
   })
 }
 
-/** Size of an HTML figure without its NO_EXPORT parts (e.g. a button row at the bottom). */
+/** Size of an HTML figure without its NO_EXPORT parts (e.g. a button row at the bottom).
+ *  A figure that scrolls sideways (a wide UpSet plot) counts its full width, not only the visible part. */
 export function htmlFigureSize(el: HTMLElement) {
-  const top = el.getBoundingClientRect().top
-  let bottom = top
+  const box = el.getBoundingClientRect()
+  let bottom = box.top
   ;[...el.children].forEach((c) => { if (!c.hasAttribute(NO_EXPORT)) bottom = Math.max(bottom, c.getBoundingClientRect().bottom) })
-  return { w: Math.ceil(el.getBoundingClientRect().width), h: Math.ceil(bottom - top) }
+  return { w: Math.ceil(box.width + Math.max(0, el.scrollWidth - el.clientWidth)), h: Math.ceil(bottom - box.top) }
 }
 
 /** HTML element → SVG with a foreignObject (rasterises faithfully in browsers). */
@@ -236,6 +237,8 @@ export function htmlElementToString(el: HTMLElement, o: RenderOptions): string {
     const { w, h } = htmlFigureSize(el)
     const clone = el.cloneNode(true) as HTMLElement
     inlineStyles(el, clone, 'all')
+    // Draw the whole figure: full width and no scroll box, else only the part scrolled into view is drawn.
+    clone.style.boxSizing = 'border-box'; clone.style.width = `${w}px`; clone.style.overflow = 'visible'
     clone.querySelectorAll(`[${NO_EXPORT}]`).forEach((n) => n.remove())
     clone.setAttribute('xmlns', XHTML)
     clone.style.margin = '0'
@@ -335,7 +338,8 @@ export async function renderImage(src: ImageSource, req: ExportRequest): Promise
   }
   try {
     if (req.format === 'svg') return new Blob([await src.svg(o)], { type: 'image/svg+xml' })
-    const { w, h } = src.size(req.area)
+    // The size of what is drawn: without the legend when it is left out, so the canvas and PDF page are not stretched.
+    const { w, h } = src.size(req.area, req.legend)
     let canvas: HTMLCanvasElement
     if (src.raster) canvas = await src.raster(o)
     else canvas = await rasterise(await src.svg(o), w, h, req.scale, background)

@@ -14,17 +14,7 @@ library(plumber)
 
 .rate <- new.env()
 
-# The client address for the rate limit. X-Forwarded-For is set by whoever sends the
-# request, so it is only used when the request comes from the reverse proxy on this
-# machine (or FLAME_TRUST_PROXY=1), and then its last entry, the one the proxy added.
-client_address <- function(req) {
-  remote <- req$REMOTE_ADDR %||% "local"
-  xff <- req$HTTP_X_FORWARDED_FOR %||% ""
-  trusted <- remote %in% c("127.0.0.1", "::1", "::ffff:127.0.0.1") || identical(Sys.getenv("FLAME_TRUST_PROXY"), "1")
-  if (!trusted || !nzchar(xff)) return(paste0("ip:", remote))
-  hops <- trimws(strsplit(xff, ",")[[1]])
-  paste0("ip:", utils::tail(hops[nzchar(hops)], 1) %||% remote)
-}
+# client_address() is defined in api/helpers.R, which api/run.R sources before this router.
 
 # ---- Security headers, body-size limit and a simple per-IP rate limit -------
 #* @filter guard

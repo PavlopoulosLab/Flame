@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState } from 'react'
 import { api, asset, getWorkspaceId, saveText } from '../../api/client'
-import { useConfig, useCreateList } from '../../api/hooks'
+import { LIST_CONTENT_CACHES, useConfig, useCreateList } from '../../api/hooks'
 import type { AnalyteList } from '../../api/types'
 import { NetworkGraph, type NetworkHandle } from '../../components/charts'
 import { LayoutSelect, NetworkOptions } from '../../components/NetworkOptions'
@@ -114,6 +114,12 @@ export function SaveDerived({ ids, defaultName, taxid, idFormat, meta, onDone }:
 
 interface AnnRow { input: string; status: 'ok' | 'alias' | 'notfound'; symbol?: string; name?: string; type?: string; chr?: string; start?: number; end?: number; band?: string; ensembl?: string; entrez?: string; ambiguous?: boolean; duplicateOf?: string }
 interface AnnResult { rows: AnnRow[]; stats: { total: number; ok: number; alias: number; notfound: number; duplicates: number; types: { type: string; n: number }[] }; source: string }
+
+/** Caches of results for a list's contents. The key keeps the list ID, which does not change when the list is edited. */
+/** Drop them after an edit, so the tools do not reuse results for the old IDs (an edit can keep the list's size). */
+export function forgetListContents(qc: QueryClient, listId: string) {
+  qc.removeQueries({ predicate: (q) => LIST_CONTENT_CACHES.includes(String(q.queryKey[0])) && q.queryKey[2] === listId })
+}
 
 /** The annotation of a list; fetched once and shared by the three tools. */
 function useAnnotation(list: AnalyteList) {
@@ -427,7 +433,7 @@ function Ppi({ list, onDone }: { list: AnalyteList; onDone: () => void }) {
   // A direct link to the same network on the STRING website, built from the list's IDs.
   const ids = useQuery({ queryKey: ['list-ids', getWorkspaceId(), list.id], queryFn: () => api<{ ids: string[] }>(`/lists/${list.id}`), staleTime: 60_000 })
   const stringUrl = ids.data?.ids?.length && list.size <= 2000
-    ? `https://string-db.org/cgi/network?${new URLSearchParams({ identifiers: ids.data.ids.join('\r'), species: String(list.organismTaxId),
+    ? `https://string-db.org/cgi/network?${new URLSearchParams({ identifiers: ids.data.ids.join('\r'), species: String(list.organismTaxId === 559292 ? 4932 : list.organismTaxId),
         required_score: score, network_flavor: edgesMode === 'evidence' ? 'evidence' : 'confidence', network_type: type === 'physical' ? 'physical' : 'functional' })}`
     : null
   const graph = useMemo(() => {

@@ -29,8 +29,13 @@ STRINGORAStrategy <- R6::R6Class("STRINGORAStrategy",
         return(NULL)
       }
 
+      # STRING returns only terms with FDR < 0.05, so a P-value metric or a looser cutoff cannot be applied as asked.
+      threshold <- as.numeric(params$threshold)
+      if (isTRUE(params$metric %in% c("p_value", "P-value")) || isTRUE(threshold > 0.05))
+        renderWarning("STRING returns only terms with FDR below 0.05. Terms above that cutoff are not shown, whatever the metric or threshold you chose.")
+
       # Parse API response
-      result <- private$parseResponse(response, params$metric)
+      result <- private$parseResponse(response, params$metric, inputList)
 
       if (!private$isResultValid(result)) {
         return(NULL)
@@ -42,7 +47,6 @@ STRINGORAStrategy <- R6::R6Class("STRINGORAStrategy",
       }
 
       # Filter by threshold
-      threshold <- as.numeric(params$threshold)
       result <- result[result$`P-value` <= threshold, ]
 
       if (nrow(result) == 0) {
@@ -76,6 +80,7 @@ STRINGORAStrategy <- R6::R6Class("STRINGORAStrategy",
     sendRequest = function(inputList, taxid, backgroundList) {
       url <- "https://string-db.org/api/tsv/enrichment"
       identifiers <- paste0(inputList, collapse = "%0d")
+      taxid <- stringSpecies(taxid)
 
       if (is.null(backgroundList)) {
         params <- list(identifiers = identifiers, species = taxid)
@@ -99,7 +104,7 @@ STRINGORAStrategy <- R6::R6Class("STRINGORAStrategy",
       return(TRUE)
     },
 
-    parseResponse = function(response, metric) {
+    parseResponse = function(response, metric, inputList) {
       responseBody <- rawToChar(httr::content(response, "raw"))
       result <- read.delim(text = responseBody, header = TRUE)
 
@@ -121,8 +126,8 @@ STRINGORAStrategy <- R6::R6Class("STRINGORAStrategy",
         "number_of_genes_in_background", "number_of_genes", "inputGenes"
       )]
 
-      allGenes <- unique(unlist(strsplit(paste(result$inputGenes, collapse = ","), ",")))
-      result$query_size <- length(allGenes)
+      # n is every submitted (mapped) gene, not only those found in a significant term
+      result$query_size <- length(unique(inputList))
 
       result <- result[, c(
         "category", "term", "description", sigColumn,
@@ -166,10 +171,10 @@ STRINGORAStrategy <- R6::R6Class("STRINGORAStrategy",
 
     mapStringTermIds = function(stringResult) {
       # Fix Reactome Pathway Term IDs
-      # STRING returns "HSA-1643685" but FLAME expects "R-HSA-1643685"
+      # STRING returns "HSA-1643685" / "MMU-1643685" but FLAME expects "R-HSA-1643685" (any species)
       if (any(stringResult$Source == "REAC")) {
         reac_mask <- stringResult$Source == "REAC"
-        hsa_mask <- reac_mask & grepl("^HSA-", stringResult$Term_ID)
+        hsa_mask <- reac_mask & grepl("^[A-Z]{3}-[0-9]+$", stringResult$Term_ID)
         if (any(hsa_mask)) {
           stringResult[hsa_mask, "Term_ID"] <- paste0("R-", stringResult[hsa_mask, "Term_ID"])
         }

@@ -63,11 +63,12 @@ parse_expression_matrix <- function(text, fileName = "", log = NA) {
 #' Clusters, heatmap and gene PCA of the most variable genes
 expression_overview <- function(x, topN = 1000L, k = 6L) {
   m <- x$matrix
-  topN <- max(20L, min(as.integer(topN), nrow(m), 3000L))
+  topN <- min(nrow(m), max(20L, min(as.integer(topN), 3000L)))   # never more rows than the matrix has
   k <- max(2L, min(as.integer(k), 20L))
   v <- apply(m, 1, stats::var)
   sel <- m[order(-v)[seq_len(topN)], , drop = FALSE]
   sel <- sel[apply(sel, 1, stats::sd) > 0, , drop = FALSE]
+  if (nrow(sel) < 2) stop("At least two genes must vary across the samples.")
   z <- t(scale(t(sel)))
   hc <- stats::hclust(stats::as.dist(1 - stats::cor(t(z))), method = "average")
   cl <- stats::cutree(hc, k = min(k, nrow(z) - 1))

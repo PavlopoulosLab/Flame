@@ -114,7 +114,9 @@ find_orthologs <- function(ids, sourceTaxid, targetTaxid, idFormat = "USERINPUT"
   if (is.null(tgt)) stop("Ortholog search is not available for the target organism.")
   if (identical(as.integer(sourceTaxid), as.integer(targetTaxid))) stop("Choose a target organism different from the list's organism.")
   res <- gorth_ids(ids, source_organism = src, target_organism = tgt,
-                   numeric_ns = if (identical(idFormat, "ENTREZGENE_ACC")) "ENTREZGENE_ACC" else "",
+                   # Lists tagged ENTREZGENE (the name namespace) may still hold numeric Entrez IDs.
+                   numeric_ns = if (identical(idFormat, "ENTREZGENE_ACC") ||
+                                    (identical(idFormat, "ENTREZGENE") && all(grepl("^[0-9]+$", ids)))) "ENTREZGENE_ACC" else "",
                    mthreshold = .mthreshold(mappingMode), filter_na = FALSE)
   if (is.null(res) || nrow(res) == 0) stop("No orthologs were found.")
   rows <- data.frame(rowId = paste0("r", seq_len(nrow(res))), original = .clean_chr(res$input),
@@ -137,10 +139,11 @@ ppi_network <- function(ids, taxid, networkType = "functional", networkEdges = "
   networkType <- if (identical(networkType, "physical")) "physical" else "functional"
   networkEdges <- if (identical(networkEdges, "confidence")) "confidence" else "evidence"
   score <- suppressWarnings(as.integer(score)); if (is.na(score) || !score %in% c(150L, 400L, 700L, 900L)) score <- 400L
+  taxid <- stringSpecies(taxid)   # yeast S288C is 4932 in STRING
 
   req <- httr::POST("https://string-db.org/api/json/get_string_ids",
                     body = list(identifiers = paste0(ids, collapse = "%0d"), species = taxid,
-                                caller_identity = "Flame@bib.fleming"))
+                                caller_identity = "Flame@bib.fleming"), httr::timeout(60))   # never wait forever on STRING
   if (httr::status_code(req) != 200) stop("STRING did not respond. Please try again later.")
   map <- jsonlite::fromJSON(rawToChar(httr::content(req, "raw")))
   if (!is.data.frame(map) || nrow(map) == 0) stop("None of the IDs could be mapped to STRING.")

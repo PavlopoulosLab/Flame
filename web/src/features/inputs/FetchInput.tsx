@@ -110,7 +110,7 @@ export function FetchInput({ mode, title, example, onClose, onCreated }: {
         {mode === 'disease' && extra && <DiseasePicker data={extra as never} onResult={setResult} call={call} showingGenes={!!result} />}
         {mode === 'geo' && extra && <GeoPicker data={extra as never} onResult={setResult} call={call} />}
         {mode === 'pubmed' && extra && <PubmedArticles data={extra as never} />}
-        {mode === 'clinvar' && extra && <ClinvarVariants data={extra as never} />}
+        {mode === 'clinvar' && extra && <ClinvarVariants data={extra as never} call={call} />}
         {result && <GenePicker r={result} mode={mode} onCreated={onCreated} />}
       </div>
     </Modal>
@@ -197,10 +197,13 @@ function DiseasePicker({ data, onResult, call, showingGenes }: {
     setGwas({ disease: d, r })
     onResult({ ...(r as unknown as GeneResult), organismTaxId: 9606, ranked: true, source: 'GWAS Catalog' })
   }
-  const annotate = async () => {
-    if (!gwas) return
-    const r = await api<{ id: string }>('/variants', { body: { name: `GWAS variants: ${gwas.disease.name}`, text: gwas.r.variants.map((v) => v.rsid).join('\n'), organismTaxId: 9606 } })
-    navigate(`/w/${getWorkspaceId()}/variants/${r.id}`)
+  const [starting, setStarting] = useState(false)
+  const annotate = async () => {   // through call(), so a failure shows in ErrorNote
+    if (!gwas || starting) return
+    setStarting(true)
+    const r = await call<{ id: string }>('Starting variant annotation', '/variants', { name: `GWAS variants: ${gwas.disease.name}`.slice(0, 80), text: gwas.r.variants.map((v) => v.rsid).join('\n'), organismTaxId: 9606 })
+    setStarting(false)
+    if (r) navigate(`/w/${getWorkspaceId()}/variants/${r.id}`)
   }
 
   if (showingGenes) {
@@ -215,7 +218,7 @@ function DiseasePicker({ data, onResult, call, showingGenes }: {
             <div className="row between wrap">
               <h3>{plural(gwas.r.total, 'GWAS variant')} (p ≤ 5e-8)</h3>
               <span className="row"><CopyButton label="Copy rsIDs" text={gwas.r.variants.map((v) => v.rsid).join('\n')} />
-                <button className="btn btn-secondary btn-sm" onClick={annotate} title="Annotate the variants with Ensembl VEP, dbSNP, gnomAD, ClinVar and traits">Annotate variants →</button></span>
+                <button className="btn btn-secondary btn-sm" disabled={starting} onClick={annotate} title="Annotate the variants with Ensembl VEP, dbSNP, gnomAD, ClinVar and traits">Annotate variants →</button></span>
             </div>
             <div className="table-scroll fetch-table"><table className="table compact">
               <thead><tr><th>Variant</th><th>p</th><th>Mapped genes</th><th>Reported trait</th><th>Study</th></tr></thead>
@@ -332,12 +335,16 @@ function PubmedArticles({ data }: { data: { articles: number; searched?: { query
 
 interface ClinvarVariant { uid: string; accession: string; title: string; type: string; genes: string[] | string; chrpos: string; consequence: string; clinical: string; review: string; conditions: string[] | string; conditionCount: number; rsid: string }
 
-function ClinvarVariants({ data }: { data: { searched?: { query: string; term: string; count: number } | null; variants: ClinvarVariant[]; multiGeneVariants?: number } }) {
+function ClinvarVariants({ data, call }: { data: { searched?: { query: string; term: string; count: number } | null; variants: ClinvarVariant[]; multiGeneVariants?: number }; call: Call }) {
   const navigate = useNavigate()
   const rsids = [...new Set(data.variants.map((v) => v.rsid).filter(Boolean))]
-  const annotate = async () => {
-    const r = await api<{ id: string }>('/variants', { body: { name: `ClinVar variants: ${data.searched?.query ?? ''}`.slice(0, 80), text: rsids.slice(0, 2000).join('\n'), organismTaxId: 9606 } })
-    navigate(`/w/${getWorkspaceId()}/variants/${r.id}`)
+  const [starting, setStarting] = useState(false)
+  const annotate = async () => {   // through call(), so a failure shows in ErrorNote
+    if (starting) return
+    setStarting(true)
+    const r = await call<{ id: string }>('Starting variant annotation', '/variants', { name: `ClinVar variants: ${data.searched?.query ?? ''}`.slice(0, 80), text: rsids.slice(0, 2000).join('\n'), organismTaxId: 9606 })
+    setStarting(false)
+    if (r) navigate(`/w/${getWorkspaceId()}/variants/${r.id}`)
   }
   return (
     <div className="stack-sm">
@@ -346,7 +353,7 @@ function ClinvarVariants({ data }: { data: { searched?: { query: string; term: s
         <span className="row">
           <CopyButton label="Copy accessions" text={data.variants.map((v) => v.accession).join('\n')} />
           {rsids.length > 0 && <CopyButton label="Copy rsIDs" text={rsids.join('\n')} />}
-          {rsids.length > 0 && <button className="btn btn-secondary btn-sm" onClick={annotate} title={`Full annotation of the ${rsids.length} variants that have an rsID, with Ensembl VEP, gnomAD and GWAS traits`}>Annotate variants →</button>}
+          {rsids.length > 0 && <button className="btn btn-secondary btn-sm" disabled={starting} onClick={annotate} title={`Full annotation of the ${rsids.length} variants that have an rsID, with Ensembl VEP, gnomAD and GWAS traits`}>Annotate variants →</button>}
         </span>
       </div>
       <div className="table-scroll fetch-table"><table className="table compact">

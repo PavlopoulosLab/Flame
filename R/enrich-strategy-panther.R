@@ -175,12 +175,9 @@ PANTHERORAStrategy <- R6::R6Class("PANTHERORAStrategy",
         results$term_id <- results$term$id
         results$term_label <- results$term$label
 
-        query_size <- if (nrow(allResults) == 0) {
-          max(results$number_in_list, na.rm = TRUE)
-        } else {
-          max(c(allResults$query_size[1], max(results$number_in_list, na.rm = TRUE)), na.rm = TRUE)
-        }
-        results$query_size <- query_size
+        # Query size is the number of input genes PANTHER mapped; the largest term overlap is only a fallback.
+        mc <- suppressWarnings(as.numeric(pantherResult$results$input_list$mapped_count))
+        results$query_size <- if (length(mc) == 1 && is.finite(mc) && mc > 0) mc else max(results$number_in_list, na.rm = TRUE)
 
         # Filter by threshold
         if (metric %in% c("False discovery rate", "FDR")) {

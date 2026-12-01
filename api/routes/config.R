@@ -55,7 +55,7 @@
     limits = list(maxLists = FLAME_LIMITS$maxLists, maxIdsPerList = FLAME_LIMITS$maxIdsPerList, maxRankedIds = FLAME_LIMITS$maxRankedIds,
                   maxTextBytes = FLAME_LIMITS$maxTextBytes, retentionDays = FLAME_LIMITS$retentionDays,
                   stringMaxIds = 500L),
-    emailNotifications = nzchar(Sys.getenv("FLAME_SMTP_URL", ""))
+    emailNotifications = nzchar(Sys.getenv("FLAME_SMTP_URL", "")) && nzchar(Sys.getenv("FLAME_SMTP_FROM", ""))
   )
 }
 

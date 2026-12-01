@@ -15,7 +15,7 @@
 
 CTD_BATCH_URL <- "https://ctdbase.org/tools/batchQuery.go"
 CHEMBL_API <- "https://www.ebi.ac.uk/chembl/api/data"
-UNIPROT_API <- "https://rest.uniprot.org/uniprotkb/search"
+UNIPROT_API <- "https://rest.uniprot.org/uniprotkb/stream"          # all matches in one answer (search pages at 500)
 OLS_API <- "https://www.ebi.ac.uk/ols4/api/search"
 NUTRITION_SOURCES <- c("ctd", "chembl", "uniprot", "geo", "lincs")
 
@@ -205,7 +205,7 @@ nutrition_uniprot <- function(term, taxid = 9606L) {
   num <- sub("^CHEBI:", "", chebi$obo_id)
   txt <- .nutri_cached(paste("uniprot", num, taxid), .http_text(UNIPROT_API, list(
     query = sprintf("(chebi:%s) AND (organism_id:%d) AND (reviewed:true)", num, taxid),
-    fields = "gene_primary,protein_name", format = "tsv", size = 500)))
+    fields = "gene_primary,protein_name", format = "tsv")))
   df <- utils::read.delim(text = txt, quote = "", colClasses = "character", check.names = FALSE)
   df <- df[nzchar(df[[1]]), , drop = FALSE]
   if (!nrow(df)) stop(sprintf("No reviewed proteins of this organism are annotated with %s (%s) in UniProt.", chebi$label, chebi$obo_id))
@@ -229,7 +229,7 @@ nutrition_geo <- function(term, organisms = "human", maxSignatures = 60L) {
   nodes <- .nutri_cached(paste("geo-search", tolower(term)), .gql(RUMMAGEO_API,
     "query($t:[String]!,$n:Int!){ geneSetTermSearch(terms:$t, first:$n){ nodes { id term gse title sampleGroups geneSetById { species } } } }",
     list(t = list(term), n = 300L))$geneSetTermSearch$nodes)
-  nodes <- Filter(function(x) grepl(term, x$title %||% "", ignore.case = TRUE, fixed = TRUE), nodes %||% list())
+  nodes <- Filter(function(x) grepl(tolower(term), tolower(x$title %||% ""), fixed = TRUE), nodes %||% list())   # fixed = TRUE ignores ignore.case
   if (!length(nodes)) stop(sprintf("No GEO study in RummaGEO has '%s' in its title.", term))
   species <- vapply(nodes, function(x) x$geneSetById$species %||% "", "")
   keep <- if (identical(organisms, "all")) species %in% c("human", "mouse") else species == "human"
@@ -244,6 +244,8 @@ nutrition_geo <- function(term, organisms = "human", maxSignatures = 60L) {
     ta <- tolower(g$titles[[m[2]]] %||% ""); tb <- tolower(g$titles[[m[3]]] %||% "")
     hasA <- grepl(tolower(term), ta, fixed = TRUE); hasB <- grepl(tolower(term), tb, fixed = TRUE)
     if (hasB && !hasA) return(1); if (hasA && !hasB) return(-1)
+    # another group names the compound: this contrast leaves it out (e.g. other drug vs control)
+    if (!hasA && !hasB && any(grepl(tolower(term), tolower(unlist(g$titles)), fixed = TRUE))) return(NA_real_)
     ca <- grepl(control, ta, perl = TRUE); cb <- grepl(control, tb, perl = TRUE)
     if (ca && !cb) return(1); if (cb && !ca) return(-1)
     NA_real_
@@ -267,7 +269,7 @@ nutrition_geo <- function(term, organisms = "human", maxSignatures = 60L) {
   single <- length(studies) == 1L
   if (single) {
     # one study: count its contrasts instead, and ask for two that agree when it has several
-    nContrasts <- sum(gse == studies)
+    nContrasts <- length(unique(sub(" (up|dn)$", "", vapply(nodes, `[[`, "", "term")[gse == studies])))   # up and dn sets are one contrast
     nu <- pmax(raw[, 1], 0); nd <- pmax(-raw[, 1], 0)
     need <- if (nContrasts >= 2) 2L else 1L
   } else {

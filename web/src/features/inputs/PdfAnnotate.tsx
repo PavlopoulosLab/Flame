@@ -5,7 +5,7 @@ import { api, saveText } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
 import { BusyBar, ErrorNote, Note, OrganismPicker } from '../../components/ui'
 import { isHttpUrl, toCsv } from '../../lib/format'
-import { annotatePdf, findMentions, locate, mergeBoxes, textLayerString, type PdfMark, type RGB } from '../../lib/pdfText'
+import { annotatePdf, findMentions, locate, mergeBoxes, textChunks, textLayerString, type PdfMark, type RGB } from '../../lib/pdfText'
 import { SaveList } from './InputModal'
 
 type Kind = 'genes' | 'chemicals' | 'organisms' | 'process' | 'component' | 'function' | 'tissues' | 'diseases' | 'environments' | 'phenotypes'
@@ -90,10 +90,16 @@ function PdfDocument({ source, organism, kinds, active, rerun, onCreated, onStat
     if (!pageTexts) return
     setBusy('Recognising entities with the EXTRACT tagger'); setErr(null); setHits({}); setPopup(null)
     try {
-      const r = await api<{ entities: Entity[] }>('/inputs/textmining/annotate', { body: { text: pageTexts.join('\n\n').slice(0, 500000), organismTaxId: organism, kinds: [...kinds] } })
-      setEntities(r.entities)
+      // A long PDF goes to the tagger in parts (it takes at most 500,000 characters at a time); same entities are merged.
+      const parts = textChunks(pageTexts), seen = new Set<string>(), found: Entity[] = []
+      for (const [i, text] of parts.entries()) {
+        if (parts.length > 1) setBusy(`Recognising entities with the EXTRACT tagger (part ${i + 1} of ${parts.length})`)
+        const r = await api<{ entities: Entity[] }>('/inputs/textmining/annotate', { body: { text, organismTaxId: organism, kinds: [...kinds] } })
+        for (const e of r.entities) { const k = `${e.kind}\u0001${e.name}\u0001${e.id}`; if (!seen.has(k)) { seen.add(k); found.push(e) } }
+      }
+      setEntities(found)
       setShown(new Set(kinds))
-      const genes = r.entities.filter((e) => e.kind === 'genes')
+      const genes = found.filter((e) => e.kind === 'genes')
       const amb = (n: string) => new Set(genes.filter((g) => g.name.toLowerCase() === n.toLowerCase()).map((g) => g.id)).size > 1
       setChosen(new Set(genes.filter((g) => !amb(g.name)).map((g) => g.id)))
     } catch (e) { setErr(e) } finally { setBusy(null) }
@@ -168,6 +174,7 @@ function PdfDocument({ source, organism, kinds, active, rerun, onCreated, onStat
       {busy && <BusyBar label={busy} expect={busy.startsWith('Recognising') ? Math.min(60, 6 + chars / 8000) : 6} />}
       <ErrorNote error={err} />
       {pdf && chars < 20 && <Note kind="warning">This PDF has no text layer (probably a scan), so there is no text to annotate.</Note>}
+      {entities?.length === 0 && !busy && !err && <Note kind="warning">The EXTRACT tagger found no entities. If the text should have some, the tagger may not have answered. Press Annotate again to retry.</Note>}
       {entities && (
         <div className="row wrap pdfdoc-bar">
           <span className="small"><strong>{file?.name}</strong> · {pdf?.numPages} page{pdf?.numPages === 1 ? '' : 's'}{(pdf?.numPages ?? 0) > MAX_PAGES ? ` (first ${MAX_PAGES} shown)` : ''} · {entities.length.toLocaleString()} entities</span>

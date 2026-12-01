@@ -13,8 +13,33 @@ export interface KmData {
 type Cell = string | number | null
 export interface KmTable { name: string; columns: string[]; rows: Cell[][] }
 
+// The server drops the brackets of one-element vectors (a group with one time, one censored sample), so make them arrays again.
+const KM_VECTORS = ['time', 'surv', 'lower', 'upper', 'nrisk', 'nevent', 'ncens', 'censorTime', 'censorSurv', 'atRisk'] as const
+const asArray = (v: unknown) => (Array.isArray(v) ? v : v === undefined ? v : [v])
+export function kmArrays<R extends { groups: object[]; ticks: unknown }>(r: R): R {
+  return { ...r, ticks: asArray(r.ticks) ?? [], groups: r.groups.map((g) => {
+    const o: Record<string, unknown> = { ...g }
+    for (const k of KM_VECTORS) if (k in o) o[k] = asArray(o[k])
+    return o
+  }) } as R
+}
+
+/** A short signature of a whole text (length and FNV-1a hash), to notice any edit, not only one that changes the length. */
+export function textSig(s: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193)
+  return `${s.length}:${(h >>> 0).toString(36)}`
+}
+
+/** Only the newest request may show its answer: next() starts one, drop() makes the one in flight stale. */
+export function requestGate() {
+  let n = 0
+  return { next: () => ++n, drop: () => { n++ }, isCurrent: (id: number) => id === n }
+}
+
 /** The three tables: curves (long format), numbers at risk, summary. */
-export function kmTables(r: KmData, timeLabel: string): KmTable[] {
+export function kmTables(r0: KmData, timeLabel: string): KmTable[] {
+  const r = kmArrays(r0)
   const curves: KmTable = {
     name: 'Curves', columns: ['Group', timeLabel, 'At risk', 'Events', 'Censored', 'Survival', '95% CI low', '95% CI high'],
     rows: r.groups.flatMap((g) => g.time.map((t, i) => [g.group, t, g.nrisk?.[i] ?? null, g.nevent?.[i] ?? null, g.ncens?.[i] ?? null, g.surv[i], g.lower[i], g.upper[i]])),

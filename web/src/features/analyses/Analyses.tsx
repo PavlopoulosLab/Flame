@@ -20,7 +20,9 @@ const NO_IDS: string[] = []
 type Tile = TaskType | 'ppi'
 const TILES: Tile[] = ['tf', 'kinase', 'drugs', 'ppi', 'robustness']
 const PPI_INFO = { title: 'Protein network and modules', icon: 'ppi', tool: 'STRING', text: 'Known and predicted interactions among your proteins; find network modules and what each one does; select and save sub-networks.' }
-const ROBUST_SOURCES = ['GO:BP', 'GO:MF', 'GO:CC', 'KEGG', 'REAC', 'WP', 'HALLMARK']
+// MSigDB has no current KEGG sets, so robustness checks cannot test KEGG.
+export const ROBUST_SOURCES = ['GO:BP', 'GO:MF', 'GO:CC', 'REAC', 'WP', 'HALLMARK']
+export const ROBUST_DEFAULT = ['GO:BP', 'REAC']
 
 /**
  * "Regulators & drugs" section: analyses that go beyond term enrichment —
@@ -112,7 +114,7 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
   const [down, setDown] = useState(guessDown ?? '')
   const [kind, setKind] = useState<'chemical' | 'crispr'>('chemical')
   const [score, setScore] = useState('700')
-  const [sources, setSources] = useState<string[]>(['GO:BP', 'KEGG', 'REAC'])
+  const [sources, setSources] = useState<string[]>(ROBUST_DEFAULT)
   const [text, setText] = useState('')
   const [name, setName] = useState('Metabolites')
   const [organism, setOrganism] = useState(9606)
@@ -396,11 +398,20 @@ function ModulesView({ r, taxid, onDone }: { r: ModulesResult; taxid: number; on
   )
 }
 
+/** Results saved before all terms were sent hold only the 300 most significant: say so when the list is shorter than the count. */
+export const robustCapNote = (listed: number, significant: number) =>
+  listed < significant ? `The list, filters and exports below include the ${listed.toLocaleString()} most significant of the ${significant.toLocaleString()} significant terms.` : null
+/** The table shows the first 200 rows; say so when there are more. */
+export const robustTableNote = (rows: number, max = 200) =>
+  rows > max ? `Showing ${max} of ${rows.toLocaleString()} terms. Excel and CSV include them all.` : null
+
 function RobustnessView({ r }: { r: RobustnessResult }) {
   const [sel, setSel] = useState<string[]>([])
   const selV = usePlainSelection(sel, NO_IDS) // none while an image is exported without highlighting
   const [only, setOnly] = useState<'all' | 'stable' | 'fragile'>('all')
   const shown = r.terms.filter((t) => (only === 'all' ? true : only === 'stable' ? t.stability >= 0.8 : t.stability < 0.5))
+  const rows = sel.length ? r.terms.filter((t) => sel.includes(t.id)) : shown
+  const capNote = robustCapNote(r.terms.length, r.significant)
   const exp = r.terms.map((t) => ({ term_id: t.id, term: t.name, source: t.source, padj: t.padj, stability: t.stability, random_rate: t.randomRate, genes: t.genes ?? '' }))
   return (
     <div className="stack">
@@ -415,6 +426,7 @@ function RobustnessView({ r }: { r: RobustnessResult }) {
           : r.medianRandom < r.significant / 10 ? `Random lists of the same size give about ${r.medianRandom} significant terms, far fewer than your ${r.significant}: the enrichment is unlikely to be chance.`
           : `Random lists of the same size give about ${r.medianRandom} significant terms — not far from your ${r.significant}. Treat the enrichment with caution (very generic sets, or a list that is close to random).`}
       </Note>
+      {capNote && <Note kind="info">{capNote}</Note>}
       <div className="two-col-tight">
         <div className="chart-card">
           <h3>Stability of each term</h3>
@@ -440,8 +452,8 @@ function RobustnessView({ r }: { r: RobustnessResult }) {
         <label>Show <select className="input input-sm" value={only} onChange={(e) => setOnly(e.target.value as typeof only)}><option value="all">all significant terms</option><option value="stable">stable (≥ 80%)</option><option value="fragile">fragile (&lt; 50%)</option></select></label>
         {sel.length > 0 && <><span className="small">{sel.length} selected</span><button className="btn btn-ghost btn-sm" onClick={() => setSel([])}>Clear</button></>}
         <span className="toolbar-spacer" />
-        <CopyButton label="Copy names" text={(sel.length ? r.terms.filter((t) => sel.includes(t.id)) : shown).map((t) => t.name).join('\n')} />
-        <button className="btn btn-ghost btn-sm" title="Excel workbook: all terms, one sheet per source, and the FDR thresholds" onClick={() => saveXlsx([
+        <CopyButton label="Copy names" text={rows.map((t) => t.name).join('\n')} />
+        <button className="btn btn-ghost btn-sm" title={`Excel workbook: ${capNote ? 'the listed' : 'all'} terms, one sheet per source, and the FDR thresholds`} onClick={() => saveXlsx([
           ...sheetsByCategory(r.terms.map((t) => ({ Source: t.source, 'Term ID': t.id, Term: t.name, 'Adjusted p': t.padj, Stability: t.stability, 'Random rate': t.randomRate, Genes: t.genes ?? '' })), 'Source', 'Terms'),
           { name: 'FDR thresholds', rows: r.thresholds.map((t) => ({ 'FDR threshold': t.fdr, 'Significant terms': t.terms })) },
         ], 'flame_robustness.xlsx')}>Excel</button>
@@ -449,13 +461,14 @@ function RobustnessView({ r }: { r: RobustnessResult }) {
       </div>
       <div className="table-scroll"><table className="table compact">
         <thead><tr><th>Term</th><th>Source</th><th>Adjusted p</th><th>Stability</th><th>Random rate</th><th>Genes</th></tr></thead>
-        <tbody>{(sel.length ? r.terms.filter((t) => sel.includes(t.id)) : shown).slice(0, 200).map((t) => (
+        <tbody>{rows.slice(0, 200).map((t) => (
           <tr key={t.id}><td>{t.name}</td><td>{t.source}</td><td>{formatP(t.padj)}</td>
             <td><span className="meter"><i style={{ width: `${t.stability * 100}%`, background: t.stability >= 0.8 ? '#16a34a' : t.stability >= 0.5 ? '#f59e0b' : '#e11d48' }} /></span> {Math.round(t.stability * 100)}%</td>
             <td>{Math.round(t.randomRate * 100)}%</td>
             <td className="genes-cell"><GeneList genes={t.genes ?? ''} /></td></tr>
         ))}</tbody>
       </table></div>
+      {robustTableNote(rows.length) && <p className="muted small">{robustTableNote(rows.length)}</p>}
       <p className="muted small">{r.method}</p>
     </div>
   )

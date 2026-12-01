@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { useConfig, useCreateList, useListLimits, useStartRuns, useWorkspace } from '../api/hooks'
-import type { AnalyteList, Run } from '../api/types'
+import type { AnalyteList, Run, ToolConfig } from '../api/types'
 import { ErrorNote, Field, Modal, Note } from '../components/ui'
 import { ToolLogo } from '../components/ToolLogo'
 import { splitByScore } from '../lib/updown'
@@ -19,6 +19,9 @@ const PATHWAYS = [
   { id: 'WP', label: 'WikiPathways' },
 ]
 const DEFAULT_TOOLS = ['gprofiler', 'enrichr', 'clusterprofiler']
+
+/** Does the tool offer at least one of the chosen sources? A tool that offers none is not run. */
+export const offersAny = (tool: Pick<ToolConfig, 'datasources'> | undefined, sources: string[]) => !!tool?.datasources.some((d) => sources.includes(d))
 
 /** The up- and down-regulated lists of one pair (saved from a volcano plot, or split from a ranked list). */
 export function pairLists(lists: AnalyteList[], pairId: string) {
@@ -53,7 +56,7 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
   const goTools = (config?.tools ?? []).filter((t) => t.paradigms.includes('ORA') && t.datasources.some((d) => GO.some((g) => g.id === d)))
   // A tool with a list-size limit (PANTHER) needs both lists within it: the figure shows the two together.
   const tooLong = (key: string) => { const m = goTools.find((t) => t.key === key)?.maxIds; return !!m && !!up && !!down && (up.size > m || down.size > m) }
-  const picked = tools.filter((k) => goTools.some((t) => t.key === k) && supported(k) && !tooLong(k))
+  const picked = tools.filter((k) => offersAny(goTools.find((t) => t.key === k), sources) && supported(k) && !tooLong(k))
   const cutoffs = (up?.meta?.cutoffs ?? {}) as { log2fc?: number; pvalue?: number; score?: number; top?: number }
 
   if (!up || !down) {
@@ -165,7 +168,7 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
           <Field label="Significance threshold (adjusted p)">
             <input className="input input-sm input-narrow" type="number" min={0.0001} max={1} step={0.01} value={threshold} onChange={(e) => setThreshold(Number(e.target.value) || 0.05)} />
           </Field>
-          <p className="muted small">Tools that do not offer one of these sources simply skip it.</p>
+          <p className="muted small">Each tool tests the sources it offers. A tool that offers none of them is not run.</p>
         </section>
         <ErrorNote error={start.error} />
       </div>

@@ -157,7 +157,7 @@ For front-end development with hot reload, run `Rscript api/run.R` and `npm --pr
 | `FLAME_SMTP_URL`, `FLAME_SMTP_FROM` | – | Optional "results ready" emails |
 | `FLAME_WORKSPACE_LIMIT` | `30` | New workspaces per hour per client address (0 = no limit) |
 | `FLAME_RATE_LIMIT` | `600` | API requests per minute per client address (0 = no limit, e.g. for local testing) |
-| `FLAME_TRUST_PROXY` | – | `1` to take the client address from `X-Forwarded-For` when the reverse proxy runs on another machine |
+| `FLAME_TRUST_PROXY` | – | `1` to take the client address from `X-Forwarded-For` when the reverse proxy runs on another machine, or in front of the Docker container |
 | `FLAME_MAX_EXPRESSION_MB`, `FLAME_MAX_SESSION_MB` | `20`, `25` | Largest expression table and session file accepted |
 | `FLAME_MAX_IDS`, `FLAME_MAX_RANKED_IDS` | `20000`, `60000` | Most IDs in a list, and in a list with scores (ranked list, for GSEA) |
 | `FLAME_NCBI_API_KEY` | – | NCBI E-utilities key for the PubMed and ClinVar inputs (10 instead of 3 requests per second; recommended for public servers) |
@@ -236,6 +236,11 @@ scripts, fonts or cookies.
   address. `X-Forwarded-For` is used only when the request comes from a proxy on the same machine, or
   when `FLAME_TRUST_PROXY=1`, and then only its last entry, the one the proxy added
   (`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
+- Under Docker, a proxy on the same host still needs `FLAME_TRUST_PROXY=1`. The container never sees a
+  loopback address, so without it all users share one rate limit and one limit on new workspaces.
+  Then bind the published port to 127.0.0.1 (`"127.0.0.1:8000:8000"` in `docker-compose.yml`), so
+  clients cannot reach the container directly. Existing Docker deployments behind a proxy should add
+  this setting when they upgrade.
 - Add `Strict-Transport-Security` at the proxy.
 
 ### Tests

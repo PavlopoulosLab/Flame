@@ -24,6 +24,16 @@ VARIANT_SPECIES <- c(
 )
 
 .chr_ok <- function(x) grepl("^(chr)?([0-9]{1,2}|X|Y|MT|M)$", x, ignore.case = TRUE)
+# Chromosome names as Ensembl knows them: no "chr", upper case, M -> MT. For human,
+# PLINK codes 23-26 become X, Y, X (XY, the pseudo-autosomal part of X) and MT. Other
+# species have real autosomes with these numbers.
+.norm_chr <- function(x, species = NULL) {
+  x <- toupper(sub("^chr", "", x, ignore.case = TRUE))
+  x[x %in% "M"] <- "MT"
+  if (identical(species, "homo_sapiens")) { plink <- c("23" = "X", "24" = "Y", "25" = "X", "26" = "MT"); k <- x %in% names(plink); x[k] <- plink[x[k]] }
+  x
+}
+HUMAN_CHR <- c(as.character(1:22), "X", "Y", "MT")
 
 #' Parse variant input. Returns a data frame: input, kind (rsid|region|hgvs),
 #' rsid, chr, pos, ref, alt, pvalue. A header with SNP/rsID and P columns turns
@@ -31,21 +41,33 @@ VARIANT_SPECIES <- c(
 parse_variant_input <- function(text) {
   text <- paste(as.character(text %||% ""), collapse = "\n")
   if (nchar(text, type = "bytes") > 2 * MAX_INPUT_BYTES) stop("The input is larger than the 2 MB limit.")
-  lines <- trimws(strsplit(text, "\r\n|\n|\r", perl = TRUE)[[1]])
-  lines <- lines[nzchar(lines) & !startsWith(lines, "##")]
+  raw <- strsplit(text, "\r\n|\n|\r", perl = TRUE)[[1]]
+  lines <- trimws(raw)
+  keep <- nzchar(lines) & !startsWith(lines, "##")
+  lines <- lines[keep]; raw <- raw[keep]
   if (length(lines) == 0) stop("Paste variants: rsIDs, VCF lines (chr pos ref alt) or GWAS summary statistics.")
 
   # GWAS summary statistics: a header naming an ID/position column and a p-value column.
-  header <- tolower(strsplit(sub("^#", "", lines[1]), "[\t, ]+")[[1]])
+  # One delimiter, taken from the header, so an empty cell keeps its place in the row.
+  delim <- if (grepl("\t", lines[1])) "\t" else if (grepl(",", lines[1])) "," else " +"
+  # Tab and comma headers are split untrimmed, like the rows, so an empty first cell (a pandas index) is kept.
+  header <- tolower(trimws(strsplit(sub("^\\s*#", "", if (delim == " +") lines[1] else raw[1]), delim, perl = TRUE)[[1]]))
   pcol <- which(header %in% c("p", "pval", "p_value", "pvalue", "p-value", "p.value", "p_bolt_lmm"))[1]
   idcol <- which(header %in% c("snp", "rsid", "rs", "id", "variant_id", "markername", "snpid", "rs_id"))[1]
   chrcol <- which(header %in% c("chr", "chrom", "chromosome", "#chrom"))[1]
   poscol <- which(header %in% c("bp", "pos", "position", "base_pair_location"))[1]
   if (!is.na(pcol) && (!is.na(idcol) || (!is.na(chrcol) && !is.na(poscol)))) {
-    rows <- strsplit(lines[-1], "[\t, ]+", perl = TRUE)
-    get <- function(i) vapply(rows, function(r) if (is.na(i) || length(r) < i) NA_character_ else r[i], character(1))
-    rs <- get(idcol); chr <- sub("^chr", "", get(chrcol), ignore.case = TRUE); pos <- suppressWarnings(as.integer(get(poscol)))
+    # Untrimmed lines, so an empty first or last cell is kept. A row without the
+    # header's delimiter falls back to splitting on any whitespace or comma.
+    rows <- lapply(if (delim == " +") lines[-1] else raw[-1], function(l)
+      trimws(strsplit(l, if (grepl(delim, l, perl = TRUE)) delim else "[\t, ]+", perl = TRUE)[[1]]))
+    # A row with more filled cells than the header does not line up with it: nothing is read from it.
+    # Empty trailing cells (Excel pads rows with tabs) do not count.
+    get <- function(i) vapply(rows, function(r) if (is.na(i) || length(r) < i || max(0L, which(nzchar(r))) > length(header) || !nzchar(r[i])) NA_character_ else r[i], character(1))
+    rs <- get(idcol); chr <- .norm_chr(get(chrcol)); pos <- suppressWarnings(as.integer(get(poscol)))
     p <- suppressWarnings(as.numeric(get(pcol)))
+    # p = 0 or an underflow (1E-400 reads as 0) is the strongest association: keep it as the smallest double.
+    p[!is.na(p) & p >= 0 & p < .Machine$double.xmin] <- .Machine$double.xmin
     isRs <- !is.na(rs) & grepl("^rs[0-9]+$", rs, ignore.case = TRUE)
     df <- data.frame(input = ifelse(isRs, rs, paste(chr, pos)), kind = ifelse(isRs, "rsid", "position"),
                      rsid = ifelse(isRs, tolower(rs), NA), chr = chr, pos = pos, ref = NA_character_,
@@ -67,14 +89,14 @@ parse_variant_input <- function(text) {
       return(list(input = f[1], kind = "hgvs", rsid = NA, chr = NA, pos = NA, ref = NA, alt = NA))
     # chr:pos:ref:alt or chr-pos-ref-alt
     m <- regmatches(f[1], regexec("^(chr)?([0-9XYMT]+)[:-]([0-9]+)[:-]([ACGTN]+)[:/>-]([ACGTN]+)$", f[1], ignore.case = TRUE))[[1]]
-    if (length(m) == 6) return(list(input = f[1], kind = "region", rsid = NA, chr = m[3], pos = as.integer(m[4]), ref = toupper(m[5]), alt = toupper(m[6])))
+    if (length(m) == 6 && .chr_ok(m[3])) return(list(input = f[1], kind = "region", rsid = NA, chr = .norm_chr(m[3]), pos = as.integer(m[4]), ref = toupper(m[5]), alt = toupper(m[6])))
     # VCF-like: chr pos [id] ref alt
     if (length(f) >= 4 && .chr_ok(f[1]) && grepl("^[0-9]+$", f[2])) {
       hasId <- length(f) >= 5 && !grepl("^[ACGTN]+$", f[3], ignore.case = TRUE)
       ref <- if (hasId) f[4] else f[3]; alt <- strsplit(if (hasId) f[5] else f[4], ",")[[1]][1]
       if (grepl("^[ACGTN-]+$", ref, ignore.case = TRUE) && grepl("^[ACGTN-]+$", alt, ignore.case = TRUE))
         return(list(input = l, kind = "region", rsid = if (hasId && grepl("^rs", f[3])) tolower(f[3]) else NA,
-                    chr = sub("^chr", "", f[1], ignore.case = TRUE), pos = as.integer(f[2]), ref = toupper(ref), alt = toupper(alt)))
+                    chr = .norm_chr(f[1]), pos = as.integer(f[2]), ref = toupper(ref), alt = toupper(alt)))
     }
     NULL
   })
@@ -134,6 +156,9 @@ parse_variant_input <- function(text) {
     }
   }
   genes <- unique(unlist(lapply(tcs, function(t) t$gene_symbol)))
+  # Each gene's own most severe impact ("GENEA:MODERATE,GENEB:MODIFIER"), for the gene table.
+  tg <- vapply(tcs, function(t) t$gene_symbol %||% "", "")
+  gi <- vapply(genes, function(g) IMPACT_ORDER[min(match(vapply(tcs[tg == g], function(t) t$impact %||% "MODIFIER", ""), IMPACT_ORDER), 4L, na.rm = TRUE)], "")
   list(
     input = v$input %||% v$id, id = .first(rsids, v$id %||% ""),
     location = paste0(v$seq_region_name, ":", v$start, if (!identical(v$start, v$end)) paste0("-", v$end) else ""),
@@ -143,6 +168,7 @@ parse_variant_input <- function(text) {
     impact = pick$impact %||% "MODIFIER",
     gene = pick$gene_symbol %||% NA, geneId = pick$gene_id %||% NA,
     allGenes = paste(genes, collapse = ","),
+    geneImpacts = if (length(genes)) paste0(genes, ":", gi, collapse = ",") else "",
     biotype = pick$biotype %||% NA,
     aminoAcids = pick$amino_acids %||% NA,
     sift = if (!is.null(pick$sift_prediction)) paste0(pick$sift_prediction, " (", pick$sift_score, ")") else NA,
@@ -154,6 +180,10 @@ parse_variant_input <- function(text) {
 
 #' Annotate variants with Ensembl VEP (batches of 200)
 vep_annotate <- function(df, species = "homo_sapiens") {
+  # Ensembl chromosome names. VEP answers an unknown human chromosome with a made-up
+  # intergenic result, so those rows are left unannotated instead.
+  if (!is.null(df$chr)) df$chr <- .norm_chr(df$chr, species)
+  if (species == "homo_sapiens" && !is.null(df$chr)) df <- df[!(df$kind %in% c("region", "position")) | df$chr %in% HUMAN_CHR, , drop = FALSE]
   rows <- list()
   batches <- function(x) split(x, ceiling(seq_along(x) / 200))
   opts <- list(canonical = 1, hgvs = 0, variant_class = 1)
@@ -279,7 +309,10 @@ variant_report <- function(mode, taxid, species, inputCount, skipped, ann, ph) {
     g <- unique(strsplit(ann$allGenes[i] %||% "", ",")[[1]])
     g <- g[nzchar(g) & !is.na(g)]
     if (!length(g)) return(NULL)
-    data.frame(gene = g, variant = ann$id[i], impact = as.character(ann$impact[i]), pvalue = ann$pvalue[i], stringsAsFactors = FALSE)
+    # Each gene gets its own worst impact; the variant's worst impact only when that is not known (older sessions).
+    gi <- strsplit(ann$geneImpacts[i] %||% "", ",")[[1]]; gi <- gi[grepl(".:(HIGH|MODERATE|LOW|MODIFIER)$", gi)]
+    imp <- sub(".*:", "", gi)[match(g, sub(":[A-Z]+$", "", gi))]; imp[is.na(imp)] <- as.character(ann$impact[i])
+    data.frame(gene = g, variant = ann$id[i], impact = imp, pvalue = ann$pvalue[i], stringsAsFactors = FALSE)
   }))
   genes <- if (is.null(pairs)) data.frame() else {
     agg <- lapply(split(pairs, pairs$gene), function(d) data.frame(
@@ -317,13 +350,13 @@ variant_report <- function(mode, taxid, species, inputCount, skipped, ann, ph) {
 }
 
 VARIANT_TEXT_COLUMNS <- c("input", "id", "location", "chr", "alleles", "consequence", "impact", "gene", "geneId",
-                          "allGenes", "biotype", "aminoAcids", "sift", "polyphen", "clinicalSignificance")
+                          "allGenes", "geneImpacts", "biotype", "aminoAcids", "sift", "polyphen", "clinicalSignificance")
 VARIANT_NUM_COLUMNS <- c("pos", "gnomadAF", "pvalue")
 PHENOTYPE_TEXT_COLUMNS <- c("variant", "trait", "source", "riskAllele", "study")
 
 .typed_df <- function(records, textCols, numCols, required) {
   df <- if (is.data.frame(records)) records else if (length(records)) {
-    jsonlite::fromJSON(jsonlite::toJSON(records, auto_unbox = TRUE, null = "null", na = "null"), simplifyVector = TRUE)
+    jsonlite::fromJSON(jsonlite::toJSON(records, auto_unbox = TRUE, null = "null", na = "null", digits = NA), simplifyVector = TRUE)
   } else NULL
   if (is.null(df) || !is.data.frame(df) || !nrow(df)) return(data.frame())
   if (!all(required %in% names(df))) stop("missing columns")

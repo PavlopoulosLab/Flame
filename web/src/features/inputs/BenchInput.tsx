@@ -1,5 +1,5 @@
 import { TableTextArea } from '../../components/TableTextArea'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, API_BASE } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
 import { Plot } from '../../components/charts'
@@ -46,6 +46,10 @@ const setupFrom = (p: Parsed): GroupSetup => {
   const names = found.length ? found : ['Group A', 'Group B']
   return { names, assign: Object.fromEntries(p.samples.map((smp, i) => [smp, names.indexOf(p.guess[i] ?? '')])) }
 }
+/** The table read again with the same layout and sample columns (e.g. one value corrected): the user's groups are kept. */
+export const keepGroupSetup = (prev: Parsed | null, p: Parsed) => !!prev && prev.layout === p.layout && JSON.stringify(prev.samples) === JSON.stringify(p.samples)
+/** The comparison to save: the one picked while it is still offered, else the first (the labels change with the control). */
+export const benchCompOf = (comps: string[], picked: string | undefined) => (picked !== undefined && comps.includes(picked) ? picked : comps[0])
 
 type Analysis = 'generic' | 'ddct'
 /** Example experiments: each loads its table and the settings that suit it. */
@@ -99,6 +103,8 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   const [organism, setOrganism] = useState(9606)
   // Step 1 -> 2: the sample columns, read as soon as a table is pasted or uploaded.
   const [parsed, setParsed] = useState<Parsed | null>(null)
+  // The table layout: read from the table ('auto'), or chosen by the user when the guess is wrong.
+  const [layoutPick, setLayoutPick] = useState<'auto' | Parsed['layout']>('auto')
   // Step 2: which samples form each group (grouped tables). Step 3 starts once the user confirms.
   const [groupSetup, setGroupSetup] = useState<GroupSetup | null>(null)
   const [confirmed, setConfirmed] = useState(false)
@@ -120,11 +126,11 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   const palette = useMemo(() => roleColors(pmode).series, [pmode])
   const groupColors = useMemo(() => (groupSetup ? groupSetup.names.map((_, i) => groupSetup.colors?.[i] || palette[i % palette.length]) : palette), [groupSetup, palette])
   const draft = useMemo(() => ({
-    helper, refs, loading, log, control: effControl, stat, groupsBody, plot,
+    helper, refs, loading, log, control: effControl, stat, groupsBody, plot, layout: layoutPick,
     order: grouped && groupSetup ? groupSetup.names.map((n) => n.trim()) : groupNames,
     k: groupNames.length, rows: testRows,
     colors: groupColors,
-  }), [helper, refs, loading, log, effControl, stat, groupsBody, plot, grouped, groupSetup, groupNames, groupColors, testRows])
+  }), [helper, refs, loading, log, effControl, stat, groupsBody, plot, layoutPick, grouped, groupSetup, groupNames, groupColors, testRows])
   type Applied = typeof draft
   const [applied, setApplied] = useState<Applied | null>(null)
   const optionsReady = mode !== 'normality' && !!parsed && confirmed && groupsReady && groupNames.length >= 2
@@ -149,7 +155,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   const loadExample = async (ex: (typeof EXAMPLES)[number]) => {
     try {
       const r = await api<{ text: string; fileName: string; source: string }>(`/inputs/examples/${ex.kind}`)
-      setRes(null); setApplied(null); setControl(''); setHelper(ex.analysis === 'ddct' ? 'qpcr' : ex.loading ? 'western' : 'none'); setRefs(ex.refs ?? []); setLoading(ex.loading ?? ''); setStat({ ...DEFAULT_STAT, ...ex.stat })
+      setRes(null); setApplied(null); setControl(''); setLayoutPick('auto'); setHelper(ex.analysis === 'ddct' ? 'qpcr' : ex.loading ? 'western' : 'none'); setRefs(ex.refs ?? []); setLoading(ex.loading ?? ''); setStat({ ...DEFAULT_STAT, ...ex.stat })
       setLog(!!ex.log); setFileName(r.fileName); setSource(r.source); setText(r.text); setExampleKind(ex.kind)
       setMode((m) => (m === 'normality' ? m : ex.analysis))
       setPlot((p) => ({ ...p, kind: 'bar', logY: false, ...ex.plot }))
@@ -158,17 +164,23 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   useEffect(() => { if (example) loadExample(EXAMPLES[0]) // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Step 1: read the sample columns of a new table (no statistics yet).
+  // Step 1: read the sample columns of a new table (no statistics yet). An edited value keeps the groups (see keepGroupSetup).
+  const prevParsed = useRef<Parsed | null>(null)
   useEffect(() => {
-    setParsed(null); setGroupSetup(null); setConfirmed(false); setRes(null); setApplied(null)
-    if (!text.trim()) return
+    setParsed(null); setRes(null); setApplied(null)
+    if (!text.trim()) { prevParsed.current = null; setGroupSetup(null); setConfirmed(false); return }
     const t = setTimeout(() => {
       setBusy(true); setErr(null)
-      api<Parsed>('/inputs/bench/samples', { body: { text, fileName } })
+      api<Parsed>('/inputs/bench/samples', { body: { text, fileName, ...(layoutPick !== 'auto' ? { layout: layoutPick } : {}) } })
         .then((p) => {
+          const keep = keepGroupSetup(prevParsed.current, p)
+          prevParsed.current = p
           setParsed(p)
-          setGroupSetup(p.layout === 'grouped' ? setupFrom(p) : null)
-          setConfirmed(p.layout === 'column' || !!source)            // column tables: each column is a group; examples are ready
+          if (keep) setGroupSetup((cur) => cur ?? (p.layout === 'grouped' ? setupFrom(p) : null))
+          else {
+            setGroupSetup(p.layout === 'grouped' ? setupFrom(p) : null)
+            setConfirmed(p.layout === 'column' || !!source)            // column tables: each column is a group; examples are ready
+          }
           // Own tables: never switch the analysis; only pre-tick reference genes (ΔΔCt) or suggest stacked bars (cell-cycle phases).
           if (!source && p.layout === 'grouped') {
             if (helper === 'qpcr' && !refs.length) setRefs(p.rowNames.filter((r) => REF_GENES.includes(r)))
@@ -180,7 +192,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
     }, 250)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, fileName])
+  }, [text, fileName, layoutPick])
 
   // Step 3: the tests, run with the applied options (plot-only changes redraw without testing again).
   const testKey = applied ? JSON.stringify({ ...applied, plot: undefined, colors: undefined, order: undefined }) : ''
@@ -191,7 +203,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
     const k = a.k
     // Only a test offered now (as the menu shows it): a hidden, stale choice is sent as 'auto'.
     const st = { ...a.stat, test: validTest(a.stat.test, k, a.rows, a.helper === 'none' && !a.log) }
-    api<Result>('/inputs/bench/analyse', { body: { text, fileName, helper: a.helper, refs: a.refs, loading: a.loading, control: a.control || null, log: a.log,
+    api<Result>('/inputs/bench/analyse', { body: { text, fileName, ...(a.layout !== 'auto' ? { layout: a.layout } : {}), helper: a.helper, refs: a.refs, loading: a.loading, control: a.control || null, log: a.log,
       test: resolveTest(st.test, k), posthoc: resolvePosthoc(st, k) ?? 'auto', allPairs: a.stat.compare === 'all', across: a.stat.across,
       ...(a.stat.hypo.trim() !== '' ? { hypothetical: Number(a.stat.hypo) } : {}), ...(a.groupsBody ? { groups: JSON.parse(a.groupsBody) } : {}) } })
       .then(setRes)
@@ -218,7 +230,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
     [shown, plotGroups, applied, defaultYTitle, chartText]) // eslint-disable-line react-hooks/exhaustive-deps
   const smallViolin = !!shown && applied?.plot.kind === 'violin' && shown.targets.some((t) => t.summary.some((x) => x.n > 0 && x.n < 5))
   const tested = shown?.targets.filter((t) => t.comparisons?.length) ?? []
-  const acrossCol = tested.some((t) => t.omnibus?.pAcross != null)
+  const acrossCol = tested.some((t) => t.omnibus?.pAcross != null || t.comparisons!.some((c) => c.pRaw != null))
   const acrossLabel = res?.across === 'bh' ? 'q (BH FDR, all rows)' : 'p (Holm, all rows)'
   const genesLike = !!res && res.layout === 'grouped' && res.helper !== 'facs'
 
@@ -239,7 +251,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
             ? 'Raw Ct values, genes in rows and samples in columns, including one or more reference genes: Flame computes ΔCt, ΔΔCt and the fold changes (2^−ΔΔCt).'
             : 'Values you already have, e.g. processed in Excel: fold changes (including qPCR 2^−ΔΔCt), normalised band intensities, % viability, pg/mL, reporter ratios, % of cells. Samples in columns, genes or readouts in rows. Normalising to a row is optional.'}</p>
         <div className="row wrap">
-          <FileDrop accept=".txt,.csv,.tsv,.tab" onText={(t, n) => { ownTable(); setRes(null); setControl(''); setText(t); setFileName(n) }} />
+          <FileDrop accept=".txt,.csv,.tsv,.tab" onText={(t, n) => { ownTable(); setRes(null); setControl(''); setLayoutPick('auto'); setText(t); setFileName(n) }} />
           <Field label="Or try an example experiment">
             <select className="input input-sm" aria-label="Example experiment" value={exampleKind} style={{ maxWidth: 560 }}
               onChange={(e) => { const ex = EXAMPLES.find((x) => x.kind === e.target.value); if (ex) loadExample(ex) }}>
@@ -264,6 +276,13 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
             <li className={confirmed ? 'current' : ''}><span>3</span> Tests and figure</li>
           </ol>
         )}
+        {parsed && (
+          <div className="row wrap">
+            <Segmented label="Table layout" value={parsed.layout} onChange={(v) => setLayoutPick(v)}
+              options={[{ value: 'grouped', label: 'Grouped: genes in rows' }, { value: 'column', label: 'Column: one column per group' }]} />
+            <span className="muted small">{layoutPick === 'auto' ? 'Read from the table. Change it if it is wrong, e.g. gene IDs in the first column.' : 'Chosen by you.'}</span>
+          </div>
+        )}
         {grouped && groupSetup && parsed && (
           <BenchGroups samples={parsed.samples} setup={groupSetup} setSetup={setGroupSetup} initial={setupFrom(parsed)} maxGroups={parsed.maxGroups}
             helper={helper} colors={groupColors} palette={palette} />
@@ -279,7 +298,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
           </div>
         )}
         {parsed && confirmed && mode === 'normality' && (
-          <BenchNormality text={text} fileName={fileName} groupsBody={groupsBody} auto={!!source} colors={(g, i) => {
+          <BenchNormality text={text} fileName={fileName} groupsBody={groupsBody} auto={!!source} layout={layoutPick === 'auto' ? undefined : layoutPick} colors={(g, i) => {
             const at = groupSetup ? groupSetup.names.map((n) => n.trim()).indexOf(g) : -1
             return at >= 0 ? groupColors[at] : palette[i % palette.length]
           }} onUse={useRecommendation} />
@@ -404,7 +423,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
 
             </div>
             <details className="small" open>
-              <summary><strong>Descriptive statistics</strong> (n, mean, SD, SEM, 95% CI, median, range)</summary>
+              <summary><strong>Descriptive statistics</strong> ({res.logScale ? 'n, geometric mean, log2 SD and SEM, 95% CI of the geometric mean' : 'n, mean, SD, SEM, 95% CI'}, median, range)</summary>
               <TableView res={shown!} id="descriptive" />
             </details>
             <BenchExport res={shown!} name={focusOk ? focus : ''} />
@@ -419,7 +438,8 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
 /** Save the genes (rows) of one comparison as a Flame list, with log2 fold changes as scores. */
 function BenchGenes({ res, tested, organism, setOrganism, onCreated }: { res: Result; tested: Target[]; organism: number; setOrganism: (t: number) => void; onCreated: (l: AnalyteList) => void }) {
   const comps = [...new Set(tested.flatMap((t) => t.comparisons!.map((c) => `${c.a} vs ${c.b}`)))]
-  const [comp, setComp] = useState(comps[0])
+  const [picked, setComp] = useState(comps[0])
+  const comp = benchCompOf(comps, picked)
   const [which, setWhich] = useState<'sig' | 'up' | 'down' | 'all'>('sig')
   const rows = tested.map((t) => ({ t, c: t.comparisons!.find((c) => `${c.a} vs ${c.b}` === comp) })).filter((r) => r.c)
   const keep = rows.filter(({ c }) => which === 'all' || (c!.p < 0.05 && (which === 'sig' || (which === 'up' ? c!.diff > 0 : c!.diff < 0))))

@@ -42,6 +42,14 @@ function useDebounced<T>(v: T, ms = 300) {
 
 const EMPTY_SELECTION = new Set<string>()
 
+/** Heatmap row names. Plotly merges rows with equal names, so names two terms share (cut at 50 characters, or equal) get the term ID. */
+export function heatmapRowLabels<T extends { id: string; source: string }>(terms: T[], label: (t: T) => string): string[] {
+  const base = terms.map((t) => `${label(t)} [${t.source}]`)
+  const n = new Map<string, number>()
+  base.forEach((b) => n.set(b, (n.get(b) ?? 0) + 1))
+  return base.map((b, i) => ((n.get(b) ?? 0) > 1 ? `${label(terms[i])} [${terms[i].source} · ${terms[i].id}]` : b))
+}
+
 export default function ComparePage() {
   return <PaletteScope id="compare"><ComparePageBody /></PaletteScope>
 }
@@ -444,11 +452,12 @@ function ComparePageBody() {
             const runLabel = (id: string) => d.runs.find((r) => r.id === id)?.label ?? id
             const val = new Map((d.cells ?? []).map((c) => [`${c.term}|${c.run}`, c.value]))
             return <Plot handleRef={plotRef} exportName={`flame_comparison_${view}`} height={Math.max(360, 26 * d.terms.length + 120)} onSelect={onSelect} data={[{
-              type: 'heatmap' as const, x: runIdsActive.map(runLabel), y: d.terms.map((t) => `${label(t)} [${t.source}]`),
+              type: 'heatmap' as const, x: runIdsActive.map(runLabel), y: heatmapRowLabels(d.terms, label),
               z: d.terms.map((t) => runIdsActive.map((r) => val.get(`${t.id}|${r}`) ?? null)) as number[][],
               customdata: d.terms.map((t) => runIdsActive.map(() => t.id)) as unknown as string[],
+              text: d.terms.map((t) => runIdsActive.map(() => `${t.name} (${t.id})`)) as unknown as string[],
               colorscale: sequentialScale(pm, 'YlOrRd'), reversescale: reverseScale(sequentialScale(pm, 'YlOrRd')), colorbar: { title: { text: '−log10 p' }, thickness: 12 }, xgap: 2, ygap: 1, hoverongaps: false,
-              hovertemplate: '%{y}<br>%{x}: −log10 p = %{z:.2f}<extra></extra>',
+              hovertemplate: '%{text}<br>%{x}: −log10 p = %{z:.2f}<extra></extra>',
             }]} layout={{ margin: { l: 360, r: 20, t: 10, b: 80 }, yaxis: { automargin: true, autorange: 'reversed' } }} />
           })()}
           {(view === 'bubble' || view === 'heatmap') && <p className="muted small">Blank heatmap cells: the run did not report that term. Click points or cells to select terms.</p>}

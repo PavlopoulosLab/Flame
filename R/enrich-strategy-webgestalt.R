@@ -94,7 +94,7 @@ WebGestaltORAStrategy <- R6::R6Class("WebGestaltORAStrategy",
       }
 
       # Parse result
-      result <- private$parseResult(result, length(inputList), params$datasources)
+      result <- private$parseResult(result, length(inputList), params$datasources, fdrMethod)
 
       # Filter by datasources
       if (!is.null(params$datasources) && length(params$datasources) > 0) {
@@ -118,7 +118,7 @@ WebGestaltORAStrategy <- R6::R6Class("WebGestaltORAStrategy",
   ),
 
   private = list(
-    parseResult = function(result, numInputs, selectedDatasources) {
+    parseResult = function(result, numInputs, selectedDatasources, fdrMethod = "BH") {
       toolConfig <- TOOLS[[self$toolId]]
       datasourceCodes <- toolConfig$datasourceCodes
 
@@ -133,42 +133,25 @@ WebGestaltORAStrategy <- R6::R6Class("WebGestaltORAStrategy",
       result$userId <- gsub(";", ",", result$userId)
       result$querySize <- numInputs
 
-      # Preserve original Term_ID before creating linked version
-      termIdNoLinks <- result$geneSet
-
-      # Create linked Term_IDs if links are available
-      if (!is.null(result$link)) {
-        # The link comes from the WebGestalt service: accept only http(s) and
-        # encode it; escape the visible text.
-        safeLinks <- ifelse(grepl("^https?://", result$link, ignore.case = TRUE),
-                            flameUrlPart(result$link), "")
-        linkedTermId <- ifelse(
-          nzchar(safeLinks),
-          paste0("<a href='", safeLinks, "' target='_blank' rel='noopener noreferrer'>",
-                 htmltools::htmlEscape(result$geneSet), "</a>"),
-          htmltools::htmlEscape(result$geneSet)
-        )
-        # Handle DISGENET special case
-        if ("DISGENET" %in% result$database) {
-          disgenetMask <- result$database == "DISGENET"
-          linkedTermId[disgenetMask] <- paste0(
-            "<a href='https://www.disgenet.org/search/0/",
-            flameUrlPart(result$geneSet[disgenetMask]), "/' target='_blank' rel='noopener noreferrer'>",
-            htmltools::htmlEscape(result$geneSet[disgenetMask]), "</a>"
-          )
-        }
-        result$geneSet <- linkedTermId
+      # Report the corrected p-value (WebGestalt filters on it); adjust per database if it is missing.
+      if (is.null(result$FDR)) {
+        result$FDR <- stats::ave(as.numeric(result$pValue), result$database, FUN = function(p) stats::p.adjust(p, method = fdrMethod))
       }
 
+      # Term_ID stays a plain ID: the session adds the database links. WebGestalt's own
+      # link (http(s) only) is kept for sources Flame has no link for (e.g. GLAD4U).
+      termLink <- if (!is.null(result$link)) ifelse(grepl("^https?://", result$link, ignore.case = TRUE), as.character(result$link), NA_character_) else rep(NA_character_, nrow(result))
+
       result <- result[, c(
-        "database", "geneSet", "description", "pValue",
+        "database", "geneSet", "description", "FDR",
         "size", "querySize", "overlap", "userId"
       )]
       colnames(result) <- ENRICHMENT_DF_COLNAMES
       result <- private$mapKEGGIds(result)
 
       # Add Term_ID_noLinks column (formatResultTable checks for this)
-      result$Term_ID_noLinks <- termIdNoLinks
+      result$Term_ID_noLinks <- result$Term_ID
+      result$Term_Link <- termLink
 
       return(result)
     },

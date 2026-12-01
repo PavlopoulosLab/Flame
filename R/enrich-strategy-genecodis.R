@@ -23,8 +23,8 @@ GeneCodisORAStrategy <- R6::R6Class("GeneCodisORAStrategy",
     },
 
     run = function(inputList, organism, backgroundList, params) {
-      # Get organism short name for datasource lookup
-      shortName <- ORGANISMS[ORGANISMS$taxid == organism, ]$short_name
+      # Key for the organism's source list (short name, or alias such as ecoli)
+      shortName <- organismDatasourceKey(organism)
 
       # Map datasources to GeneCodis annotations
       genecodisAnnotations <- private$mapDatasourcesToAnnotations(params$datasources, shortName)
@@ -111,10 +111,11 @@ GeneCodisORAStrategy <- R6::R6Class("GeneCodisORAStrategy",
     mapDatasourcesToAnnotations = function(selectedDatasources, shortName) {
       toolConfig <- TOOLS[[self$toolId]]
 
-      # Get organism-specific datasources
-      organismDatasources <- toolConfig$organismDatasources[[shortName]]
+      # Get organism-specific datasources. An organism not in the list gets GO and KEGG only, never the human list.
+      key <- as.character(shortName %||% NA_character_)[1]
+      organismDatasources <- if (!is.na(key) && nzchar(key)) toolConfig$organismDatasources[[key]]
       if (is.null(organismDatasources)) {
-        organismDatasources <- toolConfig$organismDatasources[["hsapiens"]]
+        organismDatasources <- c("GO:MF", "GO:CC", "GO:BP", "KEGG")
       }
 
       # Filter selected datasources to only those GeneCodis supports for this organism
@@ -178,6 +179,8 @@ GeneCodisORAStrategy <- R6::R6Class("GeneCodisORAStrategy",
             job_id <- trimws(job_id)
             return(list(job_id = job_id, job_name = jobName, annotations = annotations))
           }
+        } else {
+          renderWarning(sprintf("GeneCodis API error: HTTP %d", as.integer(response$status_code)))
         }
 
         return(list(job_id = NULL, job_name = NULL, annotations = NULL))

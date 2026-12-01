@@ -81,12 +81,20 @@ export function useRenameList() {
 }
 
 /** Replace a list's contents (text: one ID per line, or "ID score" pairs for a ranked list). */
+/** Query caches of results for a list's contents (key: [name, workspace, listId, ...]). */
+export const LIST_CONTENT_CACHES = ['gene-annotation', 'list-annotations', 'list-ids']
+
 export function useUpdateListContents() {
+  const qc = useQueryClient()
   const invalidate = useInvalidateWorkspace()
   return useMutation({
     mutationFn: ({ id, text }: { id: string; text: string }) =>
       api<AnalyteList>(`/lists/${encodeURIComponent(id)}`, { method: 'PATCH', body: { text } }),
-    onSuccess: invalidate,
+    onSuccess: (_data, { id }) => {
+      // Drop cached results for the old IDs. These keys keep the list ID, which an edit does not change.
+      qc.removeQueries({ predicate: (q) => LIST_CONTENT_CACHES.includes(String(q.queryKey[0])) && q.queryKey[2] === id })
+      return invalidate()
+    },
   })
 }
 
@@ -125,7 +133,8 @@ export function useStartRuns() {
 export function useDeleteRun() {
   const invalidate = useInvalidateWorkspace()
   return useMutation({
-    mutationFn: (id: string) => api(`/runs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    // keepalive: the delete may be sent while the page closes (Undo commits on pagehide).
+    mutationFn: (id: string) => api(`/runs/${encodeURIComponent(id)}`, { method: 'DELETE', keepalive: true }),
     onSuccess: invalidate,
   })
 }

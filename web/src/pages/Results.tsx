@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, getWorkspaceId, saveText } from '../api/client'
 import { useConfig, useWorkspace } from '../api/hooks'
-import type { ReduceMethod, ResultFilters, Run, RunDetails, Term, ViewData } from '../api/types'
+import type { GeneScores, ReduceMethod, ResultFilters, Run, RunDetails, Term, ViewData } from '../api/types'
 import type { NetworkHandle, PlotHandle } from '../components/charts'
 import { CopyButton, ErrorNote, Field, LinkMenu, Modal, Note, OpenExternalButton, Segmented, Spinner } from '../components/ui'
 import { geneLinks } from '../lib/links'
@@ -69,6 +69,41 @@ const SORTS = [
   { value: 'Fold Enrichment', label: 'Fold enrichment' },
   { value: 'NES', label: '|NES| (GSEA)' },
 ]
+/** Rankings that make sense for this run: |NES| only for GSEA, fold enrichment only for ORA runs whose terms have it.
+ *  Ranking by a metric missing on every term would just list the terms by ID. */
+export function sortChoices(gsea: boolean, terms?: Term[]) {
+  const fe = !gsea && (!terms || terms.some((t) => Number.isFinite(t.foldEnrichment)))
+  return SORTS.filter((s) => (s.value === 'NES' ? gsea : s.value === 'Fold Enrichment' ? fe : true))
+}
+
+/** Up & down pairing: the partner run must match on everything but the list (as run_params_match on the server),
+ *  so the figure never mixes two thresholds or backgrounds. */
+export const pairKey = (r: Run) => {
+  const p = r.params as unknown as Record<string, unknown>
+  return JSON.stringify([r.toolKey, r.paradigm, r.organismTaxId, [...[r.params.datasources].flat()].sort(), p.customSourceId ?? null,
+    Number(p.threshold), p.metric ?? null, p.backgroundMode ?? null, p.backgroundList ?? null])
+}
+/** Same pairing as pairKey, plus the namespace. A queued or running run still says "Default namespace" and a finished
+ *  one stores the namespace it resolved, so "Default namespace" matches any (as on the server). */
+export const pairs = (a: Run, b: Run) => {
+  const x = (a.params as unknown as Record<string, unknown>).namespace ?? null, y = (b.params as unknown as Record<string, unknown>).namespace ?? null
+  return pairKey(a) === pairKey(b) && (x === y || x === 'Default namespace' || y === 'Default namespace')
+}
+
+/** Terms of the selection panel. On an up & down page a selected id can be a term of the partner run (the other
+ *  direction): it is taken from that run. A term of both runs is listed once per direction while the figure shows both. */
+export function selectionTerms(ids: string[], own: Map<string, Term>, partner: { index: Map<string, Term>; dir: 'up' | 'down'; both: boolean } | null): Term[] {
+  if (!partner) return ids.map((id) => own.get(id)).filter((t): t is Term => !!t)
+  const other: 'up' | 'down' = partner.dir === 'up' ? 'down' : 'up'
+  const rows = ids.flatMap((id) => {
+    const a = own.get(id), b = partner.index.get(id)
+    return [...(a ? [{ t: a, d: partner.dir }] : []), ...(b && (!a || partner.both) ? [{ t: b, d: other }] : [])]
+  })
+  // Direction labels only when the other run adds terms.
+  const mixed = rows.some((r) => r.d === other)
+  return rows.map((r) => (mixed ? { ...r.t, direction: r.d } : r.t))
+}
+
 // Per-view default for the "by" ranking; views not listed rank by significance.
 const DEFAULT_SORT: Record<string, string> = { dotplot: 'Gene Ratio', barchart: '-log10Pvalue' }
 // Views that share one ranking: the table lists exactly the terms the dotplot draws, in the same order.
@@ -184,7 +219,15 @@ function ResultsPageBody() {
   const isGseaRun = run?.paradigm === 'GSEA'
   // GSEA: the table keeps its own ranking (most significant first) while the dot plot ranks by |NES|.
   const sortKey = (isGseaRun && view === 'table' ? undefined : SORT_GROUP[view]) ?? view
-  const sortBy = sortByView[sortKey] ?? (sortKey === 'dotplot' && isGseaRun ? 'NES' : DEFAULT_SORT[sortKey]) ?? '-log10Pvalue'
+  // All filtered terms, for the selection panel (independent of top-N).
+  const all = useQuery({
+    queryKey: ['view-all', ws, runId],
+    queryFn: () => api<ViewData>(`/runs/${encodeURIComponent(runId)}/view`, { body: { view: 'table', top: 'all' } }),
+    enabled: run?.status === 'complete',
+  })
+  const sorts = sortChoices(isGseaRun, all.data?.terms)
+  const wantedSort = sortByView[sortKey] ?? (sortKey === 'dotplot' && isGseaRun ? 'NES' : DEFAULT_SORT[sortKey]) ?? '-log10Pvalue'
+  const sortBy = sorts.some((s) => s.value === wantedSort) ? wantedSort : '-log10Pvalue'
   const setSortBy = (v: string) => setSortByView((m) => ({ ...m, [sortKey]: v }))
   const [showDetails, setShowDetails] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -210,14 +253,8 @@ function ResultsPageBody() {
     enabled: run?.status === 'complete',
     placeholderData: keepPreviousData,
   })
-  // All filtered terms, for the selection panel (independent of top-N).
-  const all = useQuery({
-    queryKey: ['view-all', ws, runId],
-    queryFn: () => api<ViewData>(`/runs/${encodeURIComponent(runId)}/view`, { body: { view: 'table', top: 'all' } }),
-    enabled: run?.status === 'complete',
-  })
   // Up/down pair: this run's list was saved with a partner list (the other direction) from one volcano table or one ranked list.
-  // The partner run is the latest finished run of the same tool and annotation sources on that list.
+  // The partner run is the latest finished run on that list with the same tool, annotation sources, threshold and background.
   const pair = useMemo(() => {
     if (!summary || !run || run.paradigm !== 'ORA') return null
     const own = summary.lists.find((l) => l.id === run.listId)
@@ -225,9 +262,8 @@ function ResultsPageBody() {
     if (!own || !dir || !own.meta.pairId) return null
     const other = summary.lists.find((l) => l.id !== own.id && l.meta?.pairId === own.meta.pairId && l.meta?.direction && l.meta.direction !== dir)
     if (!other) return null
-    const key = (r: Run) => JSON.stringify([r.toolKey, r.paradigm, [...[r.params.datasources].flat()].sort(), (r.params as unknown as Record<string, unknown>).customSourceId ?? null])
-    const partnerRun = [...summary.runs].reverse().find((r) => r.listId === other.id && r.status === 'complete' && key(r) === key(run))
-    return { dir, other, partnerRun, pending: !partnerRun && summary.runs.some((r) => r.listId === other.id && key(r) === key(run)) }
+    const partnerRun = [...summary.runs].reverse().find((r) => r.listId === other.id && r.status === 'complete' && pairs(r, run))
+    return { dir, other, partnerRun, pending: !partnerRun && summary.runs.some((r) => r.listId === other.id && pairs(r, run)) }
   }, [summary, run])
   const [dirMode, setDirMode] = useState<'off' | 'combined' | 'panels'>('combined')
   const directional = !!pair?.partnerRun && dirMode !== 'off' && (view === 'dotplot' || view === 'barchart')
@@ -248,6 +284,13 @@ function ResultsPageBody() {
   const ownFull = useQuery(fullOf(runId))
   const partnerFull = useQuery(fullOf(partnerId))
   const termIndex = useMemo(() => new Map((all.data?.terms ?? []).map((t) => [t.id, t])), [all.data])
+  // Every term of the partner run, so terms clicked in the other direction reach the selection panel.
+  const partnerAll = useQuery({
+    queryKey: ['view-all', ws, partnerId],
+    queryFn: () => api<ViewData>(`/runs/${encodeURIComponent(partnerId)}/view`, { body: { view: 'table', top: 'all' } }),
+    enabled: !!partnerId,
+  })
+  const partnerIndex = useMemo(() => new Map((partnerAll.data?.terms ?? []).map((t) => [t.id, t])), [partnerAll.data])
   const sources = all.data?.availableSources ?? []
   // Terms per annotation source, for the source tabs (GO:BP, GO:CC, KEGG…).
   const sourceCounts = useMemo(() => {
@@ -272,7 +315,9 @@ function ResultsPageBody() {
   if (!run) return <div className="page-center stack"><ErrorNote error="This run does not exist in your workspace." /><Link to={`/w/${ws}`}>Back to workspace</Link></div>
 
   const gsea = run?.paradigm === 'GSEA'
-  const selectedTerms = [...selected].map((id) => termIndex.get(id)).filter((t): t is Term => !!t)
+  const selectedTerms = selectionTerms([...selected], termIndex, pair?.partnerRun ? { index: partnerIndex, dir: pair.dir, both: directional } : null)
+  // Pathway links of a partner term come from the partner run.
+  const runOf = (t: Term) => (pair?.partnerRun && t.direction && t.direction !== pair.dir ? pair.partnerRun.id : runId)
   const sourceColor = (src: string) => config?.datasourceColors?.[src] ?? '#a1a1aa'
   const isNetwork = view.startsWith('network')
   const isSvg = view === 'chord' || view === 'hive' || view === 'circos'
@@ -508,7 +553,7 @@ function ResultsPageBody() {
                   {[10, 20, 30, 50, 100].map((n) => <option key={n} value={n}>top {n}</option>)}<option value="all">all</option>
                 </select></label>
                 <label>by <select className="input input-sm" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-                  {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  {sorts.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                 </select></label>
                 {view !== 'table' && view !== 'heatmap-gg' && (
                   <label>Labels <select className="input input-sm" value={settings.labels} onChange={(e) => setSettings({ ...settings, labels: e.target.value as 'name' | 'id' })}>
@@ -566,6 +611,8 @@ function ResultsPageBody() {
               <ErrorNote error={q.error} />
               {q.isLoading && <Spinner />}
               {q.data && q.data.shownCount === 0 && !directional && <Note kind="warning">No terms match the current filters.</Note>}
+              {!q.isPlaceholderData && q.data?.topCap && <p className="muted small">Term-term and gene-gene views show at most the top {q.data.topCap} terms.</p>}
+              {!q.isPlaceholderData && q.data?.sortBy && q.data.shownCount > 0 && q.data.sortBy !== sortBy && <p className="muted small">No term has a value for this ranking, so terms are ranked by significance.</p>}
               {splitOn && q.data && q.data.shownCount > 0 && (
                 <div className="stack">
                   <p className="muted small">One standalone plot per annotation source, each with its own top {top === 'all' ? 'terms' : top} by the chosen ranking.</p>
@@ -580,7 +627,7 @@ function ResultsPageBody() {
               {pair && !pair.partnerRun && (view === 'dotplot' || view === 'barchart') && (
                 <Note kind="info">This list is the <strong>{pair.dir}-regulated</strong> half of a pair. {pair.pending
                   ? <>The run on <em>{pair.other.name}</em> is still going; the up &amp; down plots appear when it finishes.</>
-                  : <>Run the same tool and annotation sources on <em>{pair.other.name}</em> to plot up- and down-regulated terms together.{' '}
+                  : <>Run the same tool with the same settings on <em>{pair.other.name}</em> to plot up- and down-regulated terms together.{' '}
                     <Link className="btn btn-secondary btn-sm" to={`/w/${ws}?updown=${encodeURIComponent(String(summary.lists.find((l) => l.id === run.listId)?.meta.pairId ?? ''))}`}>Open the up &amp; down GO enrichment step →</Link></>}</Note>
               )}
               {directional && q.data && (() => {
@@ -636,7 +683,7 @@ function ResultsPageBody() {
                   case 'chord': return <ChordView {...props} svgRef={svgRef} />
                   case 'hive': return <HiveView {...props} svgRef={svgRef} />
                   case 'circos': return <CircosView {...props} svgRef={svgRef} />
-                  case 'gsea-plot': return <GseaPlots runId={runId} terms={q.data.terms} selected={selected} exportName={baseName} />
+                  case 'gsea-plot': return <GseaPlots runId={runId} terms={q.data.terms} chosen={selectedTerms} exportName={baseName} />
                   case 'themes': return <ThemesView path={`/runs/${encodeURIComponent(runId)}/themes`} body={{ filters: debouncedFilters }} baseName={baseName}
                     terms={all.data?.terms ?? []} onSelect={onSelect} colorOf={sourceColor} />
                   default: return view.startsWith('heatmap') ? <HeatmapView {...props} /> : <NetworkView {...props} />
@@ -645,8 +692,8 @@ function ResultsPageBody() {
               <p className="muted small">Tip: click, box- or lasso-select items to add them to the selection panel. Shift-click adds to the selection.</p>
             </section>
 
-            <SelectionPanel terms={selectedTerms} config={config} baseName={baseName} taxid={run.organismTaxId} runId={runId} onRemove={(id) => onSelect([id], true)} onClear={() => setSelected(new Set())}
-              allTerms={all.data?.terms ?? []} listName={run.listName} onSelect={onSelect} />
+            <SelectionPanel terms={selectedTerms} config={config} baseName={baseName} taxid={run.organismTaxId} runOf={runOf} onRemove={(id) => onSelect([id], true)} onClear={() => setSelected(new Set())}
+              allTerms={all.data?.terms ?? []} listName={run.listName} runId={runId} partnerRunId={pair?.partnerRun?.id} onSelect={onSelect} />
           </div>
         </>
       )}
@@ -718,40 +765,71 @@ function PathwayLinks({ runId, termId }: { runId: string; termId: string }) {
 type GeneRank = 'selected' | 'all' | 'score' | 'input'
 interface RankedGene { gene: string; inSelected: number; inAll: number; score: number | null; position: number | null; terms: string[] }
 
+/** The run's own input list, by id: a list renamed, or deleted and made again under the same name, must not lend its scores. */
+export const runListQuery = (listId: string) => ({
+  queryKey: ['list-for-genes', getWorkspaceId(), listId],
+  queryFn: () => api<{ ids: string[]; scores?: number[] }>(`/lists/${encodeURIComponent(listId)}`),
+  staleTime: 5 * 60_000, retry: false,
+})
+
+/** Score and position of each gene of a run's terms in the run's own list. The server maps term genes (often symbols)
+ *  back to the list's IDs (often Ensembl or Entrez) and looks the list up by the run's list id. */
+export const runGeneScoresQuery = (runId: string) => ({
+  queryKey: ['gene-scores', getWorkspaceId(), runId],
+  queryFn: () => api<GeneScores>(`/runs/${encodeURIComponent(runId)}/gene-scores`),
+  staleTime: 5 * 60_000, retry: false,
+})
+
+/** Genes with their scores, and their positions when known (otherwise the order of `ids`). */
+type ScoreData = { ids: string[]; scores?: (number | null | undefined)[]; positions?: (number | null | undefined)[] } | undefined
+/** A run's gene scores as ScoreData, keyed by the term genes. */
+export const fromGeneScores = (d?: GeneScores): ScoreData => d && ({
+  ids: d.genes.map((g) => g.gene), scores: d.genes.map((g) => g.score), positions: d.genes.map((g) => g.position),
+})
+/** Positions and scores by gene (uppercase). Scores come from this run, then from the partner run of an
+ *  up & down pair, so genes of the other direction keep theirs. Positions are from this run only. */
+export function geneScores(own: ScoreData, partner?: ScoreData) {
+  const up = (g: string) => g.toUpperCase()
+  const pos = new Map<string, number>(), sc = new Map<string, number>()
+  ;(own?.ids ?? []).forEach((g, i) => {
+    const p = own?.positions ? own.positions[i] : i + 1
+    if (typeof p === 'number' && !pos.has(up(g))) pos.set(up(g), p)
+  })
+  ;[own, partner].forEach((l) => (l?.ids ?? []).forEach((g, i) => { const v = l?.scores?.[i]; if (typeof v === 'number' && !sc.has(up(g))) sc.set(up(g), v) }))
+  return { pos, sc }
+}
+
 /**
  * Genes of the selected terms, ranked (by how many selected terms contain
  * them, how many significant terms overall, the list's own scores, or their
  * position in the input list). Click a gene to see its terms and select them.
  */
-function GeneRanking({ terms, allTerms, listName, taxid, focus, setFocus, onSelect, colorOf }: {
-  terms: Term[]; allTerms: Term[]; listName: string; taxid: number; focus: string | null; setFocus: (g: string | null) => void
+function GeneRanking({ terms, allTerms, listName, runId, partnerRunId, taxid, focus, setFocus, onSelect, colorOf }: {
+  terms: Term[]; allTerms: Term[]; listName: string; runId: string; partnerRunId?: string; taxid: number; focus: string | null; setFocus: (g: string | null) => void
   onSelect: (ids: string[], additive: boolean) => void; colorOf: (source: string) => string | undefined
 }) {
-  const listQ = useQuery({
-    queryKey: ['list-for-genes', getWorkspaceId(), listName],
-    queryFn: () => api<{ ids: string[]; scores?: number[] }>(`/lists/${encodeURIComponent(listName)}`),
-    staleTime: 5 * 60_000, retry: false,
-  })
-  const ranked = !!listQ.data?.scores?.length
+  const ownQ = useQuery(runGeneScoresQuery(runId))
+  const partnerQ = useQuery({ ...runGeneScoresQuery(partnerRunId ?? ''), enabled: !!partnerRunId })
+  const ranked = !!ownQ.data?.ranked
   const [by, setBy] = useState<GeneRank | null>(null)
   // One term selected: every gene is in it once, so rank by how many significant terms share the gene.
   const mode: GeneRank = by ?? (ranked ? 'score' : terms.length === 1 ? 'all' : 'selected')
   const [limit, setLimit] = useState(30)
   const genes = useMemo(() => {
     const up = (g: string) => g.toUpperCase()
-    const pos = new Map<string, number>(), sc = new Map<string, number>()
-    ;(listQ.data?.ids ?? []).forEach((g, i) => { if (!pos.has(up(g))) pos.set(up(g), i + 1); const v = listQ.data?.scores?.[i]; if (typeof v === 'number' && !sc.has(up(g))) sc.set(up(g), v) })
+    const { pos, sc } = geneScores(fromGeneScores(ownQ.data), partnerRunId ? fromGeneScores(partnerQ.data) : undefined)
     const allCount = new Map<string, number>()
     allTerms.forEach((t) => splitGenes(t.genes).forEach((g) => allCount.set(up(g), (allCount.get(up(g)) ?? 0) + 1)))
     const m = new Map<string, RankedGene>()
     terms.forEach((t) => splitGenes(t.genes).forEach((g) => {
       const r = m.get(up(g)) ?? { gene: g, inSelected: 0, inAll: allCount.get(up(g)) ?? 0, score: sc.get(up(g)) ?? null, position: pos.get(up(g)) ?? null, terms: [] }
-      r.inSelected += 1; r.terms.push(t.id); m.set(up(g), r)
+      if (!r.terms.includes(t.id)) { r.inSelected += 1; r.terms.push(t.id) }
+      m.set(up(g), r)
     }))
     const key = (r: RankedGene) => mode === 'selected' ? -r.inSelected * 1e6 - r.inAll : mode === 'all' ? -r.inAll * 1e3 - r.inSelected
       : mode === 'score' ? -(Math.abs(r.score ?? 0)) : (r.position ?? 1e9)
     return [...m.values()].sort((a, b) => key(a) - key(b) || a.gene.localeCompare(b.gene))
-  }, [terms, allTerms, listQ.data, mode])
+  }, [terms, allTerms, ownQ.data, partnerRunId, partnerQ.data, mode])
   const value = (r: RankedGene) => mode === 'selected' ? r.inSelected : mode === 'all' ? r.inAll : mode === 'score' ? r.score ?? 0 : r.position ?? 0
   const max = Math.max(1e-9, ...genes.map((r) => Math.abs(value(r))))
   const fmt = (r: RankedGene) => mode === 'score' ? (r.score == null ? '—' : formatNum(r.score, 3)) : mode === 'input' ? (r.position == null ? '—' : `#${r.position}`) : String(value(r))
@@ -772,6 +850,7 @@ function GeneRanking({ terms, allTerms, listName, taxid, focus, setFocus, onSele
           <option value="input">position in your list</option>
         </select>
       </label>
+      {ownQ.data?.listChanged && (mode === 'score' || mode === 'input') && <p className="muted small">{listName} was edited after this run. Scores and positions are from its current contents.</p>}
       <ol className="gene-rank-list">
         {genes.slice(0, limit).map((r, i) => {
           const v = value(r)
@@ -804,15 +883,19 @@ function GeneRanking({ terms, allTerms, listName, taxid, focus, setFocus, onSele
   )
 }
 
-function SelectionPanel({ terms, config, baseName, taxid, runId, onRemove, onClear, allTerms, listName, onSelect }: {
-  terms: Term[]; config: ReturnType<typeof useConfig>['data']; baseName: string; taxid: number; runId: string; onRemove: (id: string) => void; onClear: () => void
-  allTerms: Term[]; listName: string; onSelect: (ids: string[], additive: boolean) => void
+function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onClear, allTerms, listName, runId, partnerRunId, onSelect }: {
+  terms: Term[]; config: ReturnType<typeof useConfig>['data']; baseName: string; taxid: number; runOf: (t: Term) => string; onRemove: (id: string) => void; onClear: () => void
+  allTerms: Term[]; listName: string; runId: string; partnerRunId?: string; onSelect: (ids: string[], additive: boolean) => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
   const hasFocus = (t: Term) => !!focus && splitGenes(t.genes).some((g) => g.toUpperCase() === focus.toUpperCase())
-  const cols = [{ key: 'source', label: 'Source' }, { key: 'id', label: 'Term ID' }, { key: 'name', label: 'Term' }, { key: 'pvalue', label: 'P-value' }, { key: 'genes', label: 'Genes' }]
+  // Up & down page: a term of both lists is listed once per direction.
+  const dirs = terms.some((t) => t.direction)
+  const keyOf = (t: Term) => `${t.direction ?? ''}:${t.id}`
+  const cols = [...(dirs ? [{ key: 'direction', label: 'Direction' }] : []), { key: 'source', label: 'Source' }, { key: 'id', label: 'Term ID' }, { key: 'name', label: 'Term' }, { key: 'pvalue', label: 'P-value' }, { key: 'genes', label: 'Genes' }]
   const rows = terms.map((t) => ({ ...t, pvalue: formatP(t.pvalue) }))
+  const sheetRows = termSheetRows(terms).map((r, i) => (dirs ? { Direction: terms[i].direction ?? '', ...r } : r))
   return (
     <aside className="selection" aria-label="Selected terms">
       <div className="row between">
@@ -828,35 +911,36 @@ function SelectionPanel({ terms, config, baseName, taxid, runId, onRemove, onCle
       {!terms.length && <p className="muted small">Click terms in any view to collect them here, see their genes and export them.</p>}
       <ul className="plain-list">
         {terms.map((t) => (
-          <li key={t.id} className={`sel-item${focus ? (hasFocus(t) ? ' has-gene' : ' no-gene') : ''}`}>
+          <li key={keyOf(t)} className={`sel-item${focus ? (hasFocus(t) ? ' has-gene' : ' no-gene') : ''}`}>
             <div className="row between">
-              <button className="sel-title" onClick={() => setOpen(open === t.id ? null : t.id)} aria-expanded={open === t.id}>
-                <span className="dot" style={{ background: config?.datasourceColors[t.source] }} />{t.name}
+              <button className="sel-title" onClick={() => setOpen(open === keyOf(t) ? null : keyOf(t))} aria-expanded={open === keyOf(t)}>
+                <span className="dot" style={{ background: config?.datasourceColors[t.source] }} />
+                {t.direction && <><span className={`dir-badge dir-${t.direction}`}>{t.direction === 'up' ? '▲ up' : '▼ down'}</span> </>}{t.name}
               </button>
               <span className="row">
                 <CopyButton compact text={splitGenes(t.genes).join('\n')} title={`Copy the genes of ${t.name}`} />
                 <button className="icon-btn" aria-label={`Remove ${t.name}`} onClick={() => onRemove(t.id)}>×</button>
               </span>
             </div>
-            {open === t.id && (
+            {open === keyOf(t) && (
               <div className="sel-detail small">
                 <div>{t.id} · {t.source} · p = {formatP(t.pvalue)}</div>
                 <div>{t.intersection} of {formatNum(t.termSize)} genes</div>
                 <div className="gene-chips">{splitGenes(t.genes).slice(0, 40).map((g) => <span key={g} className="gene"><LinkMenu label={g} links={geneLinks(g, taxid)} /></span>)}
                   {splitGenes(t.genes).length > 40 && <span className="muted small">+{splitGenes(t.genes).length - 40} more (copy to get all)</span>}</div>
                 {isHttpUrl(t.link) && <a href={t.link} target="_blank" rel="noopener noreferrer">Open in {config?.linkProviders[t.source] ?? 'source database'} ↗</a>}
-                <PathwayLinks runId={runId} termId={t.id} />
+                <PathwayLinks runId={runOf(t)} termId={t.id} />
               </div>
             )}
           </li>
         ))}
       </ul>
-      {terms.length > 0 && <GeneRanking terms={terms} allTerms={allTerms} listName={listName} taxid={taxid} focus={focus} setFocus={setFocus} onSelect={onSelect}
+      {terms.length > 0 && <GeneRanking terms={terms} allTerms={allTerms} listName={listName} runId={runId} partnerRunId={partnerRunId} taxid={taxid} focus={focus} setFocus={setFocus} onSelect={onSelect}
         colorOf={(src) => config?.datasourceColors[src]} />}
       {terms.length > 0 && (
         <div className="row wrap">
-          <CopyButton text={terms.map((t) => `${t.id}\t${t.name}\t${formatP(t.pvalue)}\t${t.genes}`).join('\n')} />
-          <button className="btn btn-ghost btn-sm" onClick={() => saveXlsx(sheetsByCategory(termSheetRows(terms), 'Source', 'Selected terms'), `${baseName}_selection.xlsx`)}>Excel</button>
+          <CopyButton text={terms.map((t) => `${dirs ? `${t.direction ?? ''}\t` : ''}${t.id}\t${t.name}\t${formatP(t.pvalue)}\t${t.genes}`).join('\n')} />
+          <button className="btn btn-ghost btn-sm" onClick={() => saveXlsx(sheetsByCategory(sheetRows, 'Source', 'Selected terms'), `${baseName}_selection.xlsx`)}>Excel</button>
           <button className="btn btn-ghost btn-sm" onClick={() => saveText(toCsv(rows, cols), `${baseName}_selection.csv`, 'text/csv')}>CSV</button>
           <button className="btn btn-ghost btn-sm" onClick={() => saveText(toHtmlTable('Selected terms', rows, cols), `${baseName}_selection.html`, 'text/html')}>HTML</button>
           <button className="btn btn-ghost btn-sm" onClick={() => {

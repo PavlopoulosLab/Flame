@@ -37,6 +37,32 @@ export function findMentions(text: string, names: string[]): Mention[] {
   return out.sort((a, b) => a.start - b.start)
 }
 
+const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length
+
+/**
+ * The pages' text in parts the EXTRACT tagger accepts (at most maxChars characters and maxWords
+ * words each, the server's limits), split between pages; a page too long on its own is split
+ * between words. Parts with almost no text are left out (the server refuses them).
+ */
+export function textChunks(pages: string[], maxChars = 500_000, maxWords = 100_000): string[] {
+  const out: string[] = []
+  let cur = '', n = 0
+  const push = () => { if (cur.trim().length >= 3) out.push(cur); cur = ''; n = 0 }
+  const add = (piece: string, words: number, sep: string) => {
+    if (cur && (cur.length + sep.length + piece.length > maxChars || n + words > maxWords)) push()
+    cur = cur ? cur + sep + piece : piece; n += words
+  }
+  for (const page of pages) {
+    const words = wordCount(page)
+    if (page.length + 2 <= maxChars && words <= maxWords) { add(page, words, '\n\n'); continue }
+    push()
+    for (const tok of page.match(/\S+\s*|\s+/g) ?? [])   // a page over the limit: word by word
+      for (let t = tok; t; t = t.slice(maxChars)) add(t.slice(0, maxChars), /\S/.test(t.slice(0, maxChars)) ? 1 : 0, '')
+  }
+  push()
+  return out
+}
+
 /** Text nodes of a PDF.js text layer in reading order, with the page string they make (<br> = newline). */
 export function textLayerString(root: Node): { text: string; nodes: { node: Text; start: number }[] } {
   const nodes: { node: Text; start: number }[] = []
@@ -95,6 +121,8 @@ export interface PdfMark { rect: [number, number, number, number]; color: RGB; t
 export async function annotatePdf(bytes: Uint8Array, marksByPage: Map<number, PdfMark[]>, author = 'Flame (EXTRACT)'): Promise<Uint8Array> {
   const { PDFDocument, PDFHexString } = await import('pdf-lib')
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false })
+  // pdf-lib cannot encrypt what it adds, so the notes of an encrypted PDF would come out garbled.
+  if (doc.isEncrypted) throw new Error('This PDF has copy or print restrictions (it is encrypted), so an annotated copy cannot be written. Download the entities as CSV instead, or save an unrestricted copy of the PDF first.')
   const ctx = doc.context
   const gs = ctx.register(ctx.obj({ Type: 'ExtGState', ca: 0.38, CA: 0.38, BM: 'Multiply' }))
   const pages = doc.getPages()

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -11,7 +11,7 @@ import { MethodGrid, type InputKind } from '../features/inputs/MethodPicker'
 import { InputModal } from '../features/inputs/InputModal'
 import { NewRunPanel } from '../features/NewRunPanel'
 import { UpDownRunPanel } from '../features/UpDownRunPanel'
-import { QuickActionModal, type QuickAction } from '../features/utilities/QuickActions'
+import { forgetListContents, QuickActionModal, type QuickAction } from '../features/utilities/QuickActions'
 import { formatNum, plural } from '../lib/format'
 import { JobsWindow, ProgressBar, type JobProgress } from '../components/Progress'
 import { ToolLogo } from '../components/ToolLogo'
@@ -28,6 +28,11 @@ type Dialog =
   | { type: 'session'; tab?: SessionTab }
   | { type: 'updown'; pairId: string }
   | null
+
+/** The URL once ?updown= has opened its dialog: drop it (else every tab click reopens the dialog) and show Enrichment. */
+export function updownOpened(p: URLSearchParams) {
+  const n = new URLSearchParams(p); n.delete('updown'); n.set('tab', 'enrich'); return n
+}
 
 export default function WorkspacePage() {
   const ws = getWorkspaceId()!
@@ -216,8 +221,8 @@ export default function WorkspacePage() {
   useEffect(() => {
     const pairId = params.get('updown')
     if (!pairId || !data) return
-    setParams({}, { replace: true })
-    setSection('enrich')
+    // One update: a second setParams in the same tick would start again from the old URL and keep ?updown.
+    setParams(updownOpened, { replace: true })
     setDialog({ type: 'updown', pairId })
   }, [params, data, setParams]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -600,9 +605,10 @@ function ListContentsModal({ list, startEditing, onRun, onClose }: { list: Analy
       .filter((r) => !f || r.id.toLowerCase().includes(f) || `${r.ann?.symbol ?? ''} ${r.ann?.converted ?? ''} ${r.ann?.description ?? ''}`.toLowerCase().includes(f))
   }, [ids, scores, filter, annById])
   const MAX_ROWS = 500
+  const qc = useQueryClient()
   const save = () => update.mutate({ id: list.id, text: draft }, { onSuccess: (nl) => {
-    q.refetch(); setEditing(false); setText(null)
-    undoToast(`Updated "${nl.name}": ${formatNum(nl.size)} IDs.`, () => update.mutateAsync({ id: list.id, text: original }).then(() => { q.refetch() }))
+    forgetListContents(qc, list.id); q.refetch(); setEditing(false); setText(null)
+    undoToast(`Updated "${nl.name}": ${formatNum(nl.size)} IDs.`, () => update.mutateAsync({ id: list.id, text: original }).then(() => { forgetListContents(qc, list.id); q.refetch() }))
   } })
   return (
     <Modal title={list.name} size="xl" onClose={onClose} palette={false}

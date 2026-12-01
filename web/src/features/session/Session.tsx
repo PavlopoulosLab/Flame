@@ -6,7 +6,7 @@ import { api, saveBlob, setWorkspaceId } from '../../api/client'
 import { useConfig, useInvalidateWorkspace } from '../../api/hooks'
 import type { Run, WorkspaceSummary } from '../../api/types'
 import { BusyBar, CopyButton, ErrorNote, Modal, Note, Segmented } from '../../components/ui'
-import { useUndoToast } from '../../components/Undo'
+import { PartialUndo, useUndoToast } from '../../components/Undo'
 import { IconLabel } from '../../components/Icons'
 import { PALETTES, getCustomPalette, hasSavedCustomPalette, setCustomPalette, setPaletteMode, type CustomPalette, type PaletteMode } from '../../lib/palette'
 import { formatNum, plural } from '../../lib/format'
@@ -16,10 +16,11 @@ export interface SessionStatus {
   state: 'empty' | 'unsaved' | 'saved' | 'changed'
   counts: { lists: number; maxLists: number; sources: number; runsComplete: number; runsActive: number; runsFailed: number; variantAnalyses: number; variantActive: number; analyses?: number; analysesActive?: number }
   storageBytes: number; maxSessionBytes: number
+  fingerprint?: string   // a hash of the contents, to compare with an undo snapshot's
 }
 
 interface SessionFile {
-  format: string; version?: number; flameVersion?: string; exported?: string; complete?: boolean
+  format: string; version?: number; flameVersion?: string; exported?: string; complete?: boolean; fingerprint?: string
   contents?: { lists: number; sources: number; runs: number; variants: number; analyses?: number }
   lists?: { name: string; size?: number; ids?: unknown[]; ranked?: boolean; organismName?: string }[]
   sources?: { name: string }[]; runs?: { title?: string; tool?: string; listName?: string }[]; variants?: { name: string }[]; analyses?: { label: string }[]
@@ -45,17 +46,28 @@ export const ago = (t: number | null | undefined) => {
 const date = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 const mb = (b: number) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} kB` : `${(b / 1048576).toFixed(1)} MB`)
 
+/** Export used only as an undo snapshot: it does not mark the workspace as saved. */
+export const SNAPSHOT_PATH = '/workspace/export?snapshot=1'
 /** Bytes a value takes when sent as JSON: what the server's session-file limit counts. */
 export const jsonBytes = (x: unknown) => new Blob([typeof x === 'string' ? x : JSON.stringify(x)]).size
 const DEFAULT_MAX_SESSION = 25 * 1048576
 /** A snapshot the server would refuse to import again (so Clear or Replace could not be undone). */
 export const tooBigToRestore = (snapshot: unknown, max = DEFAULT_MAX_SESSION) => jsonBytes(snapshot) > max
+/** After an undo's import: if anything was skipped (caps, unreadable items), say so in the undo notice. */
+export function checkRestored(r: { skipped?: string[] } | null | undefined) {
+  const skipped = r?.skipped ?? [], n = skipped.length
+  if (n) throw new PartialUndo(`Undo brought back only part of the data. ${n === 1 ? '1 item was' : `${n} items were`} not restored: ${skipped.slice(0, 2).join('; ')}${n > 2 ? '; ...' : ''}`)
+}
+
 /** After a failed Replace: may the import have gone through (or part way) and so replaced the snapshot's contents? */
 export function lostContents(snapshot: unknown, now: SessionStatus | null): boolean {
-  const c = (snapshot as SessionFile | null)?.contents
+  const s = snapshot as SessionFile | null
+  const c = s?.contents
   if (!c || !now) return true   // cannot tell: offer the restore
-  // The snapshot was a full export, which marks the workspace as saved: after a rollback it still reads 'saved',
-  // after a commit (e.g. a proxy timeout once the server had finished) it does not, even if the new file held more.
+  // A snapshot carries the contents' fingerprint: the same one now means the load rolled back.
+  if (s?.fingerprint && now.fingerprint) return s.fingerprint !== now.fingerprint && c.lists + c.sources + c.runs + c.variants + (c.analyses ?? 0) > 0
+  // Older servers: the snapshot was a full export, which marked the workspace as saved: after a rollback it still reads
+  // 'saved', after a commit (e.g. a proxy timeout once the server had finished) it does not, even if the new file held more.
   if (now.state !== 'saved' && c.lists + c.sources + c.runs + c.variants + (c.analyses ?? 0) > 0) return true
   const n = now.counts
   return n.lists < c.lists || n.sources < c.sources || n.runsComplete < c.runs || n.variantAnalyses < c.variants || (n.analyses ?? 0) < (c.analyses ?? 0)
@@ -301,7 +313,7 @@ function LoadPanel({ ws, status, onDone }: { ws: string; status?: SessionStatus;
       if (mode === 'new') {
         target = (await api<{ id: string }>('/workspace', { method: 'POST', workspace: null })).id
       } else if (mode === 'replace') {
-        snapshot = await api<unknown>('/workspace/export', { workspace: ws })
+        snapshot = await api<unknown>(SNAPSHOT_PATH, { workspace: ws })
         const max = status?.maxSessionBytes ?? DEFAULT_MAX_SESSION
         if (tooBigToRestore(snapshot, max)) {
           if (!confirm(`This workspace holds ${mb(jsonBytes(snapshot))} of data, more than the ${mb(max)} that can be loaded back, so replacing it cannot be undone. Save a session file first if you may need it. Replace anyway?`)) return
@@ -321,7 +333,7 @@ function LoadPanel({ ws, status, onDone }: { ws: string; status?: SessionStatus;
       invalidate()
       if (mode === 'replace' && snapshot) {
         onDone()
-        undoToast(msg, () => api(`/workspace/import?mode=replace`, { body: snapshot, workspace: ws }).then(invalidate), undefined, 15000)
+        undoToast(msg, () => api<{ skipped?: string[] }>(`/workspace/import?mode=replace`, { body: snapshot, workspace: ws }).then(checkRestored).finally(invalidate), undefined, 15000)
       } else { setDone(msg); setFile(null) }
     } catch (e) {
       setErr(e)
@@ -331,7 +343,7 @@ function LoadPanel({ ws, status, onDone }: { ws: string; status?: SessionStatus;
         const now = await api<SessionStatus>('/workspace/status', { workspace: ws }).catch(() => null)
         if (lostContents(back, now)) {
           undoToast('Loading failed, and this workspace may no longer hold what it had before. Undo restores it.',
-            () => api(`/workspace/import?mode=replace`, { body: back, workspace: ws }).then(invalidate), undefined, 60000)
+            () => api<{ skipped?: string[] }>(`/workspace/import?mode=replace`, { body: back, workspace: ws }).then(checkRestored).finally(invalidate), undefined, 60000)
         }
         invalidate()
       }
@@ -403,17 +415,17 @@ function ClearPanel({ hasEmail, status, onClose }: { hasEmail: boolean; status?:
       )}
       <section>
         <h3>Clear all data</h3>
-        <p className="muted small">Removes every list, run, variant analysis and custom gene set. The workspace link stays valid. You can undo this for a few seconds.</p>
+        <p className="muted small">Removes every list, run, variant analysis and custom gene set. The workspace link stays valid. You can undo this for a few seconds. Undo brings back finished results only. Anything still running, and anything that failed, is lost.</p>
         <button className="btn btn-secondary" onClick={async () => {
           try {
-            const snapshot = await api<unknown>('/workspace/export')
+            const snapshot = await api<unknown>(SNAPSHOT_PATH)
             // The undo imports this snapshot again: if the server would refuse it, say so before clearing.
             const max = status?.maxSessionBytes ?? DEFAULT_MAX_SESSION
             const undoable = !tooBigToRestore(snapshot, max)
             if (!undoable && !confirm(`This workspace holds ${mb(jsonBytes(snapshot))} of data, more than the ${mb(max)} that can be loaded back, so clearing it cannot be undone. Save a session file first if you may need it. Clear anyway?`)) return
             await api('/workspace/data', { method: 'DELETE' })
             invalidate(); onClose()
-            if (undoable) undoToast('Cleared all lists, runs, analyses and gene sets.', () => api('/workspace/import', { body: snapshot }).then(invalidate), undefined, 15000)
+            if (undoable) undoToast('Cleared all lists, runs, analyses and gene sets.', () => api<{ skipped?: string[] }>('/workspace/import', { body: snapshot }).then(checkRestored).finally(invalidate), undefined, 15000)
           } catch (e) { setErr(e) }
         }}>Clear all data</button>
       </section>

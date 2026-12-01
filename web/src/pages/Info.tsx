@@ -164,7 +164,7 @@ function Privacy() {
       <h2>How long</h2>
       <p>Workspaces are deleted automatically after {days} days without use. You can clear or permanently delete your workspace at any time from <em>Save, load or clear session</em> in the workspace.</p>
       <h2>Third-party services</h2>
-      <p>To run analyses, Flame sends the IDs (and, for text mining, the text) you submit to the corresponding services: g:Profiler, STRING, Enrichr, WebGestalt, PANTHER, GeneCodis, Reactome, ChEA3 and KEA3, KEGG, Ensembl VEP, the EXTRACT tagger; searches typed in the disease, PubMed, GEO, TCGA, nutrition and dbSNP inputs go to Open Targets, NCBI E-utilities, RummaGEO, cBioPortal, CTD, ChEMBL, UniProt, EBI OLS and the GWAS Catalog (MAF files are read in your browser and not uploaded; of a PDF, only its text goes to the EXTRACT tagger); only if you press <em>3D view</em>, Arena3D; and only if you choose REVIGO to reduce redundancy, the GO term IDs and p-values of that run go to REVIGO (no genes; REVIGO accepts only unencrypted HTTP). Nothing else is shared.</p>
+      <p>To run analyses, Flame sends the IDs (and, for text mining, the text) you submit to the corresponding services: g:Profiler, STRING, Enrichr, WebGestalt, PANTHER, GeneCodis, Reactome, ChEA3 and KEA3, KEGG, Ensembl VEP, the EXTRACT tagger; searches typed in the disease, PubMed, GEO, TCGA, nutrition and dbSNP inputs go to Open Targets, NCBI E-utilities, RummaGEO, cBioPortal, CTD, ChEMBL, UniProt, EBI OLS and the GWAS Catalog (MAF files are read in your browser and not uploaded; of a PDF, only its text goes to the EXTRACT tagger); only if you press <em>3D view</em>, Arena3D; only if you press <em>NORMA</em>, the shown network (term names and IDs, their p-values and the genes) goes to NORMA (normaviz.org); the Annotate, Check and clean and Filter gene tools send the list's IDs to MyGene.info; and only if you choose REVIGO to reduce redundancy, the GO term IDs and p-values of that run go to REVIGO (no genes; REVIGO accepts only unencrypted HTTP). Nothing else is shared.</p>
       <h2>Login, cookies and tracking</h2>
       <p>Flame needs no login or registration. It sets no cookies, uses no analytics or tracking, and loads no third-party scripts, fonts or images. Your colour theme and open views are remembered only for the current browser session.</p>
     </article>
@@ -215,7 +215,7 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
     ['POST', '/api/v1/inputs/table/prepare · volcano/points · reduction/points', 'Volcano (differential expression) and 2D (UMAP / t-SNE / PCA) inputs.'],
     ['POST', '/api/v1/inputs/expression/overview', 'Expression matrix: co-expression clusters (heatmap) and gene map (PCA).'],
     ['POST', '/api/v1/inputs/expression/de', 'Expression matrix: two-group Welch t-test; returns a table for the volcano input.'],
-    ['POST', '/api/v1/inputs/expression/activity', 'Expression matrix: pathway activity per sample. method = ssgsea | zscore | progeny; sources = HALLMARK, KEGG, REAC, WP, GO:BP.'],
+    ['POST', '/api/v1/inputs/expression/activity', 'Expression matrix: pathway activity per sample. method = ssgsea | zscore | progeny; sources = HALLMARK, REAC, WP, GO:BP.'],
     ['POST', '/api/v1/inputs/mirna/targets', 'microRNAs → predicted target genes (miRDB via MSigDB); minMirnas keeps genes hit by several.'],
     ['POST', '/api/v1/inputs/disease/search', 'Search diseases (Open Targets: EFO / MONDO ids) and disease gene sets (DisGeNET, OMIM, Orphanet, ClinVar, Jensen DISEASES, GWAS Catalog). Body: query.'],
     ['POST', '/api/v1/inputs/disease/genes', 'Genes of a disease. source = opentargets (id; scored, ranked) · gwas (id; GWAS Catalog variants, p ≤ 5e-8, and mapped genes) · DisGeNET | OMIM | Orphanet | ClinVar | Jensen | GWAS (term).'],
@@ -231,6 +231,7 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
     ['GET / POST', '/api/v1/runs', 'List runs (with status) or start runs. Body: listId, tools[], datasources[], sourceIds[], threshold, paradigm = ORA | GSEA, perTool{}.'],
     ['GET / DELETE', '/api/v1/runs/{id}', 'One run; /details gives parameters, ID mapping and unmapped IDs.'],
     ['POST', '/api/v1/runs/{id}/view', 'Result data for any view: table, dotplot, barchart, scatter, heatmap-*, network-* (filters, top, sortBy, settings).'],
+    ['GET', '/api/v1/runs/{id}/gene-scores', 'Score and position in the run\'s own list of each gene in its terms (genes mapped back to the list\'s IDs).'],
     ['POST', '/api/v1/runs/{id}/pathway-links', 'For one term: KEGG map with the genes coloured, Reactome with genes flagged, ontology pages, searches.'],
     ['POST', '/api/v1/runs/{id}/themes', 'Functional themes: terms grouped by shared genes (Jaccard ≥ cutoff, Louvain) with keywords, plus word-cloud weights.'],
     ['POST', '/api/v1/runs/{id}/arena3d', 'Open a network view in Arena3D (3D layers); returns a link valid for one hour.'],
@@ -238,7 +239,7 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
   ] },
   { title: 'Comparing runs', rows: [
     ['POST', '/api/v1/comparisons', 'Compare 2–10 runs (overview, bubble, heatmap) with Fisher\'s combined p-value.'],
-    ['POST', '/api/v1/comparisons/statistics', 'Overlap (Jaccard, overlap coefficient), rank agreement (Spearman, Kendall), paired Wilcoxon, McNemar / Cochran\'s Q, Kruskal–Wallis, concordance at the top, MDS.'],
+    ['POST', '/api/v1/comparisons/statistics', 'Overlap (Jaccard, overlap coefficient), rank agreement (Spearman, Kendall), paired Wilcoxon, McNemar / Cochran\'s Q, Kruskal–Wallis, Friedman, concordance at the top, MDS.'],
     ['POST', '/api/v1/comparisons/themes', 'Themes across the compared runs, with the runs that support each theme.'],
     ['POST', '/api/v1/comparisons/overview-terms', 'Term ids behind an overview bar or card.'],
     ['POST', '/api/v1/comparisons/arena3d', 'Open the comparison in Arena3D (one layer per run, a genes layer).'],

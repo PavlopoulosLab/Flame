@@ -75,10 +75,11 @@ function(req, res) {
       cfg <- perTool[[key]] %||% list()
       if (paradigm == ParadigmId$GSEA) {
         params <- build_run_params(toolId, lst, b$datasources, cfg$threshold %||% b$threshold %||% 0.05, cfg$correction, NULL)
+        if (length(params$datasources) == 0) { skipped[[length(skipped) + 1]] <- .no_sources(key, toolId, lstRow$taxid); next }
         params$paradigm <- ParadigmId$GSEA
         params$listHash <- list_content_hash(lstRow)
         # Reuse only a run of this same list with the same contents (not one edited or re-created under its name).
-        existing <- db_query("SELECT id, taxid, params_json FROM runs WHERE ws = ? AND tool = ? AND paradigm = 'GSEA' AND status != 'error' AND list_id = ?", list(ws, toolId, lstRow$id))
+        existing <- db_query("SELECT id, taxid, params_json FROM runs WHERE ws = ? AND tool = ? AND paradigm = 'GSEA' AND status != 'error' AND COALESCE(result_count, 1) > 0 AND list_id = ?", list(ws, toolId, lstRow$id))
         match <- Filter(function(i) { p <- from_json(existing$params_json[i]); run_params_match(p, params, existing$taxid[i], lstRow$taxid) && identical(p$listHash, params$listHash) }, seq_len(nrow(existing)))
         if (length(match) > 0) { reused[[length(reused) + 1]] <- existing$id[match[[1]]]; next }
         runId <- insert_run(paste0(key, "-gsea"), toolId, params, NULL, ParadigmId$GSEA)
@@ -88,12 +89,14 @@ function(req, res) {
       }
       bgRow <- NULL
       if (nzchar(as.character(cfg$backgroundListId %||% ""))) bgRow <- get_list(ws, as.character(cfg$backgroundListId))
+      if (!is.null(bgRow) && identical(bgRow$id, lstRow$id)) bgRow <- NULL   # the list itself is no background
       bg <- if (!is.null(bgRow)) list_core(bgRow) else NULL
       params <- build_run_params(toolId, lst, b$datasources, cfg$threshold %||% b$threshold %||% 0.05,
                                  cfg$correction, bg)
+      if (length(params$datasources) == 0) { skipped[[length(skipped) + 1]] <- .no_sources(key, toolId, lstRow$taxid); next }
       params$listHash <- list_content_hash(lstRow, if (identical(params$backgroundMode, "custom")) bgRow)
 
-      existing <- db_query("SELECT id, taxid, params_json, status FROM runs WHERE ws = ? AND tool = ? AND paradigm = 'ORA' AND status != 'error' AND list_id = ?",
+      existing <- db_query("SELECT id, taxid, params_json, status FROM runs WHERE ws = ? AND tool = ? AND paradigm = 'ORA' AND status != 'error' AND COALESCE(result_count, 1) > 0 AND list_id = ?",
                            list(ws, toolId, lstRow$id))
       match <- Filter(function(i) { p <- from_json(existing$params_json[i]); run_params_match(p, params, existing$taxid[i], lstRow$taxid) && identical(p$listHash, params$listHash) },
                       seq_len(nrow(existing)))
@@ -125,6 +128,8 @@ function(req, res) {
       thr <- suppressWarnings(as.numeric(cfg$threshold %||% b$threshold %||% 0.05)); if (is.na(thr) || thr <= 0 || thr > 1) thr <- 0.05
       corr <- as.character(cfg$correction %||% "BH"); if (!corr %in% c("BH", "bonferroni", "none")) corr <- "BH"
       bgRow <- if (nzchar(as.character(cfg$backgroundListId %||% ""))) get_list(ws, as.character(cfg$backgroundListId)) else NULL
+      # A background of another organism, or the list itself, is no universe for this list.
+      if (!is.null(bgRow) && (!identical(as.integer(bgRow$taxid), as.integer(lstRow$taxid)) || identical(bgRow$id, lstRow$id))) bgRow <- NULL
       params <- list(geneListName = lstRow$name, datasources = src$name, threshold = thr, namespace = "USERINPUT",
                      metric = corr, backgroundMode = if (is.null(bgRow)) "genome" else "custom",
                      backgroundList = if (is.null(bgRow)) NULL else bgRow$name, customSourceId = sid)
@@ -138,6 +143,17 @@ function(req, res) {
     res$status <- if (length(created) > 0) 202 else 200
     list(created = created, reused = reused, skipped = skipped)
   })
+}
+
+# A tool that offers none of the chosen sources is skipped, not run on other sources.
+.no_sources <- function(key, toolId, taxid) {
+  list(tool = key, reason = sprintf("%s offers none of the chosen sources for %s.", toolId, .organism_label(taxid)))
+}
+
+# The run's own list: by its id, or by name for runs that have no list id. NULL when it is gone.
+.run_list_row <- function(ws, r) {
+  key <- if (!is.na(r$list_id %||% NA) && nzchar(r$list_id)) r$list_id else r$list_name
+  tryCatch(get_list(ws, key), flame_api_error = function(e) NULL)
 }
 
 #* One run with status
@@ -173,7 +189,8 @@ function(req, res, id) {
     out <- run_output(ws, id)
     ct <- out$conversionTable
     inputs <- if (!is.null(ct)) unique(as.character(ct$input)) else character(0)
-    lstIds <- tryCatch(from_json(get_list(ws, r$list_name)$ids_json), flame_api_error = function(e) inputs)
+    lstRow <- .run_list_row(ws, r)
+    lstIds <- if (!is.null(lstRow)) from_json(lstRow$ids_json) else inputs
     mapped <- intersect(lstIds, inputs)
     c(obj, list(
       details = out$details,
@@ -200,7 +217,7 @@ function(req, res, id) {
     if (!identical(r$paradigm, "GSEA")) api_abort(400, "Enrichment plots are for GSEA runs.")
     out <- run_output(ws, id)
     rk <- out$gseaRanking
-    if (is.null(rk)) api_abort(409, "This GSEA run was made before Flame kept the ranking. Run it again to draw enrichment plots.")
+    if (is.null(rk)) api_abort(409, "This run has no stored ranking. Run it again to draw enrichment plots.")
     terms <- utils::head(unique(as.character(unlist(body_of(req)$terms))), 12)
     if (!length(terms)) api_abort(400, "Choose at least one term.")
     resRows <- out$results
@@ -239,8 +256,7 @@ function(req, res, id) {
     taxid <- get_run_row(ws, id)$taxid
     view <- as.character(b$view %||% "table")
     if (!view %in% VIEW_IDS) api_abort(400, "Unknown view.")
-    top <- b$top %||% 20L
-    if (identical(top, "all")) top <- .Machine$integer.max
+    top <- .view_top(b$top)
     filters <- b$filters %||% list()
     build <- function() build_view(out$results, view, filters, top, b$sortBy %||% "-log10Pvalue", b$settings %||% list(), taxid = taxid)
     # REVIGO is a web service: ask it from a background worker so the server keeps answering others.
@@ -249,6 +265,9 @@ function(req, res, id) {
     revigo_async(pending, build, res)
   })
 }
+
+# "all" terms, as the view shows them (also for the Arena3D and NORMA exports).
+.view_top <- function(top) if (identical(top %||% 20L, "all")) .Machine$integer.max else top %||% 20L
 
 # Exports reuse REVIGO's answer for the view on screen; they never ask REVIGO themselves.
 .needs_revigo_view <- function(results, filters, taxid) {
@@ -269,7 +288,7 @@ function(req, res, id) {
     out <- run_output(ws, id)
     taxid <- get_run_row(ws, id)$taxid
     .needs_revigo_view(out$results, b$filters, taxid)
-    body <- tryCatch(arena3d_payload_for_view(out$results, view, b$filters %||% list(), b$top %||% 20L,
+    body <- tryCatch(arena3d_payload_for_view(out$results, view, b$filters %||% list(), .view_top(b$top),
                                               b$sortBy %||% "-log10Pvalue", b$settings %||% list(), taxid = taxid),
                      error = function(e) api_abort(422, conditionMessage(e)))
     # Arena3D is a web service: send the network from the external-service workers.
@@ -289,7 +308,7 @@ function(req, res, id) {
     r <- get_run_row(ws, id)
     out <- run_output(ws, id)
     .needs_revigo_view(out$results, b$filters, r$taxid)
-    payload <- tryCatch(norma_payload_for_view(out$results, view, b$filters %||% list(), b$top %||% 20L,
+    payload <- tryCatch(norma_payload_for_view(out$results, view, b$filters %||% list(), .view_top(b$top),
                                                b$sortBy %||% "-log10Pvalue", b$settings %||% list(),
                                                name = paste(r$tool, r$list_name), taxid = r$taxid),
                         error = function(e) api_abort(422, conditionMessage(e)))
@@ -316,7 +335,7 @@ function(req, res, id) {
     ct <- out$conversionTable
     if (!is.null(ct) && nrow(ct) && all(c("input", "target") %in% names(ct))) {
       back <- ct$input[match(genes, ct$target)]
-      byName <- if ("name" %in% names(ct)) ct$input[match(genes, ct$name)] else NA
+      byName <- if ("name" %in% names(ct)) ct$input[match(genes, ct$name)] else rep(NA_character_, length(genes))
       genes <- unique(ifelse(!is.na(back), back, ifelse(!is.na(byName), byName, sub("^[0-9]+\\.", "", genes))))
     }
     scores <- NULL
@@ -329,6 +348,53 @@ function(req, res, id) {
     }
     pathway_links(list(id = termId, source = row$Source[1], name = row$Function[1]), genes, r$taxid, scores)
   })
+}
+
+#* Score and position in the run's own list of every gene in the run's terms.
+#* Term genes can be symbols while the list holds Ensembl or Entrez IDs: they are mapped back
+#* to the input IDs through the run's ID mapping, as for /pathway-links.
+#* @get /<id>/gene-scores
+#* @serializer flamejson
+function(req, res, id) {
+  api_handle(res, {
+    ws <- require_workspace(req)
+    r <- get_run_row(ws, id)
+    out <- run_output(ws, id)
+    params <- from_json(r$params_json) %||% list()
+    bgRow <- if (identical(params$backgroundMode, "custom") && !is.null(params$backgroundList))
+      tryCatch(get_list(ws, params$backgroundList), flame_api_error = function(e) NULL)
+    .gene_scores(out, .run_list_row(ws, r), params, bgRow)
+  })
+}
+
+# Genes of a run's terms with their input ID, position and score in the list (NA when not found).
+# A GSEA run without the list's score uses the score of its stored ranking.
+.gene_scores <- function(out, lstRow, params = list(), bgRow = NULL) {
+  df <- out$results
+  genes <- if (!is.null(df) && nrow(df)) unique(.split_hits(paste(df$`Positive Hits`, collapse = ","))) else character(0)
+  input <- genes
+  ct <- out$conversionTable
+  if (length(genes) && !is.null(ct) && nrow(ct) && all(c("input", "target") %in% names(ct))) {
+    back <- as.character(ct$input)[match(genes, ct$target)]
+    byName <- if ("name" %in% names(ct)) as.character(ct$input)[match(genes, ct$name)] else rep(NA_character_, length(genes))
+    input <- ifelse(!is.na(back), back, ifelse(!is.na(byName), byName, sub("^[0-9]+\\.", "", genes)))
+  }
+  ids <- if (!is.null(lstRow)) as.character(unlist(from_json(lstRow$ids_json))) else character(0)
+  sc <- if (!is.null(lstRow) && !is.na(lstRow$scores_json %||% NA) && nzchar(lstRow$scores_json)) suppressWarnings(as.numeric(unlist(from_json(lstRow$scores_json))))
+  if (length(sc) != length(ids)) sc <- NULL
+  pos <- match(toupper(input), toupper(ids))
+  score <- if (is.null(sc)) rep(NA_real_, length(genes)) else sc[pos]
+  rk <- out$gseaRanking
+  if (!is.null(rk) && length(genes)) {
+    fromRanking <- rk$scores[match(toupper(genes), toupper(rk$symbols))]
+    score <- ifelse(is.na(score), fromRanking, score)
+  }
+  list(
+    ranked = !is.null(sc) || !is.null(rk),
+    # The list was edited after the run: its positions and scores may not be the ones analysed.
+    listChanged = !is.null(lstRow) && !is.null(params$listHash) && !identical(list_content_hash(lstRow, bgRow), params$listHash),
+    genes = data.frame(gene = genes, input = input, position = pos, score = as.numeric(score), stringsAsFactors = FALSE)
+  )
 }
 
 #* Functional themes of a run: overlapping terms grouped by shared genes, with keywords.

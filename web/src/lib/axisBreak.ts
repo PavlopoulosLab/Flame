@@ -11,13 +11,15 @@ export function autoBreak(bars: { top: number; bottom: number }[]): [number, num
   if (tops.length < 2 || !(tops[tops.length - 1].top >= 0)) return null
   let best = -1, ratio = 0
   for (let i = 0; i < tops.length - 1; i++) {
-    const r = tops[i + 1].top > 0 ? tops[i].top / tops[i + 1].top : Infinity
+    // A bar of height 0 cannot sit under a break, so a pair with one never wins (it would break at 0).
+    if (!(tops[i + 1].top > 0)) continue
+    const r = tops[i].top / tops[i + 1].top
     if (r > ratio) { ratio = r; best = i }
   }
   if (ratio < 2.5 || best < 0) return null
   const from = nice(tops[best + 1].top * 1.15)
   const tallLow = Math.min(...tops.slice(0, best + 1).map((b) => b.bottom))
   const to = Math.floor(tallLow * 0.85 * 10) / 10
-  return to > from * 1.05 ? [from, to] : null
+  return from > 0 && to > from * 1.05 ? [from, to] : null
 }
 

@@ -26,6 +26,22 @@ BENCH_MAX_REPLICATES <- 100   # values per group and target: bench experiments a
   ifelse(nzchar(g), g, name)
 }
 
+# Group of each sample column. Repeated headers ("Day 1", "Day 1", ...) were made unique by the parser as
+# "Day 1", "Day 1_1", "Day 1_2": they keep their full name, so a digit at the end is not read as a replicate.
+.bench_groups_of_cols <- function(cols) {
+  base <- sub("_[0-9]+$", "", cols)
+  dupBase <- base != cols & base %in% cols                  # "Day 1_2" whose "Day 1" exists
+  isBase <- cols %in% base[dupBase]                          # the first copy, "Day 1"
+  ifelse(dupBase, base, ifelse(isBase, cols, .bench_group_of(cols)))
+}
+
+# Grouped table whose first column holds numbers: gene IDs (e.g. Entrez 7157) when the column is named like an ID
+# column. Decided by the header only, so a first column of counts (e.g. a Vehicle control) stays a group.
+.bench_id_col <- function(df, num1) {
+  grepl("^(genes?|targets?|ids?|entrez|ncbi|symbols?|proteins?|probes?|readouts?|locus|uniprot|ensembl|accessions?)([ _.-]?(genes?|ids?|names?|symbols?))*$",
+        trimws(names(df)[1]), ignore.case = TRUE)
+}
+
 #' First step after an upload: the table's layout, its sample columns and a guess of their groups
 #' from the column names ("" for every sample when the names give no usable groups, e.g. S1..S6),
 #' and the row names (genes / targets). No statistics.
@@ -35,7 +51,7 @@ bench_samples <- function(text, fileName = "", layout = "auto") {
   if (ncol(df) > BENCH_MAX_GROUPS * BENCH_MAX_REPLICATES + 1) stop("The table has too many columns for bench data.")
   names(df) <- substr(names(df), 1, 100)
   num1 <- suppressWarnings(as.numeric(gsub(",", ".", as.character(df[[1]]), fixed = TRUE)))
-  firstText <- mean(is.na(num1) & nzchar(trimws(as.character(df[[1]])))) > 0.5
+  firstText <- mean(is.na(num1) & nzchar(trimws(as.character(df[[1]])))) > 0.5 || .bench_id_col(df, num1)
   layout <- if (identical(layout, "column") || identical(layout, "grouped")) layout else if (firstText) "grouped" else "column"
   if (layout == "column") {
     g <- trimws(names(df))
@@ -43,7 +59,7 @@ bench_samples <- function(text, fileName = "", layout = "auto") {
   }
   cols <- make.unique(names(df)[-1])
   usable <- function(g) { k <- length(unique(g)); k >= 2 && k <= BENCH_MAX_GROUPS && k < length(g) }   # some group has 2+ samples
-  guess <- .bench_group_of(cols)                                             # "Control 1" -> Control
+  guess <- .bench_groups_of_cols(cols)                                       # "Control 1" -> Control
   if (!usable(guess)) {                                                      # "WT_a", "WT-b" -> WT
     byLetter <- trimws(sub("[ _.-]+[A-Za-z]$", "", substr(cols, 1, 100)))
     guess <- if (usable(byLetter)) byLetter else rep("", length(cols))
@@ -61,13 +77,14 @@ bench_parse <- function(text, fileName = "", layout = "auto", sampleGroups = NUL
   if (ncol(df) > BENCH_MAX_GROUPS * BENCH_MAX_REPLICATES + 1) stop("The table has too many columns for bench data.")
   names(df) <- substr(names(df), 1, 100)
   num <- lapply(df, function(x) suppressWarnings(as.numeric(gsub(",", ".", as.character(x), fixed = TRUE))))
-  firstText <- mean(is.na(num[[1]]) & nzchar(trimws(as.character(df[[1]])))) > 0.5
+  firstText <- mean(is.na(num[[1]]) & nzchar(trimws(as.character(df[[1]])))) > 0.5 || .bench_id_col(df, num[[1]])
   layout <- if (identical(layout, "column") || identical(layout, "grouped")) layout else if (firstText) "grouped" else "column"
   if (layout == "grouped") {
-    if (!firstText) stop("A grouped table needs gene or target names in its first column.")
+    # Chosen by the user, a grouped table may have numbers in its first column (gene IDs such as Entrez 7157).
+    if (!any(!is.na(df[[1]]) & nzchar(trimws(as.character(df[[1]]))))) stop("A grouped table needs gene or target names in its first column.")
     targets <- make.unique(trimws(as.character(df[[1]])))
     cols <- make.unique(names(df)[-1])
-    groups <- .bench_group_of(cols)
+    groups <- .bench_groups_of_cols(cols)
     if (length(sampleGroups)) groups <- .bench_user_groups(sampleGroups, cols)
     pos <- stats::ave(seq_along(groups), groups, FUN = seq_along)
     long <- do.call(rbind, lapply(seq_along(cols), function(j) data.frame(
@@ -123,10 +140,17 @@ bench_parse <- function(text, fileName = "", layout = "auto", sampleGroups = NUL
   if (helper == "qpcr") {
     refs <- intersect(as.character(unlist(refs)), p$targets)
     if (!length(refs)) stop("Choose the reference gene(s), e.g. GAPDH or ACTB.")
-    ref <- stats::aggregate(value ~ sample, d[d$target %in% refs, ], mean)
+    # Only samples with a Ct for every reference gene: the reference genes differ in Ct, so a mean over fewer of
+    # them would shift that sample's ΔCt. The others are left out with a note.
+    rd <- d[d$target %in% refs, , drop = FALSE]
+    okS <- names(which(tapply(rd$target, rd$sample, function(x) length(unique(x))) == length(refs)))
+    lack <- setdiff(unique(d$sample[!d$target %in% refs]), okS)
+    ref <- if (length(okS)) stats::aggregate(value ~ sample, rd[rd$sample %in% okS, ], mean) else data.frame(sample = character(0), value = numeric(0))
     d <- d[!d$target %in% refs, , drop = FALSE]
     d$y <- -(d$value - ref$value[match(d$sample, ref$sample)])            # -dCt: higher = more expression
     d <- d[is.finite(d$y), , drop = FALSE]
+    if (length(lack)) attr(d, "note") <- sprintf("Left out because a reference gene has no Ct: %s.", paste(utils::head(vapply(lack, function(s)
+      sprintf("%s (no %s)", s, paste(setdiff(refs, rd$target[rd$sample == s]), collapse = " or ")), ""), 10), collapse = ", "))
   } else if (helper == "western") {
     loading <- as.character(loading %||% "")[1]
     if (!loading %in% p$targets) stop("Choose the loading control row, e.g. ACTB or GAPDH.")
@@ -199,6 +223,7 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
   if (helper %in% c("qpcr", "western") && p$layout != "grouped")
     stop("The qPCR and western helpers need a grouped table: genes or proteins in the first column, samples across.")
   d <- .bench_transform(p, helper, refs, loading, log)
+  dropNote <- attr(d, "note")
   groups <- p$groups
   ctrl <- as.character(control %||% "")[1]
   if (!ctrl %in% groups) ctrl <- .bench_default_control(groups)
@@ -235,8 +260,12 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
                                  comparisons = two$per[[tg]]$comparisons, assumptions = two$per[[tg]]$assumptions)
          else tryCatch(.bench_test_target(dt, groups, ctrl, ch, hypo = if (logScale && ch$test %in% names(BENCH_TESTS$value)) hypo + mean(dt$y[dt$group == ctrl]) else hypo),
                        error = function(e) list(error = conditionMessage(e)))
+    # On a log scale the mean is the geometric mean fold change (2^ mean log2 FC), as in the comparisons, so the
+    # control is 1; log2Sd / log2Sem give the error bars as multiples of it (sd / sem: of the fold changes as shown).
     summ <- lapply(groups, function(g) { v <- dt$shown[dt$group == g]; n <- length(v)
-      list(group = g, n = n, mean = if (n) mean(v) else NA, sd = if (n > 1) stats::sd(v) else NA, sem = if (n > 1) stats::sd(v) / sqrt(n) else NA) })
+      l <- if (logScale) dt$y[dt$group == g] - mean(dt$y[dt$group == ctrl]) else NULL
+      c(list(group = g, n = n, mean = if (!n) NA else if (logScale) 2^mean(l) else mean(v), sd = if (n > 1) stats::sd(v) else NA, sem = if (n > 1) stats::sd(v) / sqrt(n) else NA),
+        if (logScale) list(log2Mean = if (n) mean(l) else NA, log2Sd = if (n > 1) stats::sd(l) else NA, log2Sem = if (n > 1) stats::sd(l) / sqrt(n) else NA)) })
     c(list(target = tg, values = lapply(seq_len(nrow(dt)), function(i) list(group = dt$group[i], sample = dt$sample[i], pair = dt$pair[i], value = signif(dt$shown[i], 5))),
            summary = summ), t)
   })
@@ -247,8 +276,10 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
   if (doAcross) adj[ok] <- stats::p.adjust(main[ok], if (across == "bh") "BH" else "holm")
   acrossName <- if (across == "bh") "Benjamini–Hochberg (FDR)" else "Holm"
   # The comparisons too: each one (the same pair of groups) adjusted across targets, so the stars, brackets and gene
-  # lists follow the stated adjustment; pRaw keeps the p-value before it.
-  if (doAcross) {
+  # lists follow the stated adjustment; pRaw keeps the p-value before it. Also when a row has no main p, as in
+  # one-sample tests of several groups. Not in two-way ANOVA, whose comparisons share one error term.
+  doCmp <- is.null(two) && across != "none" && sum(vapply(res, function(r) is.data.frame(r$comparisons) && nrow(r$comparisons) > 0, TRUE)) > 1
+  if (doCmp) {
     key <- function(r) if (is.data.frame(r$comparisons)) paste(r$comparisons$a, r$comparisons$b, sep = "\r") else character(0)
     for (i in seq_along(res)) if (is.data.frame(res[[i]]$comparisons)) res[[i]]$comparisons$pRaw <- res[[i]]$comparisons$p
     for (kk in unique(unlist(lapply(res, key)))) {
@@ -276,7 +307,7 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
   vsValue <- if (ch$test %in% names(BENCH_TESTS$value)) sprintf(" of each group vs %s", signif(hypoShown, 4)) else ""
   sentence <- sprintf("%d groups%s: %s%s%s%s.", k, if (paired) ", paired by replicate" else "", testName, vsValue,
                       if (!is.null(post)) paste0(", then ", post) else "",
-                      if (doAcross) sprintf("; p-values %s-adjusted across targets", acrossName) else "")
+                      if (doAcross || doCmp) sprintf("; p-values %s-adjusted across targets", acrossName) else "")
   helperText <- switch(helper,
     qpcr = sprintf("Ct values were normalised to %s (ΔCt) and expressed relative to %s (2^−ΔΔCt); statistics were done on ΔCt.", paste(unlist(refs), collapse = " and "), ctrl),
     western = sprintf("Band intensities were normalised to %s and expressed relative to %s; statistics were done on log2 ratios.", loading, ctrl),
@@ -284,9 +315,16 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
     if (isTRUE(log)) "Values were log2-transformed for testing." else "")
   nRep <- range(vapply(res, function(r) min(vapply(r$summary, `[[`, 0, "n")), 0))
   methods <- trimws(paste(helperText, sprintf("Groups were compared by %s%s%s%s (n = %s per group).", testName, vsValue,
-                      if (!is.null(post)) paste0(" followed by ", post) else "", if (doAcross) sprintf(", with %s adjustment across targets", acrossName) else "",
+                      if (!is.null(post)) paste0(" followed by ", post) else "", if (doAcross || doCmp) sprintf(", with %s adjustment across targets", acrossName) else "",
                       if (nRep[1] == nRep[2]) nRep[1] else paste(nRep, collapse = "–"))))
   warn <- character(0)
+  # No row could be tested (e.g. Welch ANOVA on a constant control): do not describe a test that never ran.
+  if (is.null(two) && length(res) && all(vapply(res, function(r) !is.null(r$error), TRUE))) {
+    sentence <- sprintf("%d groups: %s was chosen, but no row could be tested.", k, testName)
+    methods <- "No test was run, because no row could be tested."
+    warn <- c(warn, "No row could be tested. See the note on each row.")
+  }
+  if (length(dropNote)) warn <- c(warn, dropNote)
   if (ratioOnLog) warn <- c(warn, "The values are on a log2 scale already, so the ratio paired t test is the paired t test on them: that test was used.")
   if (ch$test %in% c("mann_whitney", "wilcoxon", "ks", "kruskal", "friedman", "one_sample_wilcoxon") && any(unlist(lapply(res, function(r) vapply(r$summary, `[[`, 0, "n"))) <= 3))
     warn <- c(warn, "With 3 values per group a non-parametric test cannot reach p < 0.05 (the smallest possible two-sided p is 0.10); the t-test or ANOVA is more useful here.")

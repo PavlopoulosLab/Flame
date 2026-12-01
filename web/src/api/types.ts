@@ -185,6 +185,19 @@ export interface ViewData {
   terms: Term[]
   cells?: Record<string, string | number>[]
   network?: { nodes: NetworkNode[]; edges: NetworkEdge[]; layout: string }
+  /** The ranking used: significance ('-log10Pvalue') when the chosen metric is missing on every term. */
+  sortBy?: string
+  /** Set when a term-term or gene-gene view shows fewer terms than asked: the most it draws. */
+  topCap?: number | null
+}
+
+/** GET /runs/{id}/gene-scores: each gene of the run's terms with its input ID, and its position and score
+ *  in the run's own list (null when not found). */
+export interface GeneScores {
+  ranked: boolean
+  /** The list was edited after the run. */
+  listChanged: boolean
+  genes: { gene: string; input: string; position?: number | null; score?: number | null }[]
 }
 
 export type ReduceMethod = 'genes' | 'semantic' | 'revigo'

@@ -22,7 +22,8 @@ ARENA3D_MAX_EDGES <- 10000L
 #' optional color, size, url, description.
 arena3d_body <- function(edges, nodes = NULL, layout = "Fruchterman-Reingold") {
   if (is.null(edges) || !nrow(edges)) stop("There are no edges to send to Arena3D.")
-  if (nrow(edges) > ARENA3D_MAX_EDGES) edges <- edges[seq_len(ARENA3D_MAX_EDGES), , drop = FALSE]
+  cut <- nrow(edges) - ARENA3D_MAX_EDGES
+  if (cut > 0) edges <- edges[seq_len(ARENA3D_MAX_EDGES), , drop = FALSE]
   hasChannel <- "channel" %in% names(edges) && all(!is.na(edges$channel) & nzchar(edges$channel))
   e <- lapply(seq_len(nrow(edges)), function(i) {
     out <- list(source = .clip200(edges$source[i]), target = .clip200(edges$target[i]),
@@ -47,11 +48,16 @@ arena3d_body <- function(edges, nodes = NULL, layout = "Fruchterman-Reingold") {
       out
     })
   }
-  list(edges = e, nodes = n, layout = layout, directed = FALSE)
+  out <- list(edges = e, nodes = n, layout = layout, directed = FALSE)
+  # Notes for the user (not sent to Arena3D): arena3d_open adds them to its warnings.
+  if (cut > 0) out$.warnings <- list(sprintf("Arena3D takes at most %s links, so %s links were left out.",
+                                             format(ARENA3D_MAX_EDGES, big.mark = ","), format(cut, big.mark = ",")))
+  out
 }
 
 #' Send to Arena3D; returns list(url, layers, nodes, edges, warnings)
 arena3d_open <- function(body) {
+  notes <- body$.warnings; body$.warnings <- NULL
   resp <- httr::POST(ARENA3D_OPEN_URL, body = jsonlite::toJSON(body, auto_unbox = TRUE, null = "null"),
                      httr::content_type_json(), httr::accept_json(), httr::timeout(90))
   code <- httr::status_code(resp)
@@ -63,7 +69,7 @@ arena3d_open <- function(body) {
   }
   out <- jsonlite::fromJSON(txt)
   if (!is.character(out$url) || !grepl("^https://(www\\.)?arena3d\\.org/", out$url)) stop("Arena3D returned an unexpected answer.")
-  list(url = out$url, layers = if (is.character(out$layers)) as.list(out$layers) else out$layers, nodes = out$nodes, edges = out$edges, warnings = as.list(out$warnings %||% list()))
+  list(url = out$url, layers = if (is.character(out$layers)) as.list(out$layers) else out$layers, nodes = out$nodes, edges = out$edges, warnings = c(as.list(notes), as.list(out$warnings %||% list())))
 }
 
 .term_label <- function(t) substr(paste0(t$name, " (", t$id, ")"), 1, 200)
@@ -207,8 +213,20 @@ arena3d_payload_for_ppi <- function(net) {
   if (is.null(e) || !nrow(e)) stop("The network has no interactions.")
   ch <- c(escore = "Experiments", dscore = "Databases", tscore = "Text mining", ascore = "Co-expression",
           nscore = "Neighbourhood", fscore = "Gene fusion", pscore = "Co-occurrence")
+  # Over Arena3D's limit, keep the strongest interactions whole (every evidence type of each),
+  # rather than cutting the stacked channel rows, which would drop the last channels entirely.
+  chs <- intersect(names(ch), names(e))
+  omitted <- 0L
+  if (length(chs)) {
+    nch <- rowSums(matrix(vapply(chs, function(k) { v <- as.numeric(e[[k]]) > 0; !is.na(v) & v }, logical(nrow(e))), nrow = nrow(e)))
+    if (!any(nch > 0)) nch[] <- 1   # no channel at all: one plain link per interaction
+    o <- if (is.null(e$score)) seq_len(nrow(e)) else order(-as.numeric(e$score))
+    keep <- o[cumsum(nch[o]) <= ARENA3D_MAX_EDGES]
+    omitted <- nrow(e) - length(keep)
+    if (omitted > 0) e <- e[sort(keep), , drop = FALSE]
+  }
   rows <- list()
-  for (k in intersect(names(ch), names(e))) {
+  for (k in chs) {
     keep <- as.numeric(e[[k]]) > 0
     if (any(keep)) rows[[k]] <- data.frame(source = e$from[keep], target = e$to[keep], source_layer = "Proteins", target_layer = "Proteins",
                                           weight = as.numeric(e[[k]][keep]), channel = ch[[k]], stringsAsFactors = FALSE)
@@ -217,5 +235,8 @@ arena3d_payload_for_ppi <- function(net) {
                                                                 target_layer = "Proteins", weight = e$score, stringsAsFactors = FALSE)
   nodes <- data.frame(name = net$nodes$id, layer = "Proteins", color = "#f97316", size = pmin(3, 0.6 + net$nodes$degree / 10),
                       url = NA, description = paste("Query:", net$nodes$query), stringsAsFactors = FALSE)
-  arena3d_body(edges, nodes)
+  body <- arena3d_body(edges, nodes)
+  if (omitted > 0) body$.warnings <- c(body$.warnings, list(sprintf("Arena3D takes at most %s links: the %s weakest interactions were left out.",
+                                                                    format(ARENA3D_MAX_EDGES, big.mark = ","), format(omitted, big.mark = ","))))
+  body
 }

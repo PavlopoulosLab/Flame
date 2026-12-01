@@ -57,15 +57,20 @@ function(req, res) {
       robustness = {
         g <- .analysis_genes(ws, b)
         if (is.null(MSIGDB_SPECIES[[as.character(g$taxid)]])) api_abort(400, "Robustness checks use MSigDB gene sets, available for the main model organisms.")
-        src <- intersect(as.character(unlist(b$sources %||% c("GO:BP", "KEGG", "REAC"))), names(TOOLS[[ToolId$CLUSTERPROFILER]]$datasourceCodes))
-        if (!length(src)) src <- c("GO:BP", "KEGG", "REAC")
+        # MSigDB has no current KEGG sets, so KEGG is left out of the label. It still goes to the worker, which notes it was not tested.
+        asked <- as.character(unlist(b$sources %||% c("GO:BP", "REAC")))
+        src <- setdiff(intersect(asked, names(TOOLS[[ToolId$CLUSTERPROFILER]]$datasourceCodes)), "KEGG")
+        if (!length(src) && "KEGG" %in% asked) api_abort(400, "Robustness checks cannot use KEGG, because MSigDB has no current KEGG sets. Choose GO, Reactome or another source.")
+        if (!length(src)) src <- c("GO:BP", "REAC")
         label <- paste0("Robustness of ", g$name, " (", paste(src, collapse = ", "), ")")
-        submit_task(ws, type, "enrichment_robustness", list(ids = g$ids, taxid = g$taxid, sources = src), label, b$listId, list(sources = as.list(src)))
+        submit_task(ws, type, "enrichment_robustness", list(ids = g$ids, taxid = g$taxid, sources = c(src, intersect("KEGG", asked))), label, b$listId, list(sources = as.list(src)))
       },
       metabolites = {
         text <- paste(as.character(unlist(b$text %||% "")), collapse = "\n")
         check_text_size(text)
-        ids <- unique(trimws(unlist(strsplit(text, "[\r\n,;\t]+"))))
+        # One per line: names such as "1,3-Bisphospho-D-glycerate" hold commas. A single line may still be comma-separated.
+        sep <- if (grepl("[\r\n]", trimws(text))) "[\r\n\t]+" else "[\r\n,;\t]+"
+        ids <- unique(trimws(unlist(strsplit(text, sep))))
         ids <- ids[nzchar(ids)]
         if (length(ids) < 3) api_abort(400, "Give at least 3 metabolites.")
         if (length(ids) > 3000) api_abort(400, "At most 3,000 metabolites.")

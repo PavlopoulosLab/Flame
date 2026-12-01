@@ -1,7 +1,7 @@
 import { StagedTableText, TableTextArea } from '../../components/TableTextArea'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE, api, saveText } from '../../api/client'
-import { useCreateList, useListLimits } from '../../api/hooks'
+import { useConfig, useCreateList, useDeleteList, useListLimits } from '../../api/hooks'
 import type { AnalyteList } from '../../api/types'
 import { Plot } from '../../components/charts'
 import { BusyBar, CopyButton, ErrorNote, Field, FileDrop, IdFormatSelect, Modal, ModalPaletteContext, Note, OrganismPicker, Segmented, Spinner } from '../../components/ui'
@@ -468,13 +468,15 @@ function TablePreview({ text, total, highlight, rows = 6 }: { text: string; tota
 }
 
 interface Prepared { rowCount: number; columns: { all: string[]; numeric: string[] }; defaults: Record<string, string> }
-interface VolcanoPoint { pointId: string; id: string; logfc: number; pvalue: number; negLog10p: number; status: 'up' | 'down' | 'ns' }
+// rankNegLog10p: −log10 of the raw p, sent when the plot uses an adjusted p (better GSEA scores).
+interface VolcanoPoint { pointId: string; id: string; logfc: number; pvalue: number; negLog10p: number; rankNegLog10p?: number; status: 'up' | 'down' | 'ns' }
+export const volcanoRankScore = (x: { logfc: number; negLog10p: number; rankNegLog10p?: number }) => Math.sign(x.logfc) * (x.rankNegLog10p ?? x.negLog10p)
 /** Highest -log10 p (at least 1). A loop, not Math.max(...spread), which overflows the stack past ~125k points. */
 // eslint-disable-next-line react-refresh/only-export-components -- tiny pure helper, exported for its test
 export const volcanoMaxY = (pts: { negLog10p: number }[]) => pts.reduce((m, x) => (x.negLog10p > m ? x.negLog10p : m), 1)
 interface ReductionPoint { pointId: string; id: string; x: number; y: number; color?: string | number; size?: number }
 
-function TableInput({ kind, example, onClose, onCreated, title, initialText, initialFileName }: P) {
+function TableInput({ kind, example, lists, onClose, onCreated, title, initialText, initialFileName }: P) {
   const isVolcano = kind === 'volcano'
   const [text, setText] = useState(initialText ?? '')
   const [replacing, setReplacing] = useState(false)
@@ -687,7 +689,7 @@ function TableInput({ kind, example, onClose, onCreated, title, initialText, ini
           <h3 className="save-heading">Save the selected genes as a list</h3>
           <SaveList ids={selectedIds} defaultName={isVolcano ? 'Volcano selection' : 'Cluster selection'} organism={organism}
             setOrganism={setOrganism} idFormat={idFormat} setIdFormat={setIdFormat} meta={{ method: kind }} onCreated={onCreated} />
-          {isVolcano && <UpDownFromVolcano points={points.points as VolcanoPoint[]} p={p} lfc={lfc} organism={organism} idFormat={idFormat} onCreated={onCreated} />}
+          {isVolcano && <UpDownFromVolcano points={points.points as VolcanoPoint[]} p={p} lfc={lfc} organism={organism} idFormat={idFormat} listCount={lists.length} onCreated={onCreated} />}
           {isVolcano && <RankedFromVolcano points={points.points as VolcanoPoint[]} organism={organism} idFormat={idFormat} onCreated={onCreated} />}
         </>
       )}
@@ -756,12 +758,40 @@ function SelectedGenes({ points, isVolcano, colorLabel, onRemove, onClear }: {
   )
 }
 
+/** Why the up/down lists (and the ranked list) cannot be saved, or null. Checked before any list is created. */
+export function upDownBlocker({ up, down, ranked, withRanked, listCount, maxLists, maxIds, maxRankedIds }: {
+  up: number; down: number; ranked: number; withRanked: boolean; listCount: number; maxLists: number; maxIds: number; maxRankedIds: number
+}): string | null {
+  if (!up || !down) return 'Both directions need at least one gene at these cut-offs.'
+  if (up > maxIds || down > maxIds) return `A list holds at most ${maxIds.toLocaleString()} IDs; tighten the cut-offs.`
+  if (withRanked && ranked < 15) return 'The ranked list needs at least 15 genes. Untick it to save only the up and down lists.'
+  if (withRanked && ranked > maxRankedIds) return `A ranked list holds at most ${maxRankedIds.toLocaleString()} IDs. Untick it to save only the up and down lists.`
+  const need = withRanked ? 3 : 2
+  if (maxLists > 0 && listCount + need > maxLists)
+    return `This saves ${need} lists, but the workspace has ${listCount} of at most ${maxLists}. Delete ${plural(listCount + need - maxLists, 'list')} first${withRanked ? ' or untick the ranked list' : ''}.`
+  return null
+}
+
+/** Creates the lists in order; if one fails, deletes the ones already made (all or none) and rethrows. */
+export async function createAllOrNone<T extends { id: string }>(steps: (() => Promise<T>)[], remove: (id: string) => Promise<unknown>): Promise<T[]> {
+  const made: T[] = []
+  try {
+    for (const step of steps) made.push(await step())
+    return made
+  } catch (e) {
+    for (const l of made) await remove(l.id).catch(() => undefined)
+    throw e
+  }
+}
+
 /** Up- and down-regulated genes (current cut-offs) as two linked lists, analysed separately and
  *  plotted together (mirrored or side by side) in the results; optionally the whole table as a ranked list too. */
-function UpDownFromVolcano({ points, p, lfc, organism, idFormat, onCreated }: {
-  points: VolcanoPoint[]; p: number; lfc: number; organism: number; idFormat: string; onCreated: (l: AnalyteList, opts?: { enrich?: boolean; updown?: boolean }) => void
+function UpDownFromVolcano({ points, p, lfc, organism, idFormat, listCount, onCreated }: {
+  points: VolcanoPoint[]; p: number; lfc: number; organism: number; idFormat: string; listCount: number; onCreated: (l: AnalyteList, opts?: { enrich?: boolean; updown?: boolean }) => void
 }) {
   const create = useCreateList()
+  const del = useDeleteList()
+  const maxLists = useConfig().data?.limits.maxLists ?? 0
   const fmtP = (v: number) => (v >= 0.001 ? String(Number(v.toPrecision(3))) : v.toExponential(1))
   const [name, setName] = useState('Volcano')
   const [withRanked, setWithRanked] = useState(true)
@@ -774,11 +804,11 @@ function UpDownFromVolcano({ points, p, lfc, organism, idFormat, onCreated }: {
     return {
       up: rows.filter((x) => x.pvalue < p && x.logfc > lfc).map((x) => x.id),
       down: rows.filter((x) => x.pvalue < p && x.logfc < -lfc).map((x) => x.id),
-      ranked: rows.map((x) => ({ id: x.id, score: Math.sign(x.logfc) * x.negLog10p })),
+      ranked: rows.map((x) => ({ id: x.id, score: volcanoRankScore(x) })),
     }
   }, [points, p, lfc])
-  const { maxIds } = useListLimits()
-  const tooMany = up.length > maxIds || down.length > maxIds
+  const { maxIds, maxRankedIds } = useListLimits()
+  const blocker = upDownBlocker({ up: up.length, down: down.length, ranked: ranked.length, withRanked, listCount, maxLists, maxIds, maxRankedIds })
   const save = async (updown: boolean) => {
     setBusy(true)
     try {
@@ -787,14 +817,14 @@ function UpDownFromVolcano({ points, p, lfc, organism, idFormat, onCreated }: {
       const base = name.trim() || 'Volcano'
       const mk = (dir: 'up' | 'down', ids: string[]) => create.mutateAsync({ name: `${base} ${dir}`, ids, organismTaxId: organism, idFormat,
         uniqueName: true, meta: { method: 'volcano', direction: dir, pairId, cutoffs } })
-      const upList = await mk('up', up)
-      await mk('down', down)
-      if (withRanked) await create.mutateAsync({ name: `${base} ranked (GSEA)`, ids: ranked.map((r) => r.id), scores: ranked.map((r) => r.score), organismTaxId: organism, idFormat,
-        uniqueName: true, meta: { method: 'volcano-ranked', pairId, cutoffs } })
+      // All or none: a failure (e.g. the list limit) removes the lists already saved, so a retry starts clean.
+      const [upList] = await createAllOrNone([() => mk('up', up), () => mk('down', down),
+        ...(withRanked ? [() => create.mutateAsync({ name: `${base} ranked (GSEA)`, ids: ranked.map((r) => r.id), scores: ranked.map((r) => r.score), organismTaxId: organism, idFormat,
+          uniqueName: true, meta: { method: 'volcano-ranked', pairId, cutoffs } })] : [])], (id) => del.mutateAsync(id))
       onCreated(upList, { updown })
     } catch { /* shown below */ } finally { setBusy(false) }
   }
-  const disabled = busy || !up.length || !down.length || tooMany
+  const disabled = busy || !!blocker
   return (
     <div className="note note-info">
       <strong>Analyse up- and down-regulated genes separately?</strong> Save them as two linked lists with the current cut-offs
@@ -804,8 +834,7 @@ function UpDownFromVolcano({ points, p, lfc, organism, idFormat, onCreated }: {
         <label>Name <input className="input input-sm" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></label>
         <label className="check"><input type="checkbox" checked={withRanked} onChange={(e) => setWithRanked(e.target.checked)} /> Also save the whole table as a ranked list (GSEA)</label>
       </div>
-      {(!up.length || !down.length) && <p className="muted small">Both directions need at least one gene at these cut-offs.</p>}
-      {tooMany && <p className="muted small">A list holds at most {maxIds.toLocaleString()} IDs; tighten the cut-offs.</p>}
+      {blocker && <p className="muted small">{blocker}</p>}
       <div className="row end">
         <button className="btn btn-secondary btn-sm" disabled={disabled} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save up & down lists'}</button>
         <button className="btn btn-primary btn-sm" disabled={disabled} onClick={() => save(true)}>Save and continue to GO enrichment →</button>
@@ -820,7 +849,7 @@ function RankedFromVolcano({ points, organism, idFormat, onCreated }: { points: 
   const create = useCreateList()
   const best = new Map<string, number>()
   points.forEach((p) => {
-    const sc = Math.sign(p.logfc) * p.negLog10p
+    const sc = volcanoRankScore(p)
     const prev = best.get(p.id)
     if (prev === undefined || Math.abs(sc) > Math.abs(prev)) best.set(p.id, sc)
   })
@@ -852,6 +881,14 @@ const UPSET_MODES: { value: UpsetMode; label: string; help: string }[] = [
   { value: 'union', label: 'Union of', help: 'Each bar: IDs found in at least one of these lists.' },
 ]
 
+/** The two newest compatible lists to pre-select while fewer than two are picked; null once the user has changed the ticks. */
+export function upsetAutoPick(lists: Pick<AnalyteList, 'id' | 'organismTaxId' | 'idFormat' | 'analyteType'>[], nPicked: number, touched: boolean): string[] | null {
+  if (touched || nPicked >= 2 || lists.length < 2) return null
+  const base = lists[0]
+  const same = lists.filter((l) => l.organismTaxId === base.organismTaxId && l.idFormat === base.idFormat && l.analyteType === base.analyteType)
+  return same.length >= 2 ? same.slice(0, 2).map((l) => l.id) : null
+}
+
 /**
  * Combine lists with an interactive UpSet plot. Bars are selectable (one or
  * more); the IDs of the selected bars are listed and can be saved as a new list.
@@ -876,12 +913,11 @@ function Upset({ lists, onClose, onCreated, title, initialListIds }: P) {
   const first = lists.find((l) => l.id === picked[0])
   const compatible = (l: AnalyteList) => !first || (l.organismTaxId === first.organismTaxId && l.idFormat === first.idFormat && l.analyteType === first.analyteType)
   // Lists can arrive after the dialog opens (e.g. the UpSet example creates two):
-  // pre-select the two newest compatible lists until the user has two picked.
+  // pre-select the two newest compatible lists, but only until the user ticks or unticks a list.
+  const touched = useRef(false)
   useEffect(() => {
-    if (picked.length >= 2 || lists.length < 2) return
-    const base = lists[0]
-    const same = lists.filter((l) => l.organismTaxId === base.organismTaxId && l.idFormat === base.idFormat && l.analyteType === base.analyteType)
-    if (same.length >= 2) setPicked(same.slice(0, 2).map((l) => l.id))
+    const next = upsetAutoPick(lists, picked.length, touched.current)
+    if (next) setPicked(next)
   }, [lists, picked.length])
   useEffect(() => {
     if (picked.length < 2) { setRes(null); setSelIds([]); return }
@@ -935,7 +971,7 @@ function Upset({ lists, onClose, onCreated, title, initialListIds }: P) {
               <li key={l.id}>
                 <label className={`check${!compatible(l) && !picked.includes(l.id) ? ' muted' : ''}`}>
                   <input type="checkbox" checked={picked.includes(l.id)} disabled={!compatible(l) && !picked.includes(l.id)}
-                    onChange={() => setPicked((cur) => (cur.includes(l.id) ? cur.filter((x) => x !== l.id) : cur.length >= 6 ? cur : [...cur, l.id]))} />
+                    onChange={() => { touched.current = true; setPicked((cur) => (cur.includes(l.id) ? cur.filter((x) => x !== l.id) : cur.length >= 6 ? cur : [...cur, l.id])) }} />
                   {l.name} <span className="muted small">({l.size})</span>
                 </label>
               </li>
@@ -1083,6 +1119,15 @@ interface ExprOverview {
   genes: ExprGene[]; heatmap: { genes: string[]; clusters: number[]; z: number[][] }; clusterSizes: Record<string, number>; variance: number[]
 }
 
+/** Group A/B per sample: the user's assignment while it covers exactly these samples (so Log2, top-N or cluster
+ *  changes keep it); else a guess from the sample names (e.g. control_1 / treated_1) when they have two stems. */
+export function sampleGroups(cur: Record<string, 'A' | 'B' | ''>, samples: string[]): Record<string, 'A' | 'B' | ''> {
+  if (samples.length && samples.length === Object.keys(cur).length && samples.every((s) => Object.hasOwn(cur, s))) return cur
+  const stem = (s: string) => s.replace(/[_.\- ]?(rep)?\d+$/i, '')
+  const stems = [...new Set(samples.map(stem))]
+  return Object.fromEntries(samples.map((s) => [s, stems.length === 2 ? (stem(s) === stems[1] ? 'A' : 'B') : '']))
+}
+
 function ExpressionInput({ example, onClose, onCreated, title, onOpenVolcano, initialView }: P) {
   const [text, setText] = useState('')
   const [fileName, setFileName] = useState('')
@@ -1125,10 +1170,7 @@ function ExpressionInput({ example, onClose, onCreated, title, onOpenVolcano, in
       .then((r) => {
         setOv(r); setSel(new Set())
         setBox((b) => (b && r.samples.every((s) => s in b.assign) ? b : null))
-        // Guess two groups from sample names (e.g. control_1 / treated_1).
-        const stem = (s: string) => s.replace(/[_.\- ]?(rep)?\d+$/i, '')
-        const stems = [...new Set(r.samples.map(stem))]
-        setGroups(Object.fromEntries(r.samples.map((s) => [s, stems.length === 2 ? (stem(s) === stems[1] ? 'A' : 'B') : ''])))
+        setGroups((cur) => sampleGroups(cur, r.samples))
       })
       .catch((e) => { setOv(null); setErr(e) })
       .finally(() => setBusy(false))
@@ -1880,7 +1922,7 @@ function PathwayActivity({ text, fileName, log, organism }: { text: string; file
         {method !== 'progeny' && (
           <Field label="Gene sets">
             <select className="input" value={source} onChange={(e) => setSource(e.target.value)}>
-              <option value="HALLMARK">MSigDB Hallmark (50)</option><option value="KEGG">KEGG</option><option value="REAC">Reactome</option><option value="WP">WikiPathways</option><option value="GO:BP">GO biological process</option>
+              <option value="HALLMARK">MSigDB Hallmark (50)</option><option value="REAC">Reactome</option><option value="WP">WikiPathways</option><option value="GO:BP">GO biological process</option>
             </select>
           </Field>
         )}

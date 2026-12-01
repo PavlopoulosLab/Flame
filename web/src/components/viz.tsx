@@ -19,7 +19,7 @@ export function svgSource(svg: SVGSVGElement | null, name: string, opts: { selec
   if (!svg) return null
   return {
     name,
-    size: () => svgFigureSize(svg, opts.legend),
+    size: (_area, legend = true) => svgFigureSize(svg, legend ? opts.legend : undefined),
     features: { selection: opts.selection ?? true, legend: !!opts.legend?.length },
     svg: (o) => svgElementToString(svg, o, opts.legend),
   }
@@ -166,12 +166,37 @@ export function HivePlot({ axes, nodes, links, onSelect, selected, size = 640, s
 // ---------------------------------------------------------------------------
 // UpSet plot of items shared between sets (exclusive intersections).
 // ---------------------------------------------------------------------------
-type UpsetBarMode = 'distinct' | 'intersection' | 'union'
+export type UpsetBarMode = 'distinct' | 'intersection' | 'union'
 const UPSET_BAR_MODES: { value: UpsetBarMode; label: string; help: string }[] = [
   { value: 'distinct', label: 'Only in', help: 'found by exactly these sets and no other (the bars never overlap, so any set operation is a choice of bars)' },
   { value: 'intersection', label: 'Shared by', help: 'found by all of these sets, whether or not others found them too' },
   { value: 'union', label: 'Union of', help: 'found by at least one of these sets' },
 ]
+
+/** Every bar for a mode, largest first (`all`), and the `combos` that are drawn. Selections and exports use `all`. */
+export function upsetCombos(mode: UpsetBarMode, keyed: { item: string; key: string }[], n: number, maxBars = 48) {
+  let out: { key: string; items: string[] }[]
+  if (mode === 'distinct') {
+    const m = new Map<string, string[]>()
+    keyed.forEach(({ item, key }) => m.set(key, [...(m.get(key) ?? []), item]))
+    out = [...m.entries()].map(([key, items]) => ({ key, items }))
+  } else {
+    // Every non-empty choice of sets (2 or more for unions: a union of one set is the set itself).
+    out = []
+    const total = n <= 12 ? (1 << n) : 0
+    for (let mask = 1; mask < total; mask++) {
+      const key = Array.from({ length: n }, (_, i) => ((mask >> i) & 1 ? '1' : '0')).join('')
+      const size = key.split('1').length - 1
+      if (mode === 'union' && size < 2) continue
+      const items = keyed.filter((x) => (mode === 'intersection'
+        ? [...key].every((b, i) => b === '0' || x.key[i] === '1')
+        : [...key].some((b, i) => b === '1' && x.key[i] === '1'))).map((x) => x.item)
+      if (items.length) out.push({ key, items })
+    }
+  }
+  out.sort((x, y) => y.items.length - x.items.length || x.key.localeCompare(y.key))
+  return { all: out, combos: out.slice(0, maxBars), hidden: Math.max(0, out.length - maxBars) }
+}
 
 export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, itemNoun = 'terms', exportName = 'flame_upset' }: {
   sets: { id: string; label: string }[]; membership: { item: string; sets: string[] }[]; colors: string[]
@@ -194,37 +219,19 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
     keyed.forEach(({ item, key }) => m.set(key, [...(m.get(key) ?? []), item]))
     return m
   }, [keyed])
-  const { combos, hidden } = useMemo(() => {
-    let out: { key: string; items: string[] }[]
-    if (mode === 'distinct') out = [...exclusive.entries()].map(([key, items]) => ({ key, items }))
-    else {
-      // Every non-empty choice of sets (2 or more for unions: a union of one set is the set itself).
-      out = []
-      const total = n <= 12 ? (1 << n) : 0
-      for (let mask = 1; mask < total; mask++) {
-        const key = sets.map((_, i) => ((mask >> i) & 1 ? '1' : '0')).join('')
-        const size = key.split('1').length - 1
-        if (mode === 'union' && size < 2) continue
-        const items = keyed.filter((x) => (mode === 'intersection'
-          ? [...key].every((b, i) => b === '0' || x.key[i] === '1')
-          : [...key].some((b, i) => b === '1' && x.key[i] === '1'))).map((x) => x.item)
-        if (items.length) out.push({ key, items })
-      }
-    }
-    out.sort((x, y) => y.items.length - x.items.length || x.key.localeCompare(y.key))
-    return { combos: out.slice(0, MAX_BARS), hidden: Math.max(0, out.length - MAX_BARS) }
-  }, [mode, exclusive, keyed, sets, n])
+  // Only the drawn bars use `combos`. Selections and exports use `all`, so bars past the 48 largest are not lost.
+  const { all, combos, hidden } = useMemo(() => upsetCombos(mode, keyed, n, MAX_BARS), [mode, keyed, n])
   const sizes = sets.map((_, i) => keyed.filter((x) => x.key[i] === '1').length)
   const max = Math.max(1, ...combos.map((c) => c.items.length))
   const maxSize = Math.max(1, ...sizes)
   const ref = useRef<HTMLDivElement>(null)
 
-  const chosen = combos.filter((c) => picked.includes(c.key))
+  const chosen = all.filter((c) => picked.includes(c.key))
   const items = useMemo(() => [...new Set(chosen.flatMap((c) => c.items))], [chosen])
   const apply = (keys: string[], m: UpsetBarMode = mode) => {
     setPicked(keys)
     // Report the selected items to the page (computed here: state updates are not visible yet).
-    const src = m === mode ? combos : [...exclusive.entries()].map(([key, its]) => ({ key, items: its }))
+    const src = m === mode ? all : [...exclusive.entries()].map(([key, its]) => ({ key, items: its }))
     onSelect?.([...new Set(src.filter((c) => keys.includes(c.key)).flatMap((c) => c.items))])
   }
   const toggle = (key: string) => apply(picked.includes(key) ? picked.filter((k) => k !== key) : [...picked, key])
@@ -277,7 +284,7 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
           })}
         </div>
       </div>
-      {hidden > 0 && <p className="muted small">Showing the {MAX_BARS} largest of {MAX_BARS + hidden} combinations.</p>}
+      {hidden > 0 && <p className="muted small">Showing the {MAX_BARS} largest of {MAX_BARS + hidden} combinations. Selections and exports include them all.</p>}
       <div className="upset-copy stack-sm" data-no-export="">
         <div className="row wrap">
           <ExportImageButton source={() => htmlSource(ref.current, exportName)} />
@@ -303,12 +310,12 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
         )}
         <div className="row wrap">
           <span className="muted small">All combinations:</span>
-          <CopyText label="Copy" text={['combination\tcount\tids', ...combos.map((c) => `${comboName(c.key)}\t${c.items.length}\t${c.items.join(',')}`)].join('\n')} />
+          <CopyText label="Copy" text={['combination\tcount\tids', ...all.map((c) => `${comboName(c.key)}\t${c.items.length}\t${c.items.join(',')}`)].join('\n')} />
           <button type="button" className="btn btn-ghost btn-sm" title="Excel workbook: a summary of the combinations and one sheet per combination" onClick={() => saveXlsx([
-            { name: 'Combinations', rows: combos.map((c) => ({ Combination: comboName(c.key), Count: c.items.length, Items: c.items.map((i) => (describe ? describe(i) : i)).join(', ') })) },
-            ...combos.slice(0, 60).map((c) => ({ name: comboName(c.key), rows: c.items.map((i) => ({ ID: i, Name: describe ? describe(i) : '' })) })),
+            { name: 'Combinations', rows: all.map((c) => ({ Combination: comboName(c.key), Count: c.items.length, Items: c.items.map((i) => (describe ? describe(i) : i)).join(', ') })) },
+            ...all.slice(0, 60).map((c) => ({ name: comboName(c.key), rows: c.items.map((i) => ({ ID: i, Name: describe ? describe(i) : '' })) })),
           ], `flame_upset_${mode}.xlsx`)}>Excel</button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => saveBlob(new Blob([['combination\tcount\tid\tname', ...combos.flatMap((c) => c.items.map((i) => `${comboName(c.key)}\t${c.items.length}\t${i}\t${describe ? describe(i) : ''}`))].join('\n')], { type: 'text/tab-separated-values' }), `flame_upset_${mode}.tsv`)}>TSV</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => saveBlob(new Blob([['combination\tcount\tid\tname', ...all.flatMap((c) => c.items.map((i) => `${comboName(c.key)}\t${c.items.length}\t${i}\t${describe ? describe(i) : ''}`))].join('\n')], { type: 'text/tab-separated-values' }), `flame_upset_${mode}.tsv`)}>TSV</button>
         </div>
       </div>
     </div>

@@ -22,9 +22,11 @@ const pass = (p: number | null | undefined) => (p == null || !Number.isFinite(p)
  * "Which test?": GraphPad Prism's normality tests for every group (and row), the equal-SD check, QQ plots,
  * and the test they point to, which the user can then run in Bench Data.
  */
-export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse }: {
+export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse, layout }: {
   text: string; fileName: string; groupsBody: string | null; colors: (g: string, i: number) => string; auto: boolean
   onUse: (r: Recommendation) => void
+  /** The table layout chosen by the user; read from the table when not set. */
+  layout?: 'column' | 'grouped'
 }) {
   const [log, setLog] = useState(false)
   const [matched, setMatched] = useState(false)
@@ -32,12 +34,12 @@ export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
   const [row, setRow] = useState(0)
-  const data = JSON.stringify([text, groupsBody])
+  const data = JSON.stringify([text, groupsBody, layout ?? ''])
   const key = JSON.stringify([data, log, matched])
   const run = () => {
     const k = key, dt = data
     setBusy(true); setErr(null)
-    api<NormResult>('/inputs/bench/normality', { body: { text, fileName, log, matched, ...(groupsBody ? { groups: JSON.parse(groupsBody) } : {}) } })
+    api<NormResult>('/inputs/bench/normality', { body: { text, fileName, log, matched, ...(layout ? { layout } : {}), ...(groupsBody ? { groups: JSON.parse(groupsBody) } : {}) } })
       .then((r) => { setResult({ r, key: k, data: dt }); setRow(0) }).catch((e) => { setErr(e); setResult(null) }).finally(() => setBusy(false))
   }
   // Examples are tested straight away (once).

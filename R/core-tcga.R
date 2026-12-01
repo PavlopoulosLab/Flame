@@ -152,13 +152,14 @@ tcga_coexpressed <- function(study, gene, direction = "positive", minCorrelation
   sl <- if (length(.sample_list(prof))) prof else paste0(st$id, "_all")
   co <- .tcga_cached(paste("coexp", st$id, g$entrez), .cbio("/molecular-profiles/co-expressions/fetch",
     body = list(entrezGeneId = g$entrez, sampleListId = sl),
-    query = list(molecularProfileIdA = prof, molecularProfileIdB = prof, threshold = 0.1)))
+    query = list(molecularProfileIdA = prof, molecularProfileIdB = prof, threshold = 0)))
   if (!NROW(co)) stop("No co-expression data for ", g$symbol, " in this cancer type.")
   co$entrez <- suppressWarnings(as.integer(co$geneticEntityId))
+  # threshold 0: every gene tested comes back, so BH counts all of them (not only those above |rho| 0.1).
   co$q <- stats::p.adjust(co$pValue, "BH")
   rho <- co$spearmansCorrelation
   keep <- switch(direction, negative = rho <= -minCorrelation, both = abs(rho) >= minCorrelation, rho >= minCorrelation)
-  co <- co[keep & co$q <= 0.05 & !is.na(co$entrez) & co$entrez != g$entrez, , drop = FALSE]
+  co <- co[which(keep & co$q <= 0.05 & !is.na(co$entrez) & co$entrez != g$entrez), , drop = FALSE]
   co <- co[order(-abs(co$spearmansCorrelation)), , drop = FALSE][seq_len(min(nrow(co), max)), , drop = FALSE]
   sym <- .symbols_of(co$entrez)
   co$gene <- sym$hugoGeneSymbol[match(co$entrez, sym$entrezGeneId)]
@@ -229,7 +230,9 @@ tcga_groups <- function(study) {
 tcga_de_genes <- function(study, groupA, groupB, direction = "both", minLog2FC = 1, maxQ = 0.05, all = FALSE) {
   st <- .tcga_study(study)
   prof <- paste0(st$id, "_rna_seq_v2_mrna")
-  rna <- .tcga_cached(paste("rna", st$id), .sample_list(prof))
+  # Only a 404 (no such sample list) means no RNA-seq; other failures stop here and are not cached.
+  rna <- .tcga_cached(paste("rna", st$id), tryCatch(as.character(.cbio(paste0("/sample-lists/", prof))$sampleIds),
+    error = function(e) if (grepl("HTTP 404", conditionMessage(e), fixed = TRUE)) character(0) else stop(e)))
   if (!length(rna)) stop("No RNA-seq data for this cancer type.")
   a <- .tcga_group_samples(st, groupA, rna); b <- .tcga_group_samples(st, groupB, rna)
   if (length(intersect(a$samples, b$samples))) {

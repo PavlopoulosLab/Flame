@@ -171,10 +171,12 @@ pubmed_genes <- function(query, taxid = 9606L, max = 200L) {
   }
   pmids <- utils::head(pmids, 1000)
   flame_progress(0.3, "Linking articles to genes")
-  links <- .http_json(paste0(EUTILS, "/elink.fcgi"), query = .ncbi_query(c(list(dbfrom = "pubmed", db = "gene"),
-                                                               stats::setNames(as.list(pmids), rep("id", length(pmids))))), timeout = 120)
+  # One id= per article keeps one linkset per article; batches of 200 keep the GET URL short (NCBI answers 414 above that).
+  linksets <- unlist(lapply(split(pmids, ceiling(seq_along(pmids) / 200)), function(ch)
+    .http_json(paste0(EUTILS, "/elink.fcgi"), query = .ncbi_query(c(list(dbfrom = "pubmed", db = "gene"),
+                                                    stats::setNames(as.list(ch), rep("id", length(ch))))), timeout = 120)$linksets), recursive = FALSE)
   per <- list()
-  for (ls in links$linksets) {
+  for (ls in linksets) {
     pm <- unlist(ls$ids)[1]
     g <- unlist(lapply(ls$linksetdbs, function(x) if (identical(x$linkname, "pubmed_gene")) unlist(x$links)))
     for (x in g) per[[x]] <- c(per[[x]], pm)

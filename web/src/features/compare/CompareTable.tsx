@@ -3,7 +3,7 @@ import { saveText } from '../../api/client'
 import type { ComparisonRunMeta, ComparisonTerm } from '../../api/types'
 import { CopyButton, GeneList } from '../../components/ui'
 import { ToolLogo } from '../../components/ToolLogo'
-import { formatP, toCsv } from '../../lib/format'
+import { formatP, toCsv, tsvCell } from '../../lib/format'
 import { aggregateRanks } from '../../lib/rankAgg'
 import { saveXlsx, sheetsByCategory } from '../../lib/xlsx'
 
@@ -12,6 +12,9 @@ export type Row = ComparisonTerm & { byRun?: ByRun }
 const genesOf = (s?: string) => (s ?? '').split(/[,;]\s*/).map((g) => g.trim()).filter(Boolean)
 /** Shared genes first, then the genes found by only some of the runs. */
 const orderedGenes = (t: Row) => { const shared = genesOf(t.intersectionHits); const set = new Set(shared); return [...shared, ...genesOf(t.unionHits).filter((g) => !set.has(g))] }
+/** Tab-separated text to paste into a spreadsheet; commas inside cells (gene lists, term names) stay commas. */
+export const toTsv = (rows: Record<string, unknown>[], cols: { key: string; label: string }[]) =>
+  [cols.map((c) => tsvCell(c.label)).join('\t'), ...rows.map((r) => cols.map((c) => tsvCell(r[c.key])).join('\t'))].join('\n') + '\n'
 export const hit = (t: Row, r: string) => { const x = t.byRun?.[r]; return x && typeof (x as { p?: number }).p === 'number' ? (x as { p: number; genes: number }) : null }
 
 /**
@@ -74,7 +77,7 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, labels }
         <span className="muted small">{rows.length.toLocaleString()} terms · click a header to sort, a row to select (Shift adds)</span>
         <span className="toolbar-spacer" />
         <button className="btn btn-ghost btn-sm" title="Excel workbook: all terms, then one sheet per annotation source" onClick={() => saveXlsx(sheetsByCategory(exportRows, 'source', 'All terms'), 'flame_comparison_table.xlsx')}>Excel</button>
-        <CopyButton label="Copy" text={toCsv(exportRows, exportCols).replace(/,/g, '\t')} />
+        <CopyButton label="Copy" text={toTsv(exportRows, exportCols)} />
         <button className="btn btn-ghost btn-sm" onClick={() => saveText(toCsv(exportRows, exportCols), 'flame_comparison_table.csv', 'text/csv')}>CSV</button>
       </div>
       <div className="table-scroll compare-table">
