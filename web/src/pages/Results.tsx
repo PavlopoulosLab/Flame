@@ -263,7 +263,7 @@ function ResultsPageBody() {
     const other = summary.lists.find((l) => l.id !== own.id && l.meta?.pairId === own.meta.pairId && l.meta?.direction && l.meta.direction !== dir)
     if (!other) return null
     const partnerRun = [...summary.runs].reverse().find((r) => r.listId === other.id && r.status === 'complete' && pairs(r, run))
-    return { dir, other, partnerRun, pending: !partnerRun && summary.runs.some((r) => r.listId === other.id && pairs(r, run)) }
+    return { dir, other, partnerRun, pending: !partnerRun && summary.runs.some((r) => r.listId === other.id && (r.status === 'queued' || r.status === 'running') && pairs(r, run)) }
   }, [summary, run])
   const [dirMode, setDirMode] = useState<'off' | 'combined' | 'panels'>('combined')
   const directional = !!pair?.partnerRun && dirMode !== 'off' && (view === 'dotplot' || view === 'barchart')

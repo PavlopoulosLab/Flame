@@ -195,7 +195,7 @@ export default function WorkspacePage() {
       }
       case 'robustness': {
         const list = await exampleList()
-        await runTask({ type: 'robustness', listId: list.id, sources: ['GO:BP', 'KEGG', 'REAC', 'HALLMARK'] },
+        await runTask({ type: 'robustness', listId: list.id, sources: ['GO:BP', 'REAC', 'HALLMARK'] },
           'Robustness example: are the terms enriched in the 200 dexamethasone genes stable? 50 subsamples of 80% of the genes and 50 random lists of the same size are tested against GO:BP, KEGG, Reactome and Hallmark.')
         break
       }

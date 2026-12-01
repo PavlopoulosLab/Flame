@@ -208,3 +208,18 @@ test_that("pathway-links: a conversion table with no name column maps each gene 
   got <- .w2_call(route, body = list(termId = "KEGG:04110"), id = "p1")
   expect_equal(got$body$genes, c("TP53", "MYC", "EGFR"))
 })
+
+test_that("a run finds its list again after the list is deleted and restored under a new id", {
+  e <- .w2_api_env()
+  run_list_row <- function(r) { env <- new.env(parent = e); for (x in parse(file.path(e$FLAME_ROOT, "api", "routes", "runs.R"))) eval(x, env); env$.run_list_row("w", r) }
+  old <- e$create_list("w", "L", .w2_genes[1:5])
+  h <- e$list_content_hash(e$get_list("w", old$id))   # as runs.R stores it, from the list row
+  e$db_exec("INSERT INTO runs (id, ws, seq, display, tool, list_id, list_name, taxid, params_json, status, created) VALUES ('r1', 'w', 1, 1, 'g:Profiler', ?, 'L', 9606, ?, 'complete', 1)",
+            list(old$id, as.character(jsonlite::toJSON(list(listHash = h), auto_unbox = TRUE))))
+  e$db_exec("DELETE FROM lists WHERE id = ?", list(old$id))
+  restored <- e$create_list("w", "L", .w2_genes[1:5])                 # Undo: same name and contents, new id
+  expect_equal(run_list_row(e$get_run_row("w", "r1"))$id, restored$id)
+  e$db_exec("DELETE FROM lists WHERE id = ?", list(restored$id))
+  e$create_list("w", "L", .w2_genes[6:10])                            # a different list with that name
+  expect_null(run_list_row(e$get_run_row("w", "r1")))
+})

@@ -152,8 +152,15 @@ function(req, res) {
 
 # The run's own list: by its id, or by name for runs that have no list id. NULL when it is gone.
 .run_list_row <- function(ws, r) {
-  key <- if (!is.na(r$list_id %||% NA) && nzchar(r$list_id)) r$list_id else r$list_name
-  tryCatch(get_list(ws, key), flame_api_error = function(e) NULL)
+  byId <- !is.na(r$list_id %||% NA) && nzchar(r$list_id)
+  row <- tryCatch(get_list(ws, if (byId) r$list_id else r$list_name), flame_api_error = function(e) NULL)
+  if (!is.null(row) || !byId) return(row)
+  # The list was deleted and restored (Undo gives it a new id): use the list of that name if it holds what was analysed.
+  row <- tryCatch(get_list(ws, r$list_name), flame_api_error = function(e) NULL)
+  p <- tryCatch(from_json(r$params_json), error = function(e) list())
+  if (is.null(row) || is.null(p$listHash)) return(NULL)
+  bg <- if (identical(p$backgroundMode, "custom") && length(p$backgroundList)) tryCatch(get_list(ws, p$backgroundList), flame_api_error = function(e) NULL)
+  if (identical(list_content_hash(row), p$listHash) || identical(list_content_hash(row, bg), p$listHash)) row else NULL
 }
 
 #* One run with status

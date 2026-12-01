@@ -423,7 +423,8 @@ run_output_to_json <- function(out) {
        messages = as.list(out$messages %||% character(0)),
        # GSEA: the ranking the enrichment plot is drawn from (I() keeps one-item vectors as arrays).
        gseaRanking = if (!is.null(rk <- out$gseaRanking)) list(
-         scoreType = rk$scoreType, scores = I(as.numeric(rk$scores)), genes = I(as.character(rk$genes)),
+         scoreType = rk$scoreType, scores = I(signif(as.numeric(rk$scores), 6)),  # 6 significant digits: enough for the plot, smaller files
+         genes = I(as.character(rk$genes)),
          symbols = I(as.character(rk$symbols)), sets = lapply(rk$sets, function(s) I(as.character(s)))))
 }
 

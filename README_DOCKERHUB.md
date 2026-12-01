@@ -126,6 +126,7 @@ Set any of these with `-e VAR=value` on `docker run`, or under `environment:` in
 | `FLAME_PUBLIC_URL` | – | Public base URL (used in links and emails) |
 | `FLAME_SMTP_URL`, `FLAME_SMTP_FROM` | – | Optional "results ready" emails |
 | `FLAME_WORKSPACE_LIMIT` | `30` | New workspaces per hour per client address (0 = no limit) |
+| `FLAME_TRUST_PROXY` | unset | Set to `1` behind a reverse proxy (nginx, Caddy). Otherwise all users share one rate limit and one limit on new workspaces. Then publish the port on 127.0.0.1 only. |
 | `FLAME_RATE_LIMIT` | `600` | API requests per minute per client address (0 = no limit, e.g. for local testing) |
 | `FLAME_NCBI_API_KEY` | – | NCBI E-utilities key for the PubMed and ClinVar inputs (10 instead of 3 requests per second; recommended for public servers) |
 

@@ -101,14 +101,17 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
             <tbody>
               {keys.map((k) => {
                 const u = upRuns.get(k), d = downRuns.get(k)
-                const done = u?.status === 'complete' && d?.status === 'complete'
+                // both finished (a failed run counts as finished): open the up run, or the down run if only that one worked
+                const fin = (r?: Run) => r?.status === 'complete' || r?.status === 'error'
+                const open = u?.status === 'complete' ? u : d?.status === 'complete' ? d : undefined
+                const done = fin(u) && fin(d) && !!open
                 return (
                   <tr key={k}>
                     <td><ToolLogo tool={k} size={16} /> {u?.tool ?? d?.tool}</td>
                     <td>{status(u)}</td><td>{status(d)}</td>
                     <td className="num">
-                      <button className="btn btn-primary btn-sm" disabled={!done} onClick={() => navigate(`/w/${ws}/runs/${encodeURIComponent(u!.id)}/barchart`)}>
-                        {done ? 'Open up & down figure' : 'Waiting…'}
+                      <button className="btn btn-primary btn-sm" disabled={!done} onClick={() => navigate(`/w/${ws}/runs/${encodeURIComponent(open!.id)}/barchart`)}>
+                        {done ? (u?.status === 'complete' && d?.status === 'complete' ? 'Open up & down figure' : 'Open results') : fin(u) && fin(d) ? 'Both runs failed' : 'Waiting…'}
                       </button>
                     </td>
                   </tr>
