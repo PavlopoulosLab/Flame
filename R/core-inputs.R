@@ -150,13 +150,13 @@ volcano_points <- function(text, fileName = "", mapping, pThreshold = 0.05, lfcT
   lfc <- suppressWarnings(as.numeric(df[[mapping$logfc]]))
   pv <- suppressWarnings(as.numeric(df[[mapping$pvalue]]))
   missingId <- is.na(ids) | !nzchar(ids); missingLfc <- !is.finite(lfc)
-  badP <- !is.finite(pv) | pv <= 0 | pv > 1
+  badP <- !is.finite(pv) | pv < 0 | pv > 1  # p = 0 (underflow in DESeq2/edgeR/limma) is valid: the most significant rows
   ok <- !(missingId | missingLfc | badP)
-  if (!any(ok)) stop("No rows have IDs, finite log2FC values and p-values between 0 and 1.")
+  if (!any(ok)) stop("No rows have IDs, finite log2FC values and p-values between 0 and 1 (0 included).")
 
   status <- ifelse(pv[ok] < p & lfc[ok] > l, "up", ifelse(pv[ok] < p & lfc[ok] < -l, "down", "ns"))
   points <- data.frame(pointId = paste0("row_", which(ok)), id = ids[ok], logfc = lfc[ok],
-                       pvalue = pv[ok], negLog10p = -log10(pv[ok]), status = status,
+                       pvalue = pv[ok], negLog10p = -log10(pmax(pv[ok], 1e-300)), status = status,
                        stringsAsFactors = FALSE)
   excluded <- c(missingIds = sum(missingId), missingLog2FC = sum(missingLfc), invalidPValues = sum(badP))
   list(points = points, total = nrow(df), plotted = sum(ok), excluded = as.list(excluded),

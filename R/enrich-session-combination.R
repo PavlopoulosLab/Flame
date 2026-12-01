@@ -694,6 +694,9 @@ CombinationSession <- R6::R6Class(
           NA_real_,
           (intSize / querySize) / (termSize / bgSize)
         )
+        # the run's own Fold Enrichment (same formula, but with a per-term background where the tool gives one)
+        own <- if ("Fold Enrichment" %in% colnames(df)) suppressWarnings(as.numeric(as.character(df$`Fold Enrichment`))) else NULL
+        if (length(own) == length(fe)) fe <- ifelse(is.na(own), fe, own)
 
         data.frame(
           Term_ID_noLinks = df$Term_ID_noLinks,

@@ -146,6 +146,32 @@ workspace_fingerprint <- function(ws) {
   substr(sodium::bin2hex(sodium::sha256(charToRaw(enc2utf8(paste(parts, collapse = "\n"))))), 1, 16)
 }
 
+.run_json_bytes <- new.env()
+
+#' About how many bytes the workspace takes in a session file. Runs are measured as the JSON
+#' they export to (1.3-1.6x their stored size), once per finished run.
+workspace_bytes <- function(ws) {
+  other <- db_query("SELECT
+      COALESCE((SELECT SUM(LENGTH(ids_json) + COALESCE(LENGTH(scores_json), 0)) FROM lists WHERE ws = ?1), 0) +
+      COALESCE((SELECT SUM(LENGTH(gmt_json)) FROM sources WHERE ws = ?1), 0) +
+      COALESCE((SELECT SUM(COALESCE(LENGTH(result_blob), 0)) FROM variant_analyses WHERE ws = ?1), 0) +
+      COALESCE((SELECT SUM(COALESCE(LENGTH(result_json), 0)) FROM analyses WHERE ws = ?1), 0) AS b", list(ws))$b
+  runs <- db_query("SELECT id, finished FROM runs WHERE ws = ? AND status = 'complete'", list(ws))
+  rb <- vapply(seq_len(nrow(runs)), function(i) {
+    key <- paste(ws, runs$id[i], runs$finished[i])
+    hit <- .run_json_bytes[[key]]
+    if (is.null(hit)) {
+      blob <- db_query("SELECT result_blob FROM runs WHERE ws = ? AND id = ?", list(ws, runs$id[i]))$result_blob[[1]]
+      hit <- if (is.null(blob) || !length(blob)) 0 else
+        tryCatch(as.numeric(nchar(to_json(run_output_to_json(unserialize(blob))), type = "bytes")), error = function(e) 1.6 * length(blob))
+      if (length(ls(.run_json_bytes)) > 5000) rm(list = ls(.run_json_bytes), envir = .run_json_bytes)
+      .run_json_bytes[[key]] <- hit
+    }
+    hit
+  }, numeric(1))
+  as.numeric(other) + sum(rb)
+}
+
 #' Session status for the workspace header and the Session dialog
 workspace_status <- function(ws) {
   w <- db_query("SELECT created, last_seen, last_export, export_fingerprint FROM workspaces WHERE id = ?", list(ws))
@@ -153,12 +179,7 @@ workspace_status <- function(ws) {
   va <- db_query("SELECT status, COUNT(*) AS n FROM variant_analyses WHERE ws = ? GROUP BY status", list(ws))
   an <- db_query("SELECT status, COUNT(*) AS n FROM analyses WHERE ws = ? GROUP BY status", list(ws))
   cnt <- function(df, st) sum(df$n[df$status %in% st])
-  bytes <- db_query("SELECT
-      COALESCE((SELECT SUM(LENGTH(ids_json) + COALESCE(LENGTH(scores_json), 0)) FROM lists WHERE ws = ?1), 0) +
-      COALESCE((SELECT SUM(COALESCE(LENGTH(result_blob), 0)) FROM runs WHERE ws = ?1), 0) +
-      COALESCE((SELECT SUM(LENGTH(gmt_json)) FROM sources WHERE ws = ?1), 0) +
-      COALESCE((SELECT SUM(COALESCE(LENGTH(result_blob), 0)) FROM variant_analyses WHERE ws = ?1), 0) +
-      COALESCE((SELECT SUM(COALESCE(LENGTH(result_json), 0)) FROM analyses WHERE ws = ?1), 0) AS b", list(ws))$b
+  bytes <- workspace_bytes(ws)
   fp <- workspace_fingerprint(ws)
   lastExport <- if (is.na(w$last_export)) NULL else w$last_export
   nLists <- db_query("SELECT COUNT(*) AS n FROM lists WHERE ws = ?", list(ws))$n
@@ -176,16 +197,22 @@ workspace_status <- function(ws) {
   )
 }
 
-delete_workspace_data <- function(ws, keepWorkspace = TRUE) {
+# stopTasks = FALSE inside a transaction: stopped workers cannot be rolled back, so the caller stops them after the commit.
+delete_workspace_data <- function(ws, keepWorkspace = TRUE, stopTasks = TRUE) {
   db_exec("DELETE FROM runs WHERE ws = ?", list(ws))
   db_exec("DELETE FROM lists WHERE ws = ?", list(ws))
   db_exec("DELETE FROM sources WHERE ws = ?", list(ws))
   db_exec("DELETE FROM variant_analyses WHERE ws = ?", list(ws))
+  if (stopTasks) stop_workspace_tasks(ws)
+  db_exec("DELETE FROM analyses WHERE ws = ?", list(ws))
+  if (!keepWorkspace) db_exec("DELETE FROM workspaces WHERE id = ?", list(ws))
+  invisible(TRUE)
+}
+
+stop_workspace_tasks <- function(ws) {
   for (k in ls(.flame_tasks)) if (identical(.flame_tasks[[k]]$ws, ws)) {
     try(mirai::stop_mirai(.flame_tasks[[k]]$m), silent = TRUE); rm(list = k, envir = .flame_tasks)
   }
-  db_exec("DELETE FROM analyses WHERE ws = ?", list(ws))
-  if (!keepWorkspace) db_exec("DELETE FROM workspaces WHERE id = ?", list(ws))
   invisible(TRUE)
 }
 
@@ -227,6 +254,14 @@ list_core <- function(r) {
   scores <- if (!is.null(r$scores_json) && !is.na(r$scores_json) && nzchar(r$scores_json)) from_json(r$scores_json) else NULL
   list(name = r$name, ids = from_json(r$ids_json), scores = scores, organismTaxId = r$taxid,
        analyteType = r$analyte, idFormat = r$id_format)
+}
+
+#' Fingerprint of a list's contents (IDs, scores and the background list's IDs), so a run is
+#' only reused for exactly the same input, not for a list edited or replaced under the same name.
+list_content_hash <- function(r, bg = NULL) {
+  sc <- r$scores_json; if (is.null(sc) || is.na(sc)) sc <- ""
+  x <- paste(r$ids_json, sc, if (is.null(bg)) "" else bg$ids_json, sep = "\n")
+  substr(sodium::bin2hex(sodium::sha256(charToRaw(enc2utf8(x)))), 1, 16)
 }
 
 unique_list_name <- function(ws, base) {
@@ -374,7 +409,8 @@ run_output_to_json <- function(out) {
 .records_to_df <- function(records) {
   if (is.null(records) || length(records) == 0) return(NULL)
   if (is.data.frame(records)) return(records)
-  jsonlite::fromJSON(jsonlite::toJSON(records, auto_unbox = TRUE, null = "null", na = "null"),
+  # digits = NA keeps full precision (the default of 4 decimals turns p = 1.4e-05 into 0).
+  jsonlite::fromJSON(jsonlite::toJSON(records, auto_unbox = TRUE, null = "null", na = "null", digits = NA),
                      simplifyVector = TRUE)
 }
 

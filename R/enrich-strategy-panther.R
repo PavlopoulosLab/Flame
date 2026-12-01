@@ -188,7 +188,9 @@ PANTHERORAStrategy <- R6::R6Class("PANTHERORAStrategy",
         } else {
           significant_mask <- results$pValue < threshold
         }
-        results <- results[significant_mask, ]
+        # PANTHER's Fisher test is two-sided: keep over-represented ('+') terms only, drop depleted ('-') ones
+        if ("plus_minus" %in% names(results)) significant_mask <- significant_mask & !is.na(results$plus_minus) & results$plus_minus == "+" else if ("fold_enrichment" %in% names(results)) significant_mask <- significant_mask & suppressWarnings(as.numeric(results$fold_enrichment)) > 1
+        results <- results[significant_mask %in% TRUE, ]
 
         if (nrow(results) == 0) next
 

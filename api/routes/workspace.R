@@ -98,6 +98,14 @@ function(req, res) {
   v[nzchar(v)]
 }
 
+# A stored name or label from a session file: cleaned and cut to length, never rejected
+# (analysis labels such as "Transcription factors of <list name>" can be up to 200 characters).
+.import_label <- function(x, default, maxChars) {
+  x <- trimws(gsub("[[:cntrl:]]", "", as.character(x %||% "")[1]))
+  if (is.na(x) || !nzchar(x)) x <- default
+  substr(x, 1, maxChars)
+}
+
 #* Export the workspace as a session file (JSON).
 #* Query: parts=lists,sources,runs,variants,analyses (default all); runIds=a,b (default all finished runs);
 #*        listIds=..., variantIds=... (default all); prefs (client display settings are added by the web app).
@@ -158,55 +166,61 @@ function(req, res, mode = "add", parts = "") {
                   error = function(e) api_abort(400, "The session file is not valid JSON."))
     if (!identical(b$format, "flame-session")) api_abort(400, "This is not a Flame session file.")
     parts <- .split_arg(parts); if (!length(parts)) parts <- c("lists", "sources", "runs", "variants", "analyses")
-    if (identical(mode, "replace")) {
-      for (id in db_query("SELECT id FROM runs WHERE ws = ?", list(ws))$id) cancel_run(ws, id)
-      delete_workspace_data(ws, keepWorkspace = TRUE)
-      forget_run_cache(ws)
-    }
+    replace <- identical(mode, "replace")
+    oldRuns <- if (replace) db_query("SELECT id FROM runs WHERE ws = ?", list(ws))$id else character(0)
     added <- list(lists = 0L, runs = 0L, sources = 0L, variants = 0L, analyses = 0L, skipped = list())
     skip <- function(what, why) added$skipped[[length(added$skipped) + 1]] <<- paste0(what, ": ", why)
-    if ("lists" %in% parts) for (l in b$lists %||% list()) {
-      ok <- tryCatch({
-        create_list(ws, l$name, unlist(l$ids), l$organismTaxId %||% 9606L, l$analyteType %||% "GENE", l$idFormat %||% "USERINPUT",
-                    l$meta %||% list(), uniquify = TRUE, scores = if (length(l$scores)) unlist(l$scores) else NULL)
-        TRUE
-      }, flame_api_error = function(e) { skip(paste("List", substr(as.character(l$name %||% "?"), 1, 60)), conditionMessage(e)); FALSE })
-      if (ok) added$lists <- added$lists + 1L
-    }
-    if ("sources" %in% parts) for (s in b$sources %||% list()) {
-      sets <- lapply(s$sets, function(x) list(id = x$id, name = x$name, genes = unlist(x$genes)))
-      ok <- tryCatch({ save_source(ws, s$name, sets, uniquify = TRUE); TRUE },
-                     flame_api_error = function(e) { skip(paste("Source", substr(as.character(s$name %||% "?"), 1, 60)), conditionMessage(e)); FALSE })
-      if (ok) added$sources <- added$sources + 1L
-    }
-    # Session files carry plain JSON only (never R-serialized data, which is
-    # unsafe to deserialize from untrusted input).
-    if ("runs" %in% parts) for (r in b$runs %||% list()) {
-      out <- tryCatch(run_output_from_json(r$output), error = function(e) NULL)
-      if (is.null(out)) { skip(paste("Run", substr(as.character(r$title %||% r$id %||% "?"), 1, 60)), "results could not be read"); next }
-      import_completed_run(ws, r, out)
-      added$runs <- added$runs + 1L
-    }
-    if ("variants" %in% parts) for (v in b$variants %||% list()) {
-      result <- tryCatch(variant_result_from_json(v$result), error = function(e) NULL)
-      if (is.null(result)) { skip(paste("Variant analysis", substr(as.character(v$name %||% "?"), 1, 60)), "could not be read"); next }
-      db_exec("INSERT INTO variant_analyses (id, ws, name, taxid, status, input_count, result_blob, created, finished)
-               VALUES (?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
-              list(new_object_id(), ws, clean_name(v$name %||% "Imported analysis", "analysis name"), result$organismTaxId,
-                   result$inputCount, list(serialize(result, NULL)), now_s(), now_s()))
-      added$variants <- added$variants + 1L
-    }
-    # Analyses: plain JSON results of a known type, re-encoded before storing.
-    if ("analyses" %in% parts) for (a in b$analyses %||% list()) {
-      type <- as.character(a$type %||% "")[1]
-      if (!type %in% c("tf", "kinase", "drugs", "modules", "robustness") || !is.list(a$result)) {
-        skip(paste("Analysis", substr(as.character(a$label %||% "?"), 1, 60)), "could not be read"); next
+    import_all <- function() {   # counts go to `added` above (hence <<-)
+      if ("lists" %in% parts) for (l in b$lists %||% list()) {
+        ok <- tryCatch({
+          create_list(ws, l$name, unlist(l$ids), l$organismTaxId %||% 9606L, l$analyteType %||% "GENE", l$idFormat %||% "USERINPUT",
+                      l$meta %||% list(), uniquify = TRUE, scores = if (length(l$scores)) unlist(l$scores) else NULL)
+          TRUE
+        }, flame_api_error = function(e) { skip(paste("List", substr(as.character(l$name %||% "?"), 1, 60)), conditionMessage(e)); FALSE })
+        if (ok) added$lists <<- added$lists + 1L
       }
-      db_exec("INSERT INTO analyses (id, ws, type, label, status, result_json, meta_json, created, finished) VALUES (?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
-              list(new_object_id(), ws, type, substr(clean_name(a$label %||% type, "analysis name"), 1, 200), .task_json(a$result),
-                   .task_json(if (is.list(a$meta)) a$meta else list()), now_s(), now_s()))
-      added$analyses <- added$analyses + 1L
+      if ("sources" %in% parts) for (s in b$sources %||% list()) {
+        sets <- lapply(s$sets, function(x) list(id = x$id, name = x$name, genes = unlist(x$genes)))
+        ok <- tryCatch({ save_source(ws, s$name, sets, uniquify = TRUE); TRUE },
+                       flame_api_error = function(e) { skip(paste("Source", substr(as.character(s$name %||% "?"), 1, 60)), conditionMessage(e)); FALSE })
+        if (ok) added$sources <<- added$sources + 1L
+      }
+      # Session files carry plain JSON only (never R-serialized data, which is
+      # unsafe to deserialize from untrusted input).
+      if ("runs" %in% parts) for (r in b$runs %||% list()) {
+        out <- tryCatch(run_output_from_json(r$output), error = function(e) NULL)
+        if (is.null(out)) { skip(paste("Run", substr(as.character(r$title %||% r$id %||% "?"), 1, 60)), "results could not be read"); next }
+        import_completed_run(ws, r, out)
+        added$runs <<- added$runs + 1L
+      }
+      if ("variants" %in% parts) for (v in b$variants %||% list()) {
+        result <- tryCatch(variant_result_from_json(v$result), error = function(e) NULL)
+        if (is.null(result)) { skip(paste("Variant analysis", substr(as.character(v$name %||% "?"), 1, 60)), "could not be read"); next }
+        db_exec("INSERT INTO variant_analyses (id, ws, name, taxid, status, input_count, result_blob, created, finished)
+                 VALUES (?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
+                list(new_object_id(), ws, .import_label(v$name, "Imported analysis", 80), result$organismTaxId,
+                     result$inputCount, list(serialize(result, NULL)), now_s(), now_s()))
+        added$variants <<- added$variants + 1L
+      }
+      # Analyses: plain JSON results of a known type, re-encoded before storing.
+      if ("analyses" %in% parts) for (a in b$analyses %||% list()) {
+        type <- as.character(a$type %||% "")[1]
+        if (!type %in% c("tf", "kinase", "drugs", "modules", "robustness") || !is.list(a$result)) {
+          skip(paste("Analysis", substr(as.character(a$label %||% "?"), 1, 60)), "could not be read"); next
+        }
+        db_exec("INSERT INTO analyses (id, ws, type, label, status, result_json, meta_json, created, finished) VALUES (?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
+                list(new_object_id(), ws, type, .import_label(a$label, type, 200), .task_json(a$result),
+                     .task_json(if (is.list(a$meta)) a$meta else list()), now_s(), now_s()))
+        added$analyses <<- added$analyses + 1L
+      }
     }
+    # Replace in one transaction: if the import fails part way, the old contents stay.
+    if (replace) {
+      DBI::dbWithTransaction(db(), { delete_workspace_data(ws, keepWorkspace = TRUE, stopTasks = FALSE); import_all() })
+      stop_workspace_tasks(ws)   # only after the commit, like the runs: a rollback keeps running analyses alive
+      for (id in oldRuns) cancel_run(ws, id)
+      forget_run_cache(ws)
+    } else import_all()
     added
   })
 }

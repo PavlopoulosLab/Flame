@@ -1,5 +1,5 @@
 import { Field } from '../../components/ui'
-import { POSTHOC, posthocsFor, resolvePosthoc, resolveTest, TESTS, type PosthocId, type StatOpts, type TestId } from './benchTests'
+import { offeredTests, POSTHOC, posthocsFor, resolvePosthoc, resolveTest, TESTS, validTest, type PosthocId, type StatOpts, type TestId } from './benchTests'
 
 /**
  * The statistical test, its multiple-comparisons test, which comparisons, the correction across rows
@@ -14,20 +14,21 @@ export function BenchTestControls({ s, set, k, rows, canRatio, foldScale, autoHy
   /** The value used when none is typed (from the last analysis, e.g. the control's 100). */ autoHypo?: number | null
 }) {
   const up = <K extends keyof StatOpts>(key: K, v: StatOpts[K]) => set((x) => ({ ...x, [key]: v }))
-  const r = resolveTest(s.test, k)
-  const offered = TESTS.filter((t) => (t.family === 'two' ? k === 2 : t.family === 'many' ? k >= 3 : t.family === 'rows' ? rows >= 2 : true) && (t.id !== 't_ratio' || canRatio))
+  // A test no longer offered (groups or options changed) counts as 'auto', here and in the request (BenchInput).
+  const test = validTest(s.test, k, rows, canRatio)
+  const r = resolveTest(test, k)
+  const offered = offeredTests(k, rows, canRatio)
   const fam = (f: string) => offered.filter((t) => t.family === f)
-  const posts = posthocsFor(s.test, k)
-  const post = resolvePosthoc(s, k)
+  const posts = posthocsFor(test, k)
+  const post = resolvePosthoc({ ...s, test }, k)
   const info = TESTS.find((t) => t.id === r)
   const onlyCompare = post ? POSTHOC[post].only : undefined
   const isValue = r === 'one_sample_t' || r === 'one_sample_wilcoxon'
-  const valid = s.test === 'auto' || offered.some((t) => t.id === s.test)
   return (
     <div className="stack-sm">
       <div className="row wrap">
         <Field label="Statistical test">
-          <select className="input input-sm" aria-label="Statistical test" value={valid ? s.test : 'auto'} onChange={(e) => up('test', e.target.value as TestId)} style={{ maxWidth: 360 }}>
+          <select className="input input-sm" aria-label="Statistical test" value={test} onChange={(e) => up('test', e.target.value as TestId)} style={{ maxWidth: 360 }}>
             <option value="auto">Auto: {k === 2 ? "unpaired t test with Welch's correction" : 'ordinary one-way ANOVA'}</option>
             {fam('two').length > 0 && <optgroup label="Two groups (t tests)">{fam('two').map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</optgroup>}
             {fam('many').length > 0 && <optgroup label="Three or more groups (one-way)">{fam('many').map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</optgroup>}

@@ -208,7 +208,7 @@ test_that("one-sample tests, two-way ANOVA and corrections across rows", {
   # fold changes from Excel with the controls exactly 1: each group vs 1 (on log2)
   fc <- "Gene\tC 1\tC 2\tC 3\tD 1\tD 2\tD 3\nFKBP5\t1\t1\t1\t11.7\t12.6\t10.3\nIL6\t1\t1\t1\t0.31\t0.33\t0.28"
   r <- bench_analyse(fc, "f.tsv", log = TRUE, test = "one_sample_t", hypothetical = 1)
-  expect_equal(r$targets[[1]]$comparisons[[1]]$p, t.test(log2(c(11.7, 12.6, 10.3)), mu = 0)$p.value)
+  expect_equal(r$targets[[1]]$comparisons[[1]]$pRaw, t.test(log2(c(11.7, 12.6, 10.3)), mu = 0)$p.value)  # p: Holm-adjusted across the two rows
   expect_match(r$sentence, "vs 1")
   # values as given: vs 100 (% of control)
   v <- "Readout\tVeh 1\tVeh 2\tVeh 3\tDrug 1\tDrug 2\tDrug 3\nViability\t100\t100\t100\t71\t68\t76"

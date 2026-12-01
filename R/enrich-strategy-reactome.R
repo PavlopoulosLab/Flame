@@ -14,6 +14,8 @@
 # =============================================================================
 
 REACTOME_ANALYSIS <- "https://reactome.org/AnalysisService"
+# Reactome knows the yeasts by their species taxid, not the strain taxid Flame lists them under.
+REACTOME_TAXID <- c("559292" = "4932", "284812" = "4896")
 ReactomeORAStrategy <- R6::R6Class("ReactomeORAStrategy",
 
   inherit = EnrichmentStrategy,
@@ -29,10 +31,11 @@ ReactomeORAStrategy <- R6::R6Class("ReactomeORAStrategy",
       if (!length(ids)) return(NULL)
       flame_progress(0.4, "Reactome is testing its pathways")
       human <- identical(as.integer(organism), 9606L)
+      rtax <- unname(REACTOME_TAXID[as.character(organism)]); if (is.na(rtax)) rtax <- as.character(organism)
       url <- paste0(REACTOME_ANALYSIS, "/identifiers/", if (human) "projection" else "")
       query <- list(interactors = "false", pageSize = 5000, page = 1, sortBy = "ENTITIES_FDR", order = "ASC",
                     resource = "TOTAL", pValue = 1, includeDisease = if (isFALSE(params$includeDisease)) "false" else "true")
-      if (!human) query$species <- as.character(organism)
+      if (!human) query$species <- rtax
       resp <- httr::POST(url, query = query, body = paste(ids, collapse = "\n"), httr::content_type("text/plain"), httr::timeout(300))
       if (httr::status_code(resp) == 404) return(NULL)   # nothing could be mapped
       if (httr::status_code(resp) >= 400) stop(sprintf("Reactome Analysis Service answered with HTTP %d.", httr::status_code(resp)))
@@ -49,7 +52,7 @@ ReactomeORAStrategy <- R6::R6Class("ReactomeORAStrategy",
       pw <- pw[keep]; metricValue <- metricValue[keep]
       # Species filter (non-human requests can include human disease pathways).
       sp <- vapply(pw, function(p) as.character(p$species$taxId %||% ""), "")
-      ok <- sp == as.character(organism) | !nzchar(sp)
+      ok <- sp == rtax | !nzchar(sp)
       pw <- pw[ok]; metricValue <- metricValue[ok]
       if (!length(pw)) return(NULL)
 

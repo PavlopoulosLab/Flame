@@ -37,7 +37,8 @@ GProfilerORAStrategy <- R6::R6Class("GProfilerORAStrategy",
       } else {
         domain_scope <- "custom"
         custom_bg <- backgroundList
-        significant <- FALSE
+        # Ask for significant terms only: all_results = TRUE would return every tested term
+        significant <- TRUE
       }
 
       # Get organism short name
@@ -66,10 +67,12 @@ GProfilerORAStrategy <- R6::R6Class("GProfilerORAStrategy",
       } else {
         length(backgroundList)
       }
+      # Per-term background: each source's own domain size (a single N inflates FE of smaller sources)
+      bySource <- if (is.null(backgroundList)) private$getBackgroundSizes(result) else NULL
 
       # Return structured result
       return(list(
-        result = private$parseResult(result),
+        result = private$parseResult(result, bySource, backgroundSize),
         backgroundSize = backgroundSize
       ))
     },
@@ -81,12 +84,19 @@ GProfilerORAStrategy <- R6::R6Class("GProfilerORAStrategy",
   ),
 
   private = list(
-    parseResult = function(result) {
-      parsed <- result$result[, c(
+    parseResult = function(result, bySource = NULL, backgroundSize = NULL) {
+      res <- result$result
+      if ("significant" %in% colnames(res)) res <- res[res$significant %in% TRUE, , drop = FALSE]
+      parsed <- res[, c(
         "source", "term_id", "term_name", "p_value", "term_size",
         "query_size", "intersection_size", "intersection"
-      )]
+      ), drop = FALSE]
       colnames(parsed) <- ENRICHMENT_DF_COLNAMES
+      # Background of each row: its source's domain size, else the single background size
+      bg <- unname(bySource[res$source])
+      if (!length(bg)) bg <- rep(NA_real_, nrow(parsed))
+      bg[is.na(bg)] <- if (length(backgroundSize) == 1) as.numeric(backgroundSize) else NA_real_
+      parsed$`Background Size` <- bg
       parsed <- private$mapGProfilerIds(parsed)
       return(parsed)
     },
@@ -100,6 +110,13 @@ GProfilerORAStrategy <- R6::R6Class("GProfilerORAStrategy",
         return(metadata[[i]]$domain_size)
       })
       return(max(unlist(bsizes)))
+    },
+
+    # Domain size of each source, named by source id (GO:BP, KEGG, ...)
+    getBackgroundSizes = function(result) {
+      metadata <- result$meta$result_metadata
+      if (!length(metadata)) return(NULL)
+      vapply(metadata, function(m) as.numeric(m$domain_size %||% NA), 0)
     },
 
     # -------------------------------------------------------------------------

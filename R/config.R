@@ -488,7 +488,7 @@ TOOLS[[ToolId$STRING]] <- list(
   ),
 
   defaultMetricGenome = "fdr",
-  defaultMetricBackground = "p_value",
+  defaultMetricBackground = "fdr",
   supportsBackground = TRUE
 )
 
@@ -612,7 +612,7 @@ TOOLS[[ToolId$WEBGESTALT]] <- list(
 
   datasources = c("GO:MF", "GO:CC", "GO:BP", "KEGG", "REAC", "WP",
                   "PANTHER Pathways", "DISGENET", "OMIM", "GLAD4U_DISEASE",
-                  "DRUGBANK", "GLAD4U_DRUG", "HP"),
+                  "GLAD4U_DRUG", "HP"),  # WebGestalt has no DrugBank gene set
 
   datasourceCodes = list(
     "GO:MF" = "geneontology_Molecular_Function_noRedundant",
@@ -620,12 +620,11 @@ TOOLS[[ToolId$WEBGESTALT]] <- list(
     "GO:BP" = "geneontology_Biological_Process_noRedundant",
     "KEGG" = "pathway_KEGG",
     "REAC" = "pathway_Reactome",
-    "WP" = "pathway_Wikipathway",
+    "WP" = "pathway_WikiPathways",
     "PANTHER Pathways" = "pathway_Panther",
     "DISGENET" = "disease_Disgenet",
     "OMIM" = "disease_OMIM",
     "GLAD4U_DISEASE" = "disease_GLAD4U",
-    "DRUGBANK" = "drug_DrugBank",
     "GLAD4U_DRUG" = "drug_GLAD4U",
     "HP" = "phenotype_Human_Phenotype_Ontology"
   ),
@@ -648,7 +647,7 @@ TOOLS[[ToolId$WEBGESTALT]] <- list(
   ),
 
   defaultMetricGenome = "BH",
-  defaultMetricBackground = "top",
+  defaultMetricBackground = "BH",
   supportsBackground = TRUE
 )
 
@@ -686,7 +685,7 @@ TOOLS[[ToolId$PANTHER]] <- list(
   ),
 
   defaultMetricGenome = "FDR",
-  defaultMetricBackground = "NONE",
+  defaultMetricBackground = "FDR",
   supportsBackground = TRUE,
   # PANTHER's gene lookup refuses long lists: larger lists are not sent to PANTHER.
   maxIds = 3000L
@@ -1747,6 +1746,11 @@ getDefaultTargetNamespace <- function(toolId, organism = NULL) {
     if (shortName %in% c("scerevisiae", "dmelanogaster")) {
       return("USERINPUT")
     }
+  }
+  # Reactome maps symbols itself: organisms g:Profiler does not know (no short_name) skip conversion.
+  if (!is.null(organism) && toolId == ToolId$REACTOME) {
+    shortName <- ORGANISMS$short_name[ORGANISMS$taxid == organism][1]
+    if (is.na(shortName) || !nzchar(shortName)) return("USERINPUT")
   }
 
   return(tool$defaultNamespace)

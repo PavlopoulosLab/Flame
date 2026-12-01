@@ -91,7 +91,7 @@ ORAEnrichmentSession <- R6::R6Class(
       # Step 1: Convert gene IDs to tool-specific format
       geneIds <- private$.input$getIds()
       flame_progress(0.12, sprintf("Mapping %d identifiers for %s", length(geneIds), self$toolName))
-      inputConversionTable <- private$convertGeneIds(geneIds, namespace)
+      inputConversionTable <- private$convertGeneIds(geneIds, namespace, private$numericNs(private$.input))
 
       if (is.null(inputConversionTable) || nrow(inputConversionTable) == 0) {
         warning(sprintf("Gene conversion failed for %s", self$toolName))
@@ -108,7 +108,7 @@ ORAEnrichmentSession <- R6::R6Class(
       convertedBackgroundIds <- NULL
       if (!is.null(self$background)) {
         backgroundIds <- self$background$getIds()
-        backgroundConversionTable <- private$convertGeneIds(backgroundIds, namespace)
+        backgroundConversionTable <- private$convertGeneIds(backgroundIds, namespace, private$numericNs(self$background))
         if (!is.null(backgroundConversionTable)) {
           convertedBackgroundIds <- backgroundConversionTable$target
           private$.backgroundConversionTable <- backgroundConversionTable
@@ -516,12 +516,15 @@ ORAEnrichmentSession <- R6::R6Class(
     #'
     #' @param geneList Character vector of gene symbols
     #' @param namespace Target namespace (or NULL for default)
+    #' @param numericNs Namespace of all-numeric IDs for g:Profiler ("" = none)
     #' @return Data frame with (input, target, name) columns, or NULL on failure
-    convertGeneIds = function(geneList, namespace) {
+    convertGeneIds = function(geneList, namespace, numericNs = "") {
       # Determine default namespace if not specified
       if (is.null(namespace) || namespace == "Default namespace") {
         namespace <- getDefaultTargetNamespace(self$toolName, self$organism)
       }
+      # g:Profiler's g:GOSt cannot read bare Entrez numbers: send them as Ensembl genes instead.
+      if (nzchar(numericNs) && identical(namespace, "USERINPUT") && identical(self$toolName, ToolId$GPROFILER)) namespace <- "ENSG"
 
       conversionTable <- tryCatch({
         if (namespace == "USERINPUT") {
@@ -548,7 +551,7 @@ ORAEnrichmentSession <- R6::R6Class(
           )
         } else {
           # gProfiler, WebGestalt, enrichR: Use g:Profiler conversion
-          private$gprofilerConvert(geneList, namespace)
+          private$gprofilerConvert(geneList, namespace, numericNs)
         }
       }, error = function(e) {
         warning(sprintf("Gene conversion error for %s: %s", self$toolName, e$message))
@@ -611,12 +614,13 @@ ORAEnrichmentSession <- R6::R6Class(
     },
 
     #' gProfiler-based gene conversion
-    gprofilerConvert = function(geneList, namespace) {
+    gprofilerConvert = function(geneList, namespace, numericNs = "") {
       organismShortName <- ORGANISMS[ORGANISMS$taxid == self$organism, ]$short_name
       result <- gprofiler2::gconvert(
         geneList,
         organism = organismShortName,
         target = namespace,
+        numeric_ns = numericNs,
         mthreshold = 1,
         filter_na = TRUE
       )
@@ -625,6 +629,14 @@ ORAEnrichmentSession <- R6::R6Class(
         return(result)
       }
       NULL
+    },
+
+    #' g:Profiler namespace for a list of plain Entrez Gene numbers (else ""): without it
+    #' g:Profiler does not resolve fully numeric IDs.
+    numericNs = function(lst) {
+      if (is.null(lst)) return("")
+      ids <- as.character(lst$getIds())
+      if (isTRUE(lst$idFormat %in% c("ENTREZGENE_ACC", "ENTREZGENE")) && length(ids) && all(grepl("^[0-9]+$", ids))) "ENTREZGENE_ACC" else ""
     },
 
     #' Attach database links to Term_ID column
@@ -801,7 +813,8 @@ ORAEnrichmentSession <- R6::R6Class(
         df$`Intersection Size`,
         df$`Query size`,
         df$`Term Size`,
-        private$.backgroundSize
+        # per-term background when the tool gives one (g:Profiler: each source's own domain size)
+        if ("Background Size" %in% colnames(df)) df$`Background Size` else private$.backgroundSize
       )
 
       # Define base columns to keep
@@ -859,16 +872,15 @@ ORAEnrichmentSession <- R6::R6Class(
       databaseGenesCount <- suppressWarnings(as.numeric(databaseGenesCount))
       backgroundSize <- suppressWarnings(as.numeric(backgroundSize))
 
-      if (length(backgroundSize) == 0 || is.na(backgroundSize) ||
-          !is.finite(backgroundSize) || backgroundSize <= 0) {
-        return(rep(NA_real_, length(hitGenesCount)))
-      }
+      if (length(backgroundSize) == 0) return(rep(NA_real_, length(hitGenesCount)))
+      backgroundSize <- rep_len(backgroundSize, length(hitGenesCount))  # one size, or one per term
 
       enrichment <- (hitGenesCount / queryGenesCount) / (databaseGenesCount / backgroundSize)
       enrichment[
         !is.finite(enrichment) |
           queryGenesCount <= 0 |
-          databaseGenesCount <= 0
+          databaseGenesCount <= 0 |
+          is.na(backgroundSize) | backgroundSize <= 0
       ] <- NA_real_
       enrichment
     }

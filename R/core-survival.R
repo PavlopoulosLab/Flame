@@ -18,11 +18,18 @@ SURVIVAL_EVENT_YES <- c("1", "true", "yes", "dead", "deceased", "died", "death",
 SURVIVAL_EVENT_NO <- c("0", "false", "no", "alive", "living", "censored", "diseasefree", "disease free", "tumor free",
                        "alive or dead tumor free", "no event")
 
+SURVIVAL_EVENT_MISSING <- c("", "na", "n/a", "#n/a", "#na", "nan", "null", "none", "missing", "not known", "-", ".", "?", "unknown", "[unknown]", "not available", "[not available]",
+                            "not applicable", "[not applicable]", "not reported", "[not reported]", "[discrepancy]", "[not evaluated]")
+
 #' Event indicator (1 = event, 0 = censored) from 0/1, TRUE/FALSE or words such as
-#' "dead"/"alive" and cBioPortal codes such as "1:DECEASED".
+#' "dead"/"alive" and cBioPortal codes such as "1:DECEASED". A column of only 1 and 2
+#' follows the survival::Surv convention: 1 = censored, 2 = event.
 survival_event <- function(x) {
   v <- tolower(trimws(as.character(x)))
   v <- sub("^([01]):.*$", "\\1", v)                     # "1:DECEASED", "0:LIVING"
+  given <- v[!is.na(v) & !v %in% SURVIVAL_EVENT_MISSING]
+  if (length(given) && all(given %in% c("1", "2")) && "2" %in% given)
+    return(ifelse(!is.na(v) & v == "2", 1L, ifelse(!is.na(v) & v == "1", 0L, NA_integer_)))
   out <- rep(NA_integer_, length(v))
   out[v %in% SURVIVAL_EVENT_YES] <- 1L
   out[v %in% SURVIVAL_EVENT_NO] <- 0L
@@ -48,6 +55,10 @@ parse_survival_table <- function(text, fileName = "", timeColumn = NULL, eventCo
   if (is.na(eventColumn) || !eventColumn %in% cols) stop("Choose the column that says whether the event happened.")
   time <- suppressWarnings(as.numeric(as.character(df[[timeColumn]])))
   event <- survival_event(df[[eventColumn]])
+  raw <- trimws(as.character(df[[eventColumn]]))
+  bad <- unique(raw[is.na(event) & !is.na(raw) & !tolower(raw) %in% SURVIVAL_EVENT_MISSING])
+  if (length(bad)) stop(sprintf("The event column %s has values Flame cannot read: %s. Use 1/0 (1 = event), 2/1 (2 = event, 1 = censored), dead/alive or codes such as 1:DECEASED.",
+                                eventColumn, paste(utils::head(bad, 5), collapse = ", ")))
   strata <- NULL
   strataColumn <- as.character(strataColumn %||% "")[1]
   if (nzchar(strataColumn)) {
@@ -61,11 +72,20 @@ parse_survival_table <- function(text, fileName = "", timeColumn = NULL, eventCo
 }
 
 # Match clinical samples to matrix columns: exactly (ignoring case), else by the first
-# 12 characters (TCGA patient barcodes, e.g. TCGA-AB-1234-01 -> TCGA-AB-1234).
+# 12 characters (TCGA patient barcodes, e.g. TCGA-AB-1234-01 -> TCGA-AB-1234). By patient,
+# only tumour samples (barcode type 01-09) are kept, one per patient (the lowest type, then
+# the first barcode, so -01A wins over -01B and -02A); normals, controls and extra aliquots
+# are left unmatched, so no patient is counted twice.
 .match_samples <- function(matrixSamples, clinicalSamples) {
   i <- match(toupper(matrixSamples), toupper(clinicalSamples))
   if (sum(!is.na(i)) < length(matrixSamples) / 2 && all(nchar(clinicalSamples) >= 12)) {
-    j <- match(toupper(substr(matrixSamples, 1, 12)), toupper(substr(clinicalSamples, 1, 12)))
+    pid <- toupper(substr(matrixSamples, 1, 12))
+    j <- match(pid, toupper(substr(clinicalSamples, 1, 12)))
+    st <- ifelse(grepl("^TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}-[0-9]{2}", toupper(matrixSamples)), suppressWarnings(as.integer(substr(matrixSamples, 14, 15))), NA_integer_)
+    j[!is.na(st) & (st < 1 | st > 9)] <- NA                # normal (10-19), control (20-29) or unknown type
+    o <- order(is.na(j), st, toupper(matrixSamples))       # matched tumours first, lowest type, then by barcode
+    dup <- logical(length(j)); dup[o] <- duplicated(pid[o])
+    j[dup] <- NA                                           # one column per patient
     if (sum(!is.na(j)) > sum(!is.na(i))) i <- j
   }
   i

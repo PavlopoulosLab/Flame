@@ -206,6 +206,10 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
   paired <- isTRUE(paired); nonpar <- isTRUE(nonparametric); allPairs <- isTRUE(allPairs)
   logScale <- helper %in% c("qpcr", "western") || isTRUE(log)
   ch <- .bench_choose(test, posthoc, length(groups), paired, nonpar, allPairs)
+  # The ratio paired t test is a paired t test on log values: on a log2 scale (ΔCt, log2 ratios, log = TRUE) the values
+  # are logged already, so it is the paired t test (logging them again would test log2(log2(x))).
+  ratioOnLog <- logScale && identical(ch$test, "t_ratio")
+  if (ratioOnLog) ch$test <- "t_paired"
   paired <- ch$paired; allPairs <- ch$allPairs
   across <- if (as.character(across %||% "holm")[1] %in% c("holm", "bh", "none")) as.character(across %||% "holm")[1] else "holm"
   # One-sample tests: the hypothetical value in shown units (fold change / value); tested on the analysis scale.
@@ -242,6 +246,18 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
   doAcross <- sum(ok) > 1 && across != "none"
   if (doAcross) adj[ok] <- stats::p.adjust(main[ok], if (across == "bh") "BH" else "holm")
   acrossName <- if (across == "bh") "Benjamini–Hochberg (FDR)" else "Holm"
+  # The comparisons too: each one (the same pair of groups) adjusted across targets, so the stars, brackets and gene
+  # lists follow the stated adjustment; pRaw keeps the p-value before it.
+  if (doAcross) {
+    key <- function(r) if (is.data.frame(r$comparisons)) paste(r$comparisons$a, r$comparisons$b, sep = "\r") else character(0)
+    for (i in seq_along(res)) if (is.data.frame(res[[i]]$comparisons)) res[[i]]$comparisons$pRaw <- res[[i]]$comparisons$p
+    for (kk in unique(unlist(lapply(res, key)))) {
+      idx <- which(vapply(res, function(r) kk %in% key(r), TRUE))
+      ps <- vapply(idx, function(i) res[[i]]$comparisons$p[key(res[[i]]) == kk][1], 0)
+      ok2 <- is.finite(ps); ps[ok2] <- stats::p.adjust(ps[ok2], if (across == "bh") "BH" else "holm")
+      for (j in seq_along(idx)) res[[idx[j]]]$comparisons$p[key(res[[idx[j]]]) == kk] <- ps[j]
+    }
+  }
   for (i in seq_along(res)) {
     res[[i]]$omnibus$pAcross <- if (doAcross) adj[i] else NULL
     if (!is.null(res[[i]]$comparisons)) {
@@ -271,6 +287,7 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
                       if (!is.null(post)) paste0(" followed by ", post) else "", if (doAcross) sprintf(", with %s adjustment across targets", acrossName) else "",
                       if (nRep[1] == nRep[2]) nRep[1] else paste(nRep, collapse = "–"))))
   warn <- character(0)
+  if (ratioOnLog) warn <- c(warn, "The values are on a log2 scale already, so the ratio paired t test is the paired t test on them: that test was used.")
   if (ch$test %in% c("mann_whitney", "wilcoxon", "ks", "kruskal", "friedman", "one_sample_wilcoxon") && any(unlist(lapply(res, function(r) vapply(r$summary, `[[`, 0, "n"))) <= 3))
     warn <- c(warn, "With 3 values per group a non-parametric test cannot reach p < 0.05 (the smallest possible two-sided p is 0.10); the t-test or ANOVA is more useful here.")
   if (!is.null(two) && !logScale && length(targets) > 1)

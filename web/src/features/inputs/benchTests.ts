@@ -47,6 +47,12 @@ export const POSTHOC: Record<Exclude<PosthocId, 'auto'>, { label: string; only?:
 
 /** The test "Auto" stands for: Welch's t test for two groups, ordinary one-way ANOVA for more. */
 export const resolveTest = (t: TestId, k: number): TestId => (t !== 'auto' ? t : k === 2 ? 't_welch' : 'anova')
+/** The tests offered for k groups and this many tested rows; the ratio paired t test only for raw positive values (canRatio). */
+export const offeredTests = (k: number, rows: number, canRatio: boolean): TestInfo[] =>
+  TESTS.filter((t) => (t.family === 'two' ? k === 2 : t.family === 'many' ? k >= 3 : t.family === 'rows' ? rows >= 2 : true) && (t.id !== 't_ratio' || canRatio))
+/** The chosen test if it is offered now, else 'auto' (e.g. a two-group test after a third group was added): what the menu shows and what is sent. */
+export const validTest = (t: TestId, k: number, rows: number, canRatio: boolean): TestId =>
+  (t === 'auto' || offeredTests(k, rows, canRatio).some((x) => x.id === t) ? t : 'auto')
 /** Post hoc tests offered after a test (none for two groups or one-sample tests). */
 export function posthocsFor(t: TestId, k: number): Exclude<PosthocId, 'auto'>[] {
   const r = resolveTest(t, k)

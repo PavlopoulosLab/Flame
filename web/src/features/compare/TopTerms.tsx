@@ -32,6 +32,9 @@ const RAMPS: Record<string, string[]> = {
 }
 const BAR_COLOR: Record<string, string> = { flame: '#7c3aed', cb: '#31446b', gray: '#52525b' }
 
+/** The panels to draw: the per-source ones, else one panel with every term (none if the server sent no terms). */
+export const topPanels = (data: ComparisonData): TopTermsPanel[] => (data.panels?.length ? data.panels : [{ source: null, terms: data.terms ?? [] }])
+
 /** Column label: the tool name, with the run number only when a tool appears more than once. */
 export function runLabeller(runs: ComparisonRunMeta[]) {
   const n = new Map<string, number>()
@@ -54,7 +57,7 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
   const pm = usePaletteMode()
   const runs = useMemo(() => data.runs.filter((r) => data.activeRunIds.includes(r.id)), [data])
   const M = runs.length
-  const panels: TopTermsPanel[] = useMemo(() => (data.panels?.length ? data.panels : [{ source: null, terms: data.terms }]), [data])
+  const panels: TopTermsPanel[] = useMemo(() => topPanels(data), [data])
   const rows = panels.reduce((n, p) => n + p.terms.length, 0)
   // Split by source: one standalone plot per source; otherwise one plot with every source.
   const standalone = panels.length > 1 || !!panels[0]?.source
@@ -225,7 +228,7 @@ function figureLegend(data: ComparisonData, runs: ComparisonRunMeta[], panels: T
 export function topTermsRows(data: ComparisonData) {
   const runs = data.runs.filter((r) => data.activeRunIds.includes(r.id))
   const label = runLabeller(runs)
-  const rows = data.terms.map((t, i) => ({
+  const rows = (data.terms ?? []).map((t, i) => ({
     position: i + 1, source: t.source, id: t.id, name: t.name, foundBy: t.agreement, consensusScore: t.consensusScore,
     meanRank: t.meanRank, bestRank: t.bestRank, fisherCombinedP: t.activeCombPvalue ?? '', represents: t.represents ?? 1, merged: t.merged ?? '',
     ...Object.fromEntries(runs.flatMap((r) => {

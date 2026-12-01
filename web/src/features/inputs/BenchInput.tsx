@@ -12,12 +12,12 @@ import { PlotControls } from './BenchPlotControls'
 import { BenchTestControls } from './BenchTestControls'
 import { BenchNormality, type Recommendation } from './BenchNormality'
 import { BenchExport, TableView } from './BenchExport'
-import { DEFAULT_STAT, resolvePosthoc, resolveTest, type StatOpts } from './benchTests'
+import { DEFAULT_STAT, resolvePosthoc, resolveTest, validTest, type StatOpts } from './benchTests'
 import { SampleGroupPicker, SaveList } from './InputModal'
 import { plural } from '../../lib/format'
 
 type Helper = 'none' | 'qpcr' | 'western' | 'facs'
-interface Comparison { a: string; b: string; diff: number; lo: number | null; hi: number | null; p: number; stars: string; fold?: number }
+interface Comparison { a: string; b: string; diff: number; lo: number | null; hi: number | null; p: number; stars: string; fold?: number; pRaw?: number }
 interface Target {
   target: string; error?: string; notes?: string[]
   values: { group: string; sample: string; pair: number; value: number }[]
@@ -122,9 +122,9 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   const draft = useMemo(() => ({
     helper, refs, loading, log, control: effControl, stat, groupsBody, plot,
     order: grouped && groupSetup ? groupSetup.names.map((n) => n.trim()) : groupNames,
-    k: groupNames.length,
+    k: groupNames.length, rows: testRows,
     colors: groupColors,
-  }), [helper, refs, loading, log, effControl, stat, groupsBody, plot, grouped, groupSetup, groupNames, groupColors])
+  }), [helper, refs, loading, log, effControl, stat, groupsBody, plot, grouped, groupSetup, groupNames, groupColors, testRows])
   type Applied = typeof draft
   const [applied, setApplied] = useState<Applied | null>(null)
   const optionsReady = mode !== 'normality' && !!parsed && confirmed && groupsReady && groupNames.length >= 2
@@ -189,8 +189,10 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
     const a = applied
     setBusy(true); setErr(null)
     const k = a.k
+    // Only a test offered now (as the menu shows it): a hidden, stale choice is sent as 'auto'.
+    const st = { ...a.stat, test: validTest(a.stat.test, k, a.rows, a.helper === 'none' && !a.log) }
     api<Result>('/inputs/bench/analyse', { body: { text, fileName, helper: a.helper, refs: a.refs, loading: a.loading, control: a.control || null, log: a.log,
-      test: resolveTest(a.stat.test, k), posthoc: resolvePosthoc(a.stat, k) ?? 'auto', allPairs: a.stat.compare === 'all', across: a.stat.across,
+      test: resolveTest(st.test, k), posthoc: resolvePosthoc(st, k) ?? 'auto', allPairs: a.stat.compare === 'all', across: a.stat.across,
       ...(a.stat.hypo.trim() !== '' ? { hypothetical: Number(a.stat.hypo) } : {}), ...(a.groupsBody ? { groups: JSON.parse(a.groupsBody) } : {}) } })
       .then(setRes)
       .catch((e) => { setErr(e); setRes(null) })
@@ -364,12 +366,12 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
                 <th className="num">p</th>{acrossCol && <th className="num">{acrossLabel}</th>}<th /></tr></thead>
               <tbody>{tested.flatMap((t) => t.comparisons!.map((c, i) => (
                 <tr key={`${t.target}-${c.a}-${c.b}`}>
-                  <td>{i === 0 ? <><strong>{t.target}</strong>{t.omnibus?.detail && t.comparisons!.length > 1 && <div className="muted small">{t.omnibus.name}: {t.omnibus.detail}, p = {fmtP(t.omnibus.p)}</div>}
+                  <td>{i === 0 ? <><strong>{t.target}</strong>{t.omnibus?.detail && t.comparisons!.length > 1 && <div className="muted small">{t.omnibus.name}: {t.omnibus.detail}, p = {fmtP(t.omnibus.p)}{t.omnibus.pAcross != null ? `, ${acrossLabel} = ${fmtP(t.omnibus.pAcross)}` : ''}</div>}
                     {t.omnibus?.detail && t.comparisons!.length === 1 && <div className="muted small">{t.omnibus.detail}</div>}</> : ''}</td>
                   <td className="small">{c.a} vs {c.b === 'value' ? res.hypothetical : c.b}</td>
                   <td className="num">{res.logScale ? num(c.fold) : num(c.diff)}</td>{res.logScale && <td className="num">{num(c.diff)}</td>}
                   <td className="num small">{c.lo != null && Number.isFinite(c.lo) ? (res.logScale ? `${num(2 ** c.lo)} to ${num(2 ** c.hi!)}` : `${num(c.lo)} to ${num(c.hi)}`) : '—'}</td>
-                  <td className="num">{fmtP(c.p)}</td>{acrossCol && <td className="num">{i === 0 ? fmtP(t.omnibus?.pAcross) : ''}</td>}<td><strong>{c.stars}</strong></td>
+                  <td className="num">{fmtP(c.pRaw ?? c.p)}</td>{acrossCol && <td className="num">{c.pRaw != null ? fmtP(c.p) : i === 0 ? fmtP(t.omnibus?.pAcross) : ''}</td>}<td><strong>{c.stars}</strong></td>
                 </tr>
               )))}</tbody>
             </table></div>

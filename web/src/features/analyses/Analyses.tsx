@@ -381,7 +381,8 @@ function ModulesView({ r, taxid, onDone }: { r: ModulesResult; taxid: number; on
         const inMod = r.modules.some((m) => m.id === k)
         return { id, label: id, color: inMod ? colorOf(k) : '#a1a1aa', shape: 'dot', size: picked && k === picked ? 16 : 10, title: inMod ? `${id} · module ${k}` : `${id} · small cluster` }
       }),
-      edges: (r.links ?? []).map((e, i) => ({ id: i, from: e.from, to: e.to, value: e.score, width: 0.5 + 2.5 * e.score, color: r.membership[e.from] === r.membership[e.to] ? colorOf(r.membership[e.from]) : '#d4d4d8' })),
+      // membership is null for nodes outside a kept module, so two such nodes must not share a module colour.
+      edges: (r.links ?? []).map((e, i) => { const k = r.membership[e.from]; return { id: i, from: e.from, to: e.to, value: e.score, width: 0.5 + 2.5 * e.score, color: k != null && k === r.membership[e.to] ? colorOf(k) : '#d4d4d8' } }),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, picked, pm])

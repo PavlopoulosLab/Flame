@@ -148,7 +148,7 @@ parse_variant_input <- function(text) {
     sift = if (!is.null(pick$sift_prediction)) paste0(pick$sift_prediction, " (", pick$sift_score, ")") else NA,
     polyphen = if (!is.null(pick$polyphen_prediction)) paste0(pick$polyphen_prediction, " (", pick$polyphen_score, ")") else NA,
     gnomadAF = af,
-    clinicalSignificance = if (length(clin)) paste(clin, collapse = ", ") else NA
+    clinicalSignificance = if (length(clin)) paste(clin, collapse = ", ") else NA_character_  # character even when no row has one
   )
 }
 
@@ -310,7 +310,7 @@ variant_report <- function(mode, taxid, species, inputCount, skipped, ann, ph) {
       consequences = .count_table(ann$consequence, "consequence"),
       impacts = lapply(IMPACT_ORDER, function(i) list(impact = i, count = sum(ann$impact == i, na.rm = TRUE))),
       chromosomes = .count_table(ann$chr, "chromosome"),
-      clinical = .count_table(unlist(strsplit(stats::na.omit(ann$clinicalSignificance), ",\\s*")), "significance"),
+      clinical = .count_table(unlist(strsplit(as.character(stats::na.omit(ann$clinicalSignificance)), ",\\s*")), "significance"),
       traits = traitSummary
     )
   )

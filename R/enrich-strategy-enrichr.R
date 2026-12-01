@@ -72,21 +72,8 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
         threshold <- as.numeric(params$threshold)
         enrichrResult <- enrichrResult[enrichrResult$Adjusted.P.value <= threshold, ]
 
-        # Calculate background size
-        # TODO(background-size): getEnrichrBackgroundSize() is broken:
-        #   1. Only works for site=="Enrichr" (human). Returns NULL
-        #      for FlyEnrichr, WormEnrichr, YeastEnrichr, etc.
-        #   2. Returns max(numTerms) from listEnrichrDbs() — that's
-        #      the number of terms/categories, NOT genes. Wrong metric.
-        # Two consequences:
-        #   1. Results parameters box: shows wrong number (human) or
-        #      "Genome-wide (tool default)" (provenance gap).
-        #   2. Comparison bubble/heatmap: FoldEnrichment is wrong
-        #      (human) or NA (non-human), FE formula needs bgSize.
-        # The Enrichr API does not expose total background gene count.
-        # It may be possible to infer it indirectly from other values
-        # the API returns that are computed using the background size.
-        # See also: identical TODOs in STRING, PANTHER, GeneCodis.
+        # Background size: number of distinct genes in the selected libraries (Enrichr's geneCoverage),
+        # the largest one when several are selected. Only for human Enrichr; NULL (tool default) otherwise.
         phase <- "background-size"
         backgroundSize <- private$getEnrichrBackgroundSize(site, databases)
 
@@ -141,7 +128,6 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
     termPatterns = list(
       GO = list(dbPattern = "^GO:", separator = " \\(GO:", idPrefix = "GO:", trimSuffix = TRUE),
       KEGG_HUMAN = list(dbPattern = "^KEGG$", separator = " Homo sapiens ", idPrefix = "", trimSuffix = FALSE),
-      KEGG_YEAST = list(dbPattern = "^KEGG$", parseMode = "fixed", termEnd = -8, idStart = -7, idEnd = 0),
       REAC = list(dbPattern = "^REAC$", separator = " R-", idPrefix = "R-", trimSuffix = FALSE),
       WP = list(dbPattern = "^WP$", separator = "WP", idPrefix = "WP", trimSuffix = FALSE),
       PANTHER = list(dbPattern = "^PANTHER Pathways$", separator = " Homo sapiens ", idPrefix = "", trimSuffix = FALSE),
@@ -311,7 +297,8 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
       if (is.null(dbs_all) || !is.data.frame(dbs_all) || nrow(dbs_all) == 0) {
         return(NULL)
       }
-      if (!("libraryName" %in% names(dbs_all)) || !("numTerms" %in% names(dbs_all))) {
+      # geneCoverage = distinct genes in the library; numTerms (gene sets) is not a gene background.
+      if (!("libraryName" %in% names(dbs_all)) || !("geneCoverage" %in% names(dbs_all))) {
         return(NULL)
       }
 
@@ -326,13 +313,13 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
         return(NULL)
       }
 
-      termSizes <- suppressWarnings(as.numeric(dbs_all$numTerms[matched]))
-      termSizes <- termSizes[is.finite(termSizes)]
-      if (length(termSizes) == 0) {
+      geneSizes <- suppressWarnings(as.numeric(dbs_all$geneCoverage[matched]))
+      geneSizes <- geneSizes[is.finite(geneSizes) & geneSizes > 0]
+      if (length(geneSizes) == 0) {
         return(NULL)
       }
 
-      max(termSizes)
+      max(geneSizes)
     },
 
     parseEnrichrTermsForDb = function(enrichrResult, config) {
@@ -422,10 +409,10 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
 
       patternsToUse <- c("GO", "REAC", "WP", "DO", "WBP", "WBBT", "ORPHA", "HP")
 
+      # Non-human KEGG libraries (YeastEnrichr KEGG_2019) name terms without IDs: keep the full
+      # name, lookupMissingIds() then finds the real KEGG ID.
       if (organismShortName == "hsapiens") {
         patternsToUse <- c(patternsToUse, "KEGG_HUMAN", "PANTHER")
-      } else {
-        patternsToUse <- c(patternsToUse, "KEGG_YEAST")
       }
 
       if (organismShortName == "mmusculus") {

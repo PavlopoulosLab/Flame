@@ -469,6 +469,9 @@ function TablePreview({ text, total, highlight, rows = 6 }: { text: string; tota
 
 interface Prepared { rowCount: number; columns: { all: string[]; numeric: string[] }; defaults: Record<string, string> }
 interface VolcanoPoint { pointId: string; id: string; logfc: number; pvalue: number; negLog10p: number; status: 'up' | 'down' | 'ns' }
+/** Highest -log10 p (at least 1). A loop, not Math.max(...spread), which overflows the stack past ~125k points. */
+// eslint-disable-next-line react-refresh/only-export-components -- tiny pure helper, exported for its test
+export const volcanoMaxY = (pts: { negLog10p: number }[]) => pts.reduce((m, x) => (x.negLog10p > m ? x.negLog10p : m), 1)
 interface ReductionPoint { pointId: string; id: string; x: number; y: number; color?: string | number; size?: number }
 
 function TableInput({ kind, example, onClose, onCreated, title, initialText, initialFileName }: P) {
@@ -535,7 +538,7 @@ function TableInput({ kind, example, onClose, onCreated, title, initialText, ini
     return c
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [points, isVolcano, p, lfc])
-  const maxY = useMemo(() => (isVolcano && points ? Math.max(1, ...(points.points as VolcanoPoint[]).map((x) => x.negLog10p)) : 1), [points, isVolcano])
+  const maxY = useMemo(() => (isVolcano && points ? volcanoMaxY(points.points as VolcanoPoint[]) : 1), [points, isVolcano])
   const yTop = Math.max(maxY, -Math.log10(p)) * 1.06
   const selectedIds = [...new Set([...sel].map((pid) => byId.get(pid)?.id).filter((x): x is string => !!x))]
 

@@ -50,8 +50,11 @@ pr <- plumber::pr_set_api_spec(pr, flame_openapi)
 
 # ---- Web app (production build) on the same origin --------------------------
 dist <- file.path(FLAME_ROOT, "web", "dist")
+# 'unsafe-eval': Plotly's WebGL plots (scattergl, used above 5,000 points) compile
+# their draw code with Function() via regl; drop it once the CSP-safe
+# plotly.js-strict-dist-min bundle replaces plotly.js-dist-min.
 CSP <- paste(
-  "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
+  "default-src 'self'", "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self'",
   "worker-src 'self'", "frame-ancestors 'none'", "base-uri 'self'",
   "form-action 'self'", "object-src 'none'", sep = "; ")

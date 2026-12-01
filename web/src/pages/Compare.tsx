@@ -151,7 +151,7 @@ function ComparePageBody() {
   const q = useQuery({
     queryKey: ['compare', ws, runIds.join(','), view, f, top, sortBy, ...(view === 'top' ? [minAgreement, collapse, collapseCutoff, splitBySource] : [])],
     queryFn: () => api<ComparisonData>('/comparisons', { body: { runIds, view: view === 'upset' || view === 'chord' || view === 'circos' || view === 'stats' || view === 'table' || view === 'ranks' || view === 'themes' ? 'overview' : view === 'network' ? 'bubble' : view, filters: f, top, sortBy,
-      settings: { labels, ...(view === 'top' ? { minAgreement, collapse, collapseCutoff, splitBySource } : {}) } } }),
+      settings: { labels, ...(view === 'top' ? { minAgreement, collapse, collapseCutoff, splitBySource } : {}) } } }).then((d) => ({ ...d, terms: d.terms ?? [] })), // terms can come back null
     enabled: runIds.length >= 2,
     placeholderData: keepPreviousData,
   })

@@ -45,6 +45,22 @@ export const ago = (t: number | null | undefined) => {
 const date = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 const mb = (b: number) => (b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} kB` : `${(b / 1048576).toFixed(1)} MB`)
 
+/** Bytes a value takes when sent as JSON: what the server's session-file limit counts. */
+export const jsonBytes = (x: unknown) => new Blob([typeof x === 'string' ? x : JSON.stringify(x)]).size
+const DEFAULT_MAX_SESSION = 25 * 1048576
+/** A snapshot the server would refuse to import again (so Clear or Replace could not be undone). */
+export const tooBigToRestore = (snapshot: unknown, max = DEFAULT_MAX_SESSION) => jsonBytes(snapshot) > max
+/** After a failed Replace: may the import have gone through (or part way) and so replaced the snapshot's contents? */
+export function lostContents(snapshot: unknown, now: SessionStatus | null): boolean {
+  const c = (snapshot as SessionFile | null)?.contents
+  if (!c || !now) return true   // cannot tell: offer the restore
+  // The snapshot was a full export, which marks the workspace as saved: after a rollback it still reads 'saved',
+  // after a commit (e.g. a proxy timeout once the server had finished) it does not, even if the new file held more.
+  if (now.state !== 'saved' && c.lists + c.sources + c.runs + c.variants + (c.analyses ?? 0) > 0) return true
+  const n = now.counts
+  return n.lists < c.lists || n.sources < c.sources || n.runsComplete < c.runs || n.variantAnalyses < c.variants || (n.analyses ?? 0) < (c.analyses ?? 0)
+}
+
 export function useSessionStatus(ws: string, summary?: WorkspaceSummary) {
   return useQuery({
     queryKey: ['session-status', ws, summary?.lists.length, summary?.runs.map((r) => r.status).join(), summary?.sources.length],
@@ -143,8 +159,8 @@ export function SessionModal({ ws, summary, status, initialTab = 'status', onClo
           options={[{ value: 'status', label: 'Status' }, { value: 'save', label: 'Save' }, { value: 'load', label: 'Load' }, { value: 'clear', label: 'Clear or delete' }]} />
         {tab === 'status' && <StatusPanel ws={ws} status={status} onSave={() => setTab('save')} />}
         {tab === 'save' && <SavePanel ws={ws} runs={summary?.runs ?? []} status={status} />}
-        {tab === 'load' && <LoadPanel ws={ws} onDone={onClose} />}
-        {tab === 'clear' && <ClearPanel hasEmail={!!summary?.hasEmail} onClose={onClose} />}
+        {tab === 'load' && <LoadPanel ws={ws} status={status} onDone={onClose} />}
+        {tab === 'clear' && <ClearPanel hasEmail={!!summary?.hasEmail} status={status} onClose={onClose} />}
       </div>
     </Modal>
   )
@@ -175,6 +191,7 @@ function StatusPanel({ ws, status, onSave }: { ws: string; status?: SessionStatu
         <dt>Custom gene sets</dt><dd>{c.sources}</dd>
         <dt>Stored data</dt><dd>about {mb(status.storageBytes)} (session files load up to {mb(status.maxSessionBytes)})</dd>
       </dl>
+      {status.storageBytes > status.maxSessionBytes && <Note kind="warning">This is more than one session file can load back. Save the results in parts (pick the runs under Save) and remove some runs.</Note>}
       <p className="muted small">Running jobs are not saved in session files; save again when they finish.</p>
     </div>
   )
@@ -190,15 +207,18 @@ function SavePanel({ ws, runs, status }: { ws: string; runs: Run[]; status?: Ses
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
   const [done, setDone] = useState<string | null>(null)
+  const [big, setBig] = useState<string | null>(null)
   const toggle = <T,>(set: Set<T>, v: T) => { const n = new Set(set); if (n.has(v)) n.delete(v); else n.add(v); return n }
   const allRuns = runIds.size === finished.length
   const save = async () => {
-    setBusy(true); setErr(null); setDone(null)
+    setBusy(true); setErr(null); setDone(null); setBig(null)
     try {
       const q = new URLSearchParams({ parts: [...parts].join(',') })
       if (parts.has('runs') && !allRuns) q.set('runIds', [...runIds].join(',') || '__none__')
       const d = await api<SessionFile>(`/workspace/export?${q}`, { workspace: ws })
       const text = JSON.stringify(prefs ? { ...d, prefs: collectPrefs() } : d)
+      const max = status?.maxSessionBytes ?? DEFAULT_MAX_SESSION
+      if (jsonBytes(text) > max) setBig(`This file holds ${mb(jsonBytes(text))} of data, more than the ${mb(max)} this server can load back (compressing does not change that). Save the results in smaller parts as well.`)
       const base = name.trim().replace(/[^\w.-]+/g, '_').replace(/\.json(\.gz)?$/i, '') || 'flame-session'
       if (compress) saveBlob(await gzip(text), `${base}.json.gz`)
       else saveBlob(new Blob([text], { type: 'application/json' }), `${base}.json`)
@@ -238,12 +258,13 @@ function SavePanel({ ws, runs, status }: { ws: string; runs: Run[]; status?: Ses
       </div>
       {busy && <BusyBar label="Collecting lists and results into a session file" expect={10} />}
       {done && <Note kind="success">{done}</Note>}
+      {big && <Note kind="warning">{big}</Note>}
       <ErrorNote error={err} />
     </div>
   )
 }
 
-function LoadPanel({ ws, onDone }: { ws: string; onDone: () => void }) {
+function LoadPanel({ ws, status, onDone }: { ws: string; status?: SessionStatus; onDone: () => void }) {
   const invalidate = useInvalidateWorkspace()
   const navigate = useNavigate()
   const undoToast = useUndoToast()
@@ -273,14 +294,19 @@ function LoadPanel({ ws, onDone }: { ws: string; onDone: () => void }) {
   const load = async () => {
     if (!file) return
     setBusy(true); setErr(null)
+    let snapshot: unknown = null
     try {
       const q = new URLSearchParams({ mode: mode === 'replace' ? 'replace' : 'add', parts: [...parts].join(',') })
       let target = ws
-      let snapshot: unknown = null
       if (mode === 'new') {
         target = (await api<{ id: string }>('/workspace', { method: 'POST', workspace: null })).id
       } else if (mode === 'replace') {
         snapshot = await api<unknown>('/workspace/export', { workspace: ws })
+        const max = status?.maxSessionBytes ?? DEFAULT_MAX_SESSION
+        if (tooBigToRestore(snapshot, max)) {
+          if (!confirm(`This workspace holds ${mb(jsonBytes(snapshot))} of data, more than the ${mb(max)} that can be loaded back, so replacing it cannot be undone. Save a session file first if you may need it. Replace anyway?`)) return
+          snapshot = null
+        }
       }
       const body = JSON.parse(file.text)
       const r = await api<{ lists: number; runs: number; sources: number; variants: number; analyses?: number; skipped: string[] }>(`/workspace/import?${q}`, { body, workspace: target })
@@ -297,7 +323,19 @@ function LoadPanel({ ws, onDone }: { ws: string; onDone: () => void }) {
         onDone()
         undoToast(msg, () => api(`/workspace/import?mode=replace`, { body: snapshot, workspace: ws }).then(invalidate), undefined, 15000)
       } else { setDone(msg); setFile(null) }
-    } catch (e) { setErr(e) } finally { setBusy(false) }
+    } catch (e) {
+      setErr(e)
+      // A failed replace may have removed this workspace's contents: keep the snapshot and offer it back.
+      if (mode === 'replace' && snapshot) {
+        const back = snapshot
+        const now = await api<SessionStatus>('/workspace/status', { workspace: ws }).catch(() => null)
+        if (lostContents(back, now)) {
+          undoToast('Loading failed, and this workspace may no longer hold what it had before. Undo restores it.',
+            () => api(`/workspace/import?mode=replace`, { body: back, workspace: ws }).then(invalidate), undefined, 60000)
+        }
+        invalidate()
+      }
+    } finally { setBusy(false) }
   }
   return (
     <div className="stack">
@@ -343,7 +381,7 @@ function LoadPanel({ ws, onDone }: { ws: string; onDone: () => void }) {
   )
 }
 
-function ClearPanel({ hasEmail, onClose }: { hasEmail: boolean; onClose: () => void }) {
+function ClearPanel({ hasEmail, status, onClose }: { hasEmail: boolean; status?: SessionStatus; onClose: () => void }) {
   const { data: config } = useConfig()
   const undoToast = useUndoToast()
   const invalidate = useInvalidateWorkspace()
@@ -369,9 +407,13 @@ function ClearPanel({ hasEmail, onClose }: { hasEmail: boolean; onClose: () => v
         <button className="btn btn-secondary" onClick={async () => {
           try {
             const snapshot = await api<unknown>('/workspace/export')
+            // The undo imports this snapshot again: if the server would refuse it, say so before clearing.
+            const max = status?.maxSessionBytes ?? DEFAULT_MAX_SESSION
+            const undoable = !tooBigToRestore(snapshot, max)
+            if (!undoable && !confirm(`This workspace holds ${mb(jsonBytes(snapshot))} of data, more than the ${mb(max)} that can be loaded back, so clearing it cannot be undone. Save a session file first if you may need it. Clear anyway?`)) return
             await api('/workspace/data', { method: 'DELETE' })
             invalidate(); onClose()
-            undoToast('Cleared all lists, runs, analyses and gene sets.', () => api('/workspace/import', { body: snapshot }).then(invalidate), undefined, 15000)
+            if (undoable) undoToast('Cleared all lists, runs, analyses and gene sets.', () => api('/workspace/import', { body: snapshot }).then(invalidate), undefined, 15000)
           } catch (e) { setErr(e) }
         }}>Clear all data</button>
       </section>

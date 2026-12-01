@@ -113,7 +113,8 @@ cmp_comb_pvalue <- function(cs, data, activeRunIds) {
       e <- termData[[sid]]
       if (is.null(e) || !isTRUE(e$found)) NA_real_ else e$pvalue
     }, numeric(1))
-    pvals <- pvals[!is.na(pvals) & pvals > 0]
+    # p = 0 (underflow) is the strongest evidence: clamp it like comparison_statistics, do not drop it.
+    pvals <- pmax(pvals[is.finite(pvals) & pvals >= 0], 1e-300)
     if (length(pvals) == 0) return(NA_real_)
     if (length(pvals) == 1) return(pvals[1])
     stats::pchisq(-2 * sum(log(pvals)), df = 2 * length(pvals), lower.tail = FALSE)
@@ -337,9 +338,12 @@ cmp_top_panels <- function(cs, filtered, active, top, sortBy, settings = list())
   panels <- lapply(sources, function(x) c(list(source = x), cmp_top_terms(cs, filtered[src == x, , drop = FALSE], active, top, sortBy, settings)))
   panels <- Filter(function(p) length(p$terms) > 0, panels)
   sum_of <- function(k) sum(vapply(panels, function(p) as.numeric(p[[k]] %||% 0), numeric(1)))
-  list(minAgreement = if (length(panels)) panels[[1]]$minAgreement else NULL, sortBy = as.character(sortBy %||% "Consensus"),
+  # Threshold as in cmp_top_terms, also when no panel is left (the UI then says to lower it).
+  M <- length(active); minAg <- suppressWarnings(as.integer(unlist(settings$minAgreement)[1] %||% NA))
+  if (is.na(minAg)) minAg <- ceiling(M / 2)
+  list(minAgreement = max(1L, min(minAg, M)), sortBy = as.character(sortBy %||% "Consensus"),
        eligibleCount = sum_of("eligibleCount"), collapsed = sum_of("collapsed"), shownCount = sum_of("shownCount"),
-       panels = panels, terms = unlist(lapply(panels, `[[`, "terms"), recursive = FALSE))
+       panels = panels, terms = if (length(panels)) unlist(lapply(panels, `[[`, "terms"), recursive = FALSE) else list())
 }
 
 #' "Top terms" view: the best terms across runs for a dot plot and a bar plot.

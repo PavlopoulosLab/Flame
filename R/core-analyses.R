@@ -79,6 +79,8 @@ ppi_modules <- function(ids, taxid, score = 700L, sources = c("GO:BP", "KEGG", "
   groups <- groups[lengths(groups) >= minSize]
   groups <- groups[order(-lengths(groups))]
   if (!length(groups)) stop("No modules with at least ", minSize, " proteins were found.")
+  # Membership must use the module ids (rank by size), not Louvain's numbers; NA (null in JSON) = small cluster.
+  modId <- unname(stats::setNames(seq_along(groups), names(groups))[as.character(memb)])
   short <- ORGANISMS$short_name[ORGANISMS$taxid == taxid][1]
   modules <- lapply(seq_along(groups), function(k) {
     flame_progress(0.35 + 0.6 * k / length(groups), sprintf("Enriching module %d of %d (%d proteins)", k, length(groups), length(groups[[k]])))
@@ -91,7 +93,7 @@ ppi_modules <- function(ids, taxid, score = 700L, sources = c("GO:BP", "KEGG", "
                                                                          genes = if ("intersection" %in% names(top)) gsub(",", ", ", top$intersection[i]) else "")) else list(),
          density = round(igraph::edge_density(igraph::induced_subgraph(g, groups[[k]])), 3))
   })
-  list(modules = modules, membership = as.list(stats::setNames(as.integer(memb), names(memb))), score = score,
+  list(modules = modules, membership = as.list(stats::setNames(as.integer(modId), names(memb))), score = score,
        modularity = round(igraph::modularity(cl), 3), nodes = igraph::vcount(g), edges = igraph::ecount(g),
        links = lapply(seq_len(nrow(e)), function(i) list(from = e$from[i], to = e$to[i], score = e$score[i])),
        method = "STRING functional network (confidence >= score/1000) split with Louvain community detection; each module enriched with g:Profiler (FDR < 0.05).")
@@ -159,14 +161,17 @@ enrichment_robustness <- function(ids, taxid, sources = c("GO:BP", "KEGG", "REAC
 pathway_activity <- function(x, method = c("ssgsea", "zscore", "progeny"), sources = "HALLMARK", taxid = 9606L, top = 40L) {
   method <- match.arg(method)
   m <- x$matrix
-  rownames(m) <- toupper(rownames(m))
   if (method == "progeny") {
     flame_progress(0.3, "Scoring 14 signalling pathways with PROGENy")
     org <- if (identical(as.integer(taxid), 10090L)) "Mouse" else "Human"
+    # Match symbols to the model's own case (mouse "Egfr", human "C8orf4"), ignoring the case the user typed.
+    mg <- rownames(progeny::getModel(org, top = 100)); hit <- match(toupper(rownames(m)), toupper(mg))
+    rownames(m) <- ifelse(is.na(hit), rownames(m), mg[hit])
     sc <- t(progeny::progeny(m, scale = TRUE, organism = org, top = 100))
     scores <- sc
     cite <- "PROGENy: Schubert et al. 2018, Nat Commun 9:20 (footprint genes of 14 signalling pathways, top 100 per pathway)."
   } else {
+    rownames(m) <- toupper(rownames(m))
     flame_progress(0.2, "Loading gene sets")
     sets <- msigdb_sets(taxid, sources)
     by <- lapply(split(toupper(sets$symbol), sets$term), unique)

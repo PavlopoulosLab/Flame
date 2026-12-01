@@ -36,6 +36,11 @@ function(req, res) {
       api_abort(409, sprintf("A workspace can hold at most %d runs. Remove some runs first.", FLAME_LIMITS$maxRuns))
     if (active_job_count(ws) + length(toolKeys) + length(sourceIds) > FLAME_LIMITS$maxActiveJobs)
       api_abort(429, sprintf("At most %d runs can be queued or running at once in a workspace. Wait for some to finish and try again.", FLAME_LIMITS$maxActiveJobs))
+    # Keep the workspace small enough to load back from a session file (and to undo Clear or Replace).
+    wsBytes <- workspace_bytes(ws)
+    if (wsBytes >= FLAME_LIMITS$maxSessionBytes)
+      api_abort(409, sprintf("This workspace already holds about %d MB of results, the most a session file can load back (%d MB). Save a session file and remove some runs first.",
+                             round(wsBytes / 1024^2), round(FLAME_LIMITS$maxSessionBytes / 1024^2)))
 
     perTool <- b$perTool %||% list()
     created <- list(); reused <- list(); skipped <- list()
@@ -71,8 +76,10 @@ function(req, res) {
       if (paradigm == ParadigmId$GSEA) {
         params <- build_run_params(toolId, lst, b$datasources, cfg$threshold %||% b$threshold %||% 0.05, cfg$correction, NULL)
         params$paradigm <- ParadigmId$GSEA
-        existing <- db_query("SELECT id, taxid, params_json FROM runs WHERE ws = ? AND tool = ? AND paradigm = 'GSEA' AND status != 'error'", list(ws, toolId))
-        match <- Filter(function(i) run_params_match(from_json(existing$params_json[i]), params, existing$taxid[i], lstRow$taxid), seq_len(nrow(existing)))
+        params$listHash <- list_content_hash(lstRow)
+        # Reuse only a run of this same list with the same contents (not one edited or re-created under its name).
+        existing <- db_query("SELECT id, taxid, params_json FROM runs WHERE ws = ? AND tool = ? AND paradigm = 'GSEA' AND status != 'error' AND list_id = ?", list(ws, toolId, lstRow$id))
+        match <- Filter(function(i) { p <- from_json(existing$params_json[i]); run_params_match(p, params, existing$taxid[i], lstRow$taxid) && identical(p$listHash, params$listHash) }, seq_len(nrow(existing)))
         if (length(match) > 0) { reused[[length(reused) + 1]] <- existing$id[match[[1]]]; next }
         runId <- insert_run(paste0(key, "-gsea"), toolId, params, NULL, ParadigmId$GSEA)
         submit_run(ws, runId, list(kind = "gsea", lst = lst, params = params))
@@ -84,10 +91,11 @@ function(req, res) {
       bg <- if (!is.null(bgRow)) list_core(bgRow) else NULL
       params <- build_run_params(toolId, lst, b$datasources, cfg$threshold %||% b$threshold %||% 0.05,
                                  cfg$correction, bg)
+      params$listHash <- list_content_hash(lstRow, if (identical(params$backgroundMode, "custom")) bgRow)
 
-      existing <- db_query("SELECT id, taxid, params_json, status FROM runs WHERE ws = ? AND tool = ? AND paradigm = 'ORA' AND status != 'error'",
-                           list(ws, toolId))
-      match <- Filter(function(i) run_params_match(from_json(existing$params_json[i]), params, existing$taxid[i], lstRow$taxid),
+      existing <- db_query("SELECT id, taxid, params_json, status FROM runs WHERE ws = ? AND tool = ? AND paradigm = 'ORA' AND status != 'error' AND list_id = ?",
+                           list(ws, toolId, lstRow$id))
+      match <- Filter(function(i) { p <- from_json(existing$params_json[i]); run_params_match(p, params, existing$taxid[i], lstRow$taxid) && identical(p$listHash, params$listHash) },
                       seq_len(nrow(existing)))
       if (length(match) > 0) { reused[[length(reused) + 1]] <- existing$id[match[[1]]]; next }
 

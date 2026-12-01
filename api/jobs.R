@@ -171,8 +171,10 @@ submit_task <- function(ws, type, fn, args, label = type, listId = NULL, meta = 
   if (is.null(t) || !identical(t$ws, ws) || mirai::unresolved(t$m)) return(invisible(FALSE))
   v <- t$m$data
   if (mirai::is_mirai_error(v) || mirai::is_error_value(v)) {
+    # An errorValue (worker crashed or was killed) has no condition message.
+    msg <- if (mirai::is_mirai_error(v)) conditionMessage(v) else "The analysis worker stopped unexpectedly (it may have run out of memory). Please try again."
     db_exec("UPDATE analyses SET status = 'error', error = ?, finished = ? WHERE ws = ? AND id = ?",
-            list(substr(conditionMessage(v), 1, 400), now_s(), ws, id))
+            list(substr(msg, 1, 400), now_s(), ws, id))
   } else {
     db_exec("UPDATE analyses SET status = 'complete', result_json = ?, finished = ? WHERE ws = ? AND id = ?",
             list(.task_json(v), now_s(), ws, id))
