@@ -73,6 +73,8 @@ function(req, res) {
       api_abort(400, "Variant annotation is available for human and a few model organisms only.")
     parsed <- tryCatch(parse_variant_input(text), error = function(e) api_abort(400, conditionMessage(e)))
     if (active_job_count(ws) >= FLAME_LIMITS$maxActiveJobs) api_abort(429, "Too many analyses are still running. Please wait.")
+    if (db_query("SELECT COUNT(*) AS n FROM variant_analyses WHERE ws = ?", list(ws))$n >= FLAME_LIMITS$maxVariantAnalyses)
+      api_abort(409, sprintf("You can keep at most %d variant analyses. Delete one to add another.", FLAME_LIMITS$maxVariantAnalyses))
     id <- new_object_id()
     name <- clean_name(b$name %||% if (identical(attr(parsed, "mode"), "gwas")) "GWAS summary statistics" else "Variants", "analysis name")
     db_exec("INSERT INTO variant_analyses (id, ws, name, taxid, status, input_count, created) VALUES (?, ?, ?, ?, 'queued', ?, ?)",

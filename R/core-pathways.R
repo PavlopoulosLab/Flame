@@ -104,9 +104,9 @@ pathway_links <- function(term, genes, taxid, scores = NULL) {
     if (!is.na(org)) {
       kid <- kegg_gene_ids(genes, taxid)
       if (length(kid)) {
-        links[[length(links) + 1]] <- .pl(sprintf("KEGG map with your %d genes highlighted in red", length(kid)),
+        links[[length(links) + 1]] <- .pl(sprintf(if (is.null(scores)) "KEGG map with your %d genes highlighted in red" else "KEGG map with your %d genes coloured by score", length(kid)),
                                            kegg_colored_url(num, taxid, kid, scores), "Pathway maps")
-        notes <- c(notes, if (!is.null(scores)) "KEGG colours: red = positive score, blue = negative score." else "Your genes are highlighted in red on the KEGG map.")
+        notes <- c(notes, if (!is.null(scores)) "KEGG colours: red = positive score, blue = negative score, grey = zero." else "Your genes are highlighted in red on the KEGG map.")
         if (length(kid) < length(genes)) notes <- c(notes, sprintf("%d of %d genes have no KEGG entry.", length(genes) - length(kid), length(genes)))
       } else notes <- c(notes, "None of the genes could be mapped to KEGG; the map opens uncoloured.")
       links[[length(links) + 1]] <- .pl("KEGG map (this organism)", paste0("https://www.kegg.jp/pathway/", org, num), "Pathway maps")

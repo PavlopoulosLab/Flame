@@ -67,9 +67,10 @@ drug_connectivity <- function(up, down = character(0), kind = c("chemical", "cri
 }
 
 #' Split the STRING network of a list into modules (Louvain) and enrich each module.
-ppi_modules <- function(ids, taxid, score = 700L, sources = c("GO:BP", "KEGG", "REAC"), minSize = 4L) {
+ppi_modules <- function(ids, taxid, score = 700L, networkType = "functional", sources = c("GO:BP", "KEGG", "REAC"), minSize = 4L) {
+  networkType <- if (identical(networkType, "physical")) "physical" else "functional"
   flame_progress(0.1, "Fetching the STRING network")
-  net <- ppi_network(ids, taxid, "functional", "confidence", score)
+  net <- ppi_network(ids, taxid, networkType, "confidence", score)
   e <- net$edges
   if (is.null(e) || nrow(e) < 3) stop("The STRING network has too few interactions at this confidence; try a lower score.")
   g <- igraph::graph_from_data_frame(e[, c("from", "to")], directed = FALSE)
@@ -98,7 +99,7 @@ ppi_modules <- function(ids, taxid, score = 700L, sources = c("GO:BP", "KEGG", "
   list(modules = modules, membership = as.list(stats::setNames(as.integer(modId), names(memb))), score = score,
        modularity = round(igraph::modularity(cl), 3), nodes = igraph::vcount(g), edges = igraph::ecount(g),
        links = lapply(seq_len(nrow(e)), function(i) list(from = e$from[i], to = e$to[i], score = e$score[i])),
-       method = "STRING functional network (confidence >= score/1000) split with Louvain community detection; each module enriched with g:Profiler (FDR < 0.05).")
+       method = paste0("STRING ", networkType, " network (confidence >= score/1000) split with Louvain community detection; each module enriched with g:Profiler (FDR < 0.05)."))
 }
 
 .fast_ora <- function(query, sets, universe) {
@@ -225,16 +226,17 @@ pathway_activity <- function(x, method = c("ssgsea", "zscore", "progeny"), sourc
 #' Map metabolite identifiers (KEGG C IDs, ChEBI, HMDB-free names) to KEGG compounds.
 metabolite_ids <- function(ids) {
   ids <- unique(trimws(ids[nzchar(trimws(ids))]))
-  kegg <- toupper(sub("^(cpd:)", "", ids[grepl("^(cpd:)?C[0-9]{5}$", ids, ignore.case = TRUE)]))
+  kin <- ids[grepl("^(cpd:)?C[0-9]{5}$", ids, ignore.case = TRUE)]
+  kegg <- toupper(sub("^cpd:", "", kin, ignore.case = TRUE))
   chebi <- ids[grepl("^(CHEBI:)?[0-9]+$", ids, ignore.case = TRUE)]
-  mapped <- stats::setNames(kegg, kegg)
+  mapped <- stats::setNames(kegg, kin)   # named by the user's own input, as the other IDs
   if (length(chebi)) {
     conv <- .kegg_table("conv/compound/chebi")   # a = cpd:Cxxxxx, b = chebi:NNN
     key <- paste0("chebi:", sub("^CHEBI:", "", chebi, ignore.case = TRUE))
     hit <- conv$a[match(key, conv$b)]
     mapped <- c(mapped, stats::setNames(sub("^cpd:", "", hit[!is.na(hit)]), chebi[!is.na(hit)]))
   }
-  rest <- setdiff(ids, c(names(mapped), kegg))
+  rest <- setdiff(ids, names(mapped))
   if (length(rest)) {
     names <- .kegg_table("list/compound")          # a = cpd:Cxxxxx or Cxxxxx, b = "name1; name2"
     syn <- strsplit(tolower(names$b), ";\\s*")
@@ -259,6 +261,9 @@ metabolite_enrichment <- function(ids, taxid = 9606L, threshold = 0.05) {
   org <- KEGG_ORG[[as.character(taxid)]] %||% NA_character_
   pnames <- .kegg_table(if (!is.na(org)) paste0("list/pathway/", org) else "list/pathway")
   num <- sub("^[a-z]+", "", sub("^path:", "", pnames$a))
+  # Organism lists end every name with the same species suffix (" - Homo sapiens (human)"): remove only that.
+  sp <- if (!is.na(org) && nrow(pnames)) paste0(" - ", names(which.max(table(sub("^.* - ", "", pnames$b))))) else NA_character_
+  pnames$b <- if (is.na(sp)) pnames$b else ifelse(endsWith(pnames$b, sp), substr(pnames$b, 1, nchar(pnames$b) - nchar(sp)), pnames$b)
   link <- link[sub("^map", "", link$map) %in% num, ]            # pathways present in the organism
   sets <- split(link$cpd, link$map)
   sets <- sets[lengths(sets) >= 3]
@@ -272,7 +277,7 @@ metabolite_enrichment <- function(ids, taxid = 9606L, threshold = 0.05) {
   back <- stats::setNames(names(m$mapped), m$mapped)   # KEGG ID -> user's name
   res <- if (length(keep)) {
     mp <- names(sets)[keep]
-    data.frame(Source = "KEGG", Term_ID = mp, Function = sub(" - .*$", "", pnames$b[match(sub("^map", "", mp), num)]),
+    data.frame(Source = "KEGG", Term_ID = mp, Function = pnames$b[match(sub("^map", "", mp), num)],
                `P-value` = padj[keep], `-log10Pvalue` = -log10(padj[keep]), `Term Size` = K[keep], `Query size` = n,
                `Intersection Size` = k[keep], `Gene Ratio` = k[keep] / n, `Term Coverage %` = round(100 * k[keep] / K[keep], 2),
                `Fold Enrichment` = round((k[keep] / n) / (K[keep] / N), 3),

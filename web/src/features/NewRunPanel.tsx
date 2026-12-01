@@ -40,6 +40,16 @@ export function dropHiddenBackgrounds(perTool: Record<string, ToolSettings>, opt
   return { ...perTool, ...Object.fromEntries(stale.map(([k, v]) => [k, { ...v, backgroundListId: undefined }])) }
 }
 
+/** The sources to start from: set once, when the config first arrives. Later an empty choice (Clear) stays empty. */
+export const startingSources = (seeded: boolean, chosen: string[], defaults: string[]) => (seeded || chosen.length ? null : defaults)
+
+/** Deletes an uploaded gene-set collection once the user confirms: it cannot be brought back. */
+export function deleteOwnSet(s: { id: string; name: string }, onDeleted: () => void, ask: (q: string) => boolean = (q) => confirm(q)) {
+  if (!ask(`Delete "${s.name}" from this workspace? You will need to upload it again.`)) return false
+  api(`/sources/${s.id}`, { method: 'DELETE' }).then(onDeleted)
+  return true
+}
+
 export function NewRunPanel({ lists, sources, initialListId, initialListIds, onClose, preset, onUpDown }: { lists: AnalyteList[]; sources: CustomSource[]; initialListId?: string; /** Several lists ticked in the lists panel: the same analysis is started on each. */ initialListIds?: string[]; onClose: () => void; preset?: 'celltypes' | 'literature'; /** Open the up/down GO step for a volcano pair. */ onUpDown?: (pairId: string) => void }) {
   const { data: config } = useConfig()
   const cellTypeSources = config?.datasourceCategories.find((c) => c.category === 'Cell types')?.sources.map((s) => s.id) ?? []
@@ -85,10 +95,14 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [result, setResult] = useState<{ created: string[]; reused: string[]; skipped: { tool: string; reason: string }[] } | null>(null)
 
+  const seeded = useRef(false)
   useEffect(() => {
-    if (config && !datasources.length) setDatasources(preset === 'celltypes' ? cellTypeSources : preset === 'literature' ? literatureSources : paradigm === 'GSEA' ? config.gseaDefaultDatasources : config.defaultDatasources)
+    if (!config) return
+    const first = startingSources(seeded.current, datasources, preset === 'celltypes' ? cellTypeSources : preset === 'literature' ? literatureSources : paradigm === 'GSEA' ? config.gseaDefaultDatasources : config.defaultDatasources)
+    seeded.current = true
+    if (first) setDatasources(first)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config, datasources.length])
+  }, [config])
 
   const support = useQuery({
     queryKey: ['tool-support', list?.organismTaxId],
@@ -264,7 +278,7 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
                             <i aria-hidden="true" />{s.name} <span className="muted small">{s.termCount ?? s.term_count} sets</span>
                           </button>
                           <button type="button" className="icon-btn" aria-label={`Delete ${s.name}`} title={`Delete the collection "${s.name}" from this workspace`}
-                            onClick={() => { setCustomIds((c) => c.filter((x) => x !== s.id)); api(`/sources/${s.id}`, { method: 'DELETE' }).then(invalidateWs) }}>×</button>
+                            onClick={() => { if (deleteOwnSet(s, invalidateWs)) setCustomIds((c) => c.filter((x) => x !== s.id)) }}>×</button>
                         </span>
                       )
                     })}

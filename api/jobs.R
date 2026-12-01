@@ -135,6 +135,7 @@ notify_by_email <- function(ws, runId) {
   if (length(email) == 0 || is.na(email) || !nzchar(email)) return(invisible(FALSE))
   pending <- db_query("SELECT COUNT(*) AS n FROM runs WHERE ws = ? AND status IN ('queued','running')", list(ws))$n
   if (pending > 0) return(invisible(FALSE))   # one mail when the batch is done
+  if (!email_notice_allowed(email)) return(invisible(FALSE))   # at most 3 an hour and 10 a day per recipient
   base <- Sys.getenv("FLAME_PUBLIC_URL", "")
   # curl sends the message as it is: it needs its own From, To and Date headers (RFC 5322).
   body <- paste0("From: ", from, "\r\n", "To: ", email, "\r\n", "Date: ", .mail_date(), "\r\n",

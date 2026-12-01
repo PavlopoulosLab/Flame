@@ -28,6 +28,8 @@ function(req, res) {
     b <- body_of(req)
     type <- as.character(b$type %||% "")
     if (active_job_count(ws) + active_task_count(ws) >= FLAME_LIMITS$maxActiveJobs) api_abort(429, "Too many analyses are running. Please wait.")
+    if (db_query("SELECT COUNT(*) AS n FROM analyses WHERE ws = ?", list(ws))$n >= FLAME_LIMITS$maxAnalyses)
+      api_abort(409, sprintf("You can keep at most %d analyses. Delete one to add another.", FLAME_LIMITS$maxAnalyses))
     id <- switch(type,
       tf = , kinase = {
         g <- .analysis_genes(ws, b)
@@ -50,9 +52,12 @@ function(req, res) {
       modules = {
         g <- .analysis_genes(ws, b)
         if (length(g$ids) > 500) api_abort(400, "STRING networks are limited to 500 proteins.")
-        score <- suppressWarnings(as.integer(b$score %||% 700L)); if (is.na(score)) score <- 700L
+        score <- suppressWarnings(as.integer(b$score %||% 700L)[1])
+        if (is.na(score) || !score %in% c(150L, 400L, 700L, 900L)) api_abort(400, "score must be 150, 400, 700 or 900.")
+        nt <- if (identical(b$networkType, "physical")) "physical" else "functional"
         label <- paste("Network modules of", g$name)
-        submit_task(ws, type, "ppi_modules", list(ids = g$ids, taxid = g$taxid, score = score), label, b$listId, list(score = score))
+        submit_task(ws, type, "ppi_modules", list(ids = g$ids, taxid = g$taxid, score = score, networkType = nt), label, b$listId,
+                    list(score = score, networkType = nt))
       },
       robustness = {
         g <- .analysis_genes(ws, b)
@@ -75,9 +80,14 @@ function(req, res) {
         if (length(ids) < 3) api_abort(400, "Give at least 3 metabolites.")
         if (length(ids) > 3000) api_abort(400, "At most 3,000 metabolites.")
         taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L)); if (is.na(taxid)) taxid <- 9606L
+        # The same threshold rule as the enrichment runs: a value outside (0, 1] becomes 0.05.
+        thr <- suppressWarnings(as.numeric(b$threshold %||% 0.05)[1]); if (length(thr) == 0 || is.na(thr) || thr <= 0 || thr > 1) thr <- 0.05
+        # The finished analysis becomes a run, so it must fit under the runs cap (with those not yet made runs).
+        nRuns <- db_query("SELECT COUNT(*) AS n FROM runs WHERE ws = ?", list(ws))$n +
+          db_query("SELECT COUNT(*) AS n FROM analyses WHERE ws = ? AND type = 'metabolites' AND run_id IS NULL AND status IN ('running', 'complete')", list(ws))$n
+        if (nRuns >= FLAME_LIMITS$maxRuns) api_abort(409, sprintf("A workspace can hold at most %d runs. Remove some runs first.", FLAME_LIMITS$maxRuns))
         label <- paste("Metabolite pathways of", clean_name(b$name %||% "Metabolites", "list name"))
-        submit_task(ws, type, "metabolite_enrichment", list(ids = ids, taxid = taxid,
-                                                             threshold = suppressWarnings(as.numeric(b$threshold %||% 0.05))),
+        submit_task(ws, type, "metabolite_enrichment", list(ids = ids, taxid = taxid, threshold = thr),
                     label, NULL, list(name = clean_name(b$name %||% "Metabolites", "list name"), taxid = taxid))
       },
       api_abort(400, "Unknown analysis type."))

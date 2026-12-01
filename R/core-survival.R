@@ -50,7 +50,8 @@ parse_survival_table <- function(text, fileName = "", timeColumn = NULL, eventCo
   timeColumn <- as.character(timeColumn %||% "")[1]
   eventColumn <- as.character(eventColumn %||% "")[1]
   if (!nzchar(timeColumn)) timeColumn <- .guess_column(cols, c("^OS[_ .]?(months|time|days)", "PFI?[_ .]?(months|time|days)", "(months|time|days|survival|follow)"))
-  if (!nzchar(eventColumn)) eventColumn <- .guess_column(cols, c("^OS[_ .]?(status|event)", "PFI?[_ .]?(status|event)", "(status|event|dead|death|vital|censor)"))
+  # Not "censor": such a column often holds 1 = censored, the reverse of the 1 = event read here, so the user picks it.
+  if (!nzchar(eventColumn)) eventColumn <- .guess_column(cols, c("^OS[_ .]?(status|event)", "PFI?[_ .]?(status|event)", "(status|event|dead|death|vital)"))
   if (is.na(timeColumn) || !timeColumn %in% cols) stop("Choose the column with the follow-up time.")
   if (is.na(eventColumn) || !eventColumn %in% cols) stop("Choose the column that says whether the event happened.")
   time <- suppressWarnings(as.numeric(as.character(df[[timeColumn]])))
@@ -152,6 +153,7 @@ expression_survival <- function(x, clin, minEvents = 5L) {
   if (!is.null(strata) && length(unique(strata)) > 50)
     stop(sprintf("The strata column has %d different values; choose a column with at most 50 (e.g. stage or batch).", length(unique(strata))))
   nMatched <- sum(keep)
+  # medianTime: median follow-up by the reverse Kaplan-Meier method (censoring as the event); NA when not reached.
   if (nMatched == 0) stop("No sample of the clinical table matches a column of the expression table. The first column of the clinical table must hold the sample names.")
   if (length(samples) < 10) stop(sprintf("Only %d samples have a usable time and event; at least 10 are needed.", length(samples)))
   if (sum(event) < minEvents) stop(sprintf("Only %d events (e.g. deaths) among the %d samples; at least %d are needed.", sum(event), length(samples), minEvents))
@@ -172,7 +174,7 @@ expression_survival <- function(x, clin, minEvents = 5L) {
                                        lo = r(exp(fit$beta[k] - 1.959964 * fit$se[k])), hi = r(exp(fit$beta[k] + 1.959964 * fit$se[k])),
                                        p = r(fit$p[k]), q = r(q[k]))),
     samples = length(samples), events = sum(event), unmatched = length(colnames(m)) - nMatched,
-    excluded = nMatched - length(samples), medianTime = stats::median(time), strata = if (!is.null(strata)) length(unique(strata)) else 0L,
+    excluded = nMatched - length(samples), medianTime = km_fit(time, 1 - event)$median, strata = if (!is.null(strata)) length(unique(strata)) else 0L,
     tested = sum(okp), significant = sum(q <= 0.05, na.rm = TRUE),
     columns = clin$columns, timeColumn = clin$timeColumn, eventColumn = clin$eventColumn, strataColumn = clin$strataColumn,
     note = "Univariate Cox model per gene (expression standardized: hazard ratio per standard deviation), Wald test, Benjamini-Hochberg q-values."
@@ -185,7 +187,7 @@ survival_table_columns <- function(text, fileName = "") {
   cols <- names(df)[-1]
   list(columns = as.list(cols), samples = nrow(df),
        timeColumn = .guess_column(cols, c("^OS[_ .]?(months|time|days)", "PFI?[_ .]?(months|time|days)", "(months|time|days|survival|follow)")),
-       eventColumn = .guess_column(cols, c("^OS[_ .]?(status|event)", "PFI?[_ .]?(status|event)", "(status|event|dead|death|vital|censor)")))
+       eventColumn = .guess_column(cols, c("^OS[_ .]?(status|event)", "PFI?[_ .]?(status|event)", "(status|event|dead|death|vital)")))
 }
 
 # ---- Kaplan-Meier curves --------------------------------------------------------------------------
@@ -208,7 +210,9 @@ km_fit <- function(time, event) {
   lo <- s^exp(1.959964 * se); hi <- s^exp(-1.959964 * se)
   lo[!is.finite(lo) | s <= 0] <- NA; hi[!is.finite(hi) | s <= 0] <- NA
   lo[s == 1] <- 1; hi[s == 1] <- 1
-  med <- if (any(s <= 0.5)) ut[which(s <= 0.5)[1]] else NA_real_
+  # Median as survfit gives it: where the curve sits at exactly 0.5, the midpoint up to the next drop.
+  tol <- sqrt(.Machine$double.eps); i <- which(s < 0.5 + tol)[1]
+  med <- if (is.na(i)) NA_real_ else if (abs(s[i] - 0.5) < tol && any(s < s[i])) (ut[i] + ut[which(s < s[i])[1]]) / 2 else ut[i]
   list(time = ut, surv = s, lower = lo, upper = hi, nrisk = nrisk, nevent = d, ncens = cens, median = med)
 }
 

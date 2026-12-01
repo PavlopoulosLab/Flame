@@ -1,9 +1,16 @@
 import type { ReactNode } from 'react'
 import { Link, NavLink, useParams } from 'react-router-dom'
 import { API_BASE } from '../api/client'
+import { useConfig } from '../api/hooks'
 import { CopyButton } from '../components/ui'
 
 interface Topic { id: string; title: string; body: ReactNode }
+
+// The server's retention (FLAME_RETENTION_DAYS), as on the Home and Privacy pages.
+function RetentionDays() {
+  const { data: config } = useConfig()
+  return <>{config?.limits.retentionDays ?? 30}</>
+}
 
 const Example = ({ kind, children }: { kind: string; children: ReactNode }) => (
   <Link className="btn btn-secondary btn-sm" to={`/start?new=1&example=${kind}`}>{children}</Link>
@@ -52,7 +59,7 @@ const FORMATS: Format[] = [
   { id: 'survival', title: 'Clinical table (survival)', ext: '.tsv / .csv', use: 'From expression data → Survival', file: '/inputs/examples/survival_clinical/file', example: 'survival',
     columns: <>A header row; first column = sample name (as in the expression table), then a follow-up time column and an event column (1/0, TRUE/FALSE, dead/alive, 1:DECEASED…). Optional: other columns, e.g. stage, to stratify by.</>,
     sample: 'sample\tOS_MONTHS\tOS_STATUS\tSTAGE\nTCGA-2Y-A9GS-01\t23.8\t1:DECEASED\tIV\nTCGA-2Y-A9GT-01\t53.4\t1:DECEASED\tI\nTCGA-2Y-A9GU-01\t63.7\t0:LIVING\tI',
-    notes: <>Example: overall and progression-free survival and stage of 365 liver tumours (TCGA LIHC, PanCancer Atlas, via cBioPortal); its expression table holds the genes of ten Hallmark sets (<a href="/api/v1/inputs/examples/survival/file">download</a>).</> },
+    notes: <>Example: overall and progression-free survival and stage of 365 liver tumours (TCGA LIHC, PanCancer Atlas, via cBioPortal); its expression table holds the genes of ten Hallmark sets (<a href={`${API_BASE}/inputs/examples/survival/file`} download>download</a>).</> },
   { id: 'mirna', title: 'microRNA list', ext: '.txt', use: 'From microRNAs', file: '/inputs/examples/mirna/file', example: 'mirna',
     columns: <>One microRNA per line in miRBase form (<code>hsa-miR-21-5p</code>, <code>hsa-let-7a-5p</code>). A name without <code>-5p</code>/<code>-3p</code> uses both arms. Flame finds their predicted targets (miRDB v6, score &gt; 80) and lets you keep genes hit by several of your microRNAs.</>,
     sample: 'hsa-miR-21-5p\nhsa-miR-17-5p\nhsa-miR-191-5p\nhsa-miR-155-5p',
@@ -216,7 +223,7 @@ const TOPICS: Topic[] = [
             <tr><td>WebGestalt</td><td>Disease and drug databases (DisGeNET, OMIM, DrugBank, GLAD4U).</td></tr>
             <tr><td>PANTHER</td><td>PANTHER pathways and protein classes with Fisher's exact test.</td></tr>
             <tr><td>GeneCodis</td><td>Regulatory annotations (transcription factors, miRNAs) and co-annotation.</td></tr>
-            <tr><td>Reactome</td><td>Reactome's own Analysis Service (Fabregat et al. 2017; Milacic et al. 2024): the most current Reactome release, curated human pathways and inferred pathways for 15 other species, including disease pathways. Each pathway opens in the Reactome browser with your genes highlighted. Uses the whole Reactome universe (no custom background). <Example kind="reactome">Example</Example></td></tr>
+            <tr><td>Reactome</td><td>Reactome's own Analysis Service (Fabregat et al. 2017; Milacic et al. 2024): the most current Reactome release, curated human pathways and inferred pathways for 13 other species, including disease pathways. Each pathway opens in the Reactome browser with your genes highlighted. Uses the whole Reactome universe (no custom background). <Example kind="reactome">Example</Example></td></tr>
             <tr><td>clusterProfiler</td><td>Runs locally for 20 organisms, on current databases: <strong>GO</strong> with <code>enrichGO</code> / <code>gseGO</code> on the organism's Bioconductor annotation package (human, mouse, rat, zebrafish, fly, worm, yeast, cow, dog, chicken, pig, macaque, chimpanzee; MSigDB's GO for the others); <strong>KEGG</strong> with <code>enrichKEGG</code> / <code>gseKEGG</code> on the current pathways downloaded from KEGG (refreshed weekly); and every other source from the Molecular Signatures Database, H and C1–C9 (Hallmark, positional, curated incl. Reactome, WikiPathways, KEGG MEDICUS, BioCarta, PID and chemical/genetic perturbations, TF and microRNA targets, computational cancer sets, HPO, oncogenic, immunologic and vaccine-response, cell types, computational perturbations), using MSigDB's own mouse collections for mouse. Each run lists the database versions it used. The only tool that also does <Link to="/help/gsea">GSEA</Link> on ranked lists.</td></tr>
           </tbody>
         </table>
@@ -262,7 +269,7 @@ const TOPICS: Topic[] = [
           <li><strong>Bar chart</strong> — the most significant terms. <em>Colours</em>: by source (default), shaded by significance (OrRd, Viridis, Cividis or Magma, with a colour bar, as in the dot plot), or one colour of your choice.</li>
           <li><strong>Scatter</strong> — significance against coverage; terms at the top right are both significant and well covered.</li>
           <li><strong>Heatmap T×G</strong> — which genes drive which terms; genes shared by many terms appear as filled columns.</li>
-          <li><strong>Heatmap T×T</strong> — overlap between terms (shared genes ÷ all their genes). Blocks of high similarity are redundant terms describing one process.</li>
+          <li><strong>Heatmap T×T</strong> — overlap between terms (your genes found in both terms ÷ your genes found in either, Jaccard %). Blocks of high similarity are redundant terms describing one process.</li>
           <li><strong>Heatmap G×G</strong> — how many terms each pair of genes shares.</li>
           <li><strong>Networks</strong> — the same relations as graphs. For term–term and gene–gene networks raise the cut-off to keep only strong links. See <em>Network layouts and style</em> below.</li>
           <li><strong>Sankey</strong> (under <em>More views</em>) — flows from genes through terms to annotation sources. The 40 genes in most terms are shown; the rest are grouped as <em>Other genes</em>. Wide flows mark genes that drive many terms.</li>
@@ -417,7 +424,7 @@ const TOPICS: Topic[] = [
         <ol>
           <li>Add a ranked list: upload IDs with scores, or <em>Save whole table as ranked list</em> from a volcano plot. GWAS gene scores from a <Link to="/help/variants">variant analysis</Link> also work.</li>
           <li>In <strong>+ New run</strong>, switch to <em>Ranked list (GSEA)</em>. Only ranked lists and GSEA-capable tools (clusterProfiler, using fgsea) are offered.</li>
-          <li>Choose gene sets from the Molecular Signatures Database (MSigDB), grouped as on its website: <strong>H</strong> Hallmark, <strong>C1</strong> positional, <strong>C2</strong> curated (chemical and genetic perturbations, Reactome, WikiPathways, KEGG MEDICUS and KEGG legacy, BioCarta, PID), <strong>C3</strong> transcription-factor and microRNA targets, <strong>C4</strong> computational cancer sets, <strong>C5</strong> GO and HPO, <strong>C6</strong> oncogenic, <strong>C7</strong> immunologic, <strong>C8</strong> cell types and <strong>C9</strong> computational perturbations. Hallmark, GO BP, Reactome and KEGG MEDICUS are selected by default. To test <strong>your own signature</strong> (a published one, the genes of another experiment, cell-type markers), click <em>+ Paste a signature</em> under <em>Your own signatures</em> and paste its genes, or upload several as a GMT file: each becomes a separate GSEA run that is always reported, significant or not, with its enrichment plot. The background option is hidden: in GSEA the universe is the ranked list itself.</li>
+          <li>Choose gene sets from the Molecular Signatures Database (MSigDB), grouped as on its website: <strong>H</strong> Hallmark, <strong>C1</strong> positional, <strong>C2</strong> curated (chemical and genetic perturbations, Reactome, WikiPathways, current KEGG pathways (downloaded from KEGG) and KEGG MEDICUS, BioCarta, PID), <strong>C3</strong> transcription-factor and microRNA targets, <strong>C4</strong> computational cancer sets, <strong>C5</strong> GO and HPO, <strong>C6</strong> oncogenic, <strong>C7</strong> immunologic, <strong>C8</strong> cell types and <strong>C9</strong> computational perturbations. Hallmark, GO BP, Reactome and KEGG (current pathways from KEGG) are selected by default. To test <strong>your own signature</strong> (a published one, the genes of another experiment, cell-type markers), click <em>+ Paste a signature</em> under <em>Your own signatures</em> and paste its genes, or upload several as a GMT file: each becomes a separate GSEA run that is always reported, significant or not, with its enrichment plot. The background option is hidden: in GSEA the universe is the ranked list itself.</li>
         </ol>
         <h3>Reading GSEA results</h3>
         <dl className="details">
@@ -488,7 +495,7 @@ const TOPICS: Topic[] = [
     title: 'Sessions: save, load and status',
     body: (
       <>
-        <p>Your workspace link is the only key to your data — keep it to yourself unless you want to share results. A workspace is deleted after 30 days without use; every visit restarts the clock.</p>
+        <p>Your workspace link is the only key to your data — keep it to yourself unless you want to share results. A workspace is deleted after <RetentionDays /> days without use; every visit restarts the clock.</p>
         <h3>Status</h3>
         <p>The bar under the workspace link shows whether everything is in your last session file (<em>Saved</em>), whether you changed anything since (<em>Changes since last save</em>) or never saved (<em>Not saved to a file</em>), how many jobs are still running, and until when the workspace is kept. The <em>Status</em> tab of the Session dialog adds counts of lists, runs, analyses and gene sets, and the amount of stored data.</p>
         <h3>Save</h3>

@@ -267,13 +267,18 @@ export interface NetworkHandle {
 // vis-network internals used to redraw a network as SVG.
 interface VisNode { id: string; x: number; y: number; selected?: boolean; labelModule?: { size?: { left: number; top: number; width: number; height: number } }; options: { shape: string; size: number; label?: string; hidden?: boolean; borderWidth?: number;
   color: { background: string; border: string; highlight?: { border?: string } }; font: { color: string; size: number; face?: string; strokeWidth?: number; strokeColor?: string } } }
-interface VisEdge { id: string; from: VisNode; to: VisNode; selected?: boolean; options: { width: number; hidden?: boolean; color: { color?: string; highlight?: string; opacity?: number; inherit?: string | boolean } };
-  edgeType?: { via?: { x: number; y: number }; _getViaCoordinates?: () => { x?: number; y?: number } } }
+interface VisEdge { id: string; from: VisNode; to: VisNode; selected?: boolean; options: { width: number; hidden?: boolean; dashes?: boolean | number[]; color: { color?: string; highlight?: string; opacity?: number; inherit?: string | boolean } };
+  // Cubic Bézier edges return their two control points.
+  edgeType?: { via?: { x: number; y: number }; _getViaCoordinates?: () => { x?: number; y?: number } | { x: number; y: number }[] } }
 
 const LABEL_INSIDE = new Set(['box', 'circle', 'ellipse', 'database', 'text'])
+/** Height (px) of the title band drawn above a network in its exported image. */
+const TITLE_BAND = 40
+/** Size of a network's exported image at 1×: the network plus the title band when it has a title. */
+export const networkExportSize = (el: HTMLElement | null, title?: string) => ({ w: el?.clientWidth ?? 0, h: (el?.clientHeight ?? 0) + (title ? TITLE_BAND : 0) })
 
 /** Rebuild a vis-network as SVG markup from its node and edge positions. */
-function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: number, h: number, title?: string) {
+export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: number, h: number, title?: string) {
   const body = (net as unknown as { body: { nodes: Record<string, VisNode>; edges: Record<string, VisEdge>; nodeIndices: string[]; edgeIndices: string[] } }).body
   const nodes = body.nodeIndices.map((id) => body.nodes[id]).filter((n) => n && !n.options.hidden)
   const edges = body.edgeIndices.map((id) => body.edges[id]).filter((e) => e && !e.options.hidden && e.from && e.to)
@@ -297,20 +302,23 @@ function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: number, 
   const textColor = (c: string) => (o.light ? LIGHT.heading : c)
   // Title: extra room above the network, in canvas units (k = canvas units per output pixel).
   const k = Math.max(vb.w / w, vb.h / h)
-  if (title) { vb = { ...vb, y: vb.y - 40 * k, h: vb.h + 40 * k } }
+  if (title) { vb = { ...vb, y: vb.y - TITLE_BAND * k, h: vb.h + TITLE_BAND * k } }
   const out: string[] = []
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" preserveAspectRatio="xMidYMid meet" font-family="Inter, system-ui, sans-serif">`)
+  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${title ? h + TITLE_BAND : h}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" preserveAspectRatio="xMidYMid meet" font-family="Inter, system-ui, sans-serif">`)
   if (o.background) out.push(`<rect x="${vb.x - vb.w}" y="${vb.y - vb.h}" width="${vb.w * 3}" height="${vb.h * 3}" fill="${e2(o.background)}"/>`)
   if (title) out.push(`<text x="${vb.x + 12 * k}" y="${vb.y + 26 * k}" font-size="${16 * k}" font-weight="700" fill="${e2(textColor(themeColors().fg))}">${e2(title)}</text>`)
   out.push('<g fill="none" stroke-linecap="round">')
   edges.forEach((e) => {
     const c = e.options.color
     const color = e.selected && c.highlight ? c.highlight : (c.inherit && !c.color ? e.from.options.color.border : c.color) ?? '#9ca3af'
-    let via: { x?: number; y?: number } | undefined
+    let via: { x?: number; y?: number } | { x: number; y: number }[] | undefined
     try { via = e.edgeType?.via ?? e.edgeType?._getViaCoordinates?.() } catch { via = undefined }
-    const d = via && via.x !== undefined && via.y !== undefined
-      ? `M${e.from.x},${e.from.y} Q${via.x},${via.y} ${e.to.x},${e.to.y}` : `M${e.from.x},${e.from.y} L${e.to.x},${e.to.y}`
-    out.push(`<path d="${d}" stroke="${e2(color)}" stroke-width="${e.options.width ?? 1}" stroke-opacity="${c.opacity ?? 1}"/>`)
+    const d = Array.isArray(via) && via.length === 2 ? `M${e.from.x},${e.from.y} C${via[0].x},${via[0].y} ${via[1].x},${via[1].y} ${e.to.x},${e.to.y}`
+      : via && !Array.isArray(via) && via.x !== undefined && via.y !== undefined
+        ? `M${e.from.x},${e.from.y} Q${via.x},${via.y} ${e.to.x},${e.to.y}` : `M${e.from.x},${e.from.y} L${e.to.x},${e.to.y}`
+    // Dashed edges: vis draws `true` as 5 on, 5 off (canvas units, as here).
+    const dash = e.options.dashes, da = dash ? ` stroke-dasharray="${Array.isArray(dash) ? dash.join(' ') : '5 5'}"` : ''
+    out.push(`<path d="${d}" stroke="${e2(color)}" stroke-width="${e.options.width ?? 1}" stroke-opacity="${c.opacity ?? 1}"${da}/>`)
   })
   out.push('</g><g>')
   nodes.forEach((n) => {
@@ -474,7 +482,7 @@ export function NetworkGraph({
     }
     return {
       name: name ?? nameRef.current,
-      size: () => { const el = ref.current; return { w: el?.clientWidth ?? 0, h: el?.clientHeight ?? 0 } },
+      size: () => networkExportSize(ref.current, titleRef.current),
       features: { area: true, selection: !!selectRef.current },
       svg: (o) => withExportState(o, (net, el) => networkSvg(net, el, o, el.clientWidth, el.clientHeight, titleRef.current)),
       raster: (o) => withExportState(o, (net, el) => {
@@ -487,7 +495,7 @@ export function NetworkGraph({
         else net.moveTo({ position: view.position, scale: view.scale * k, animation: false })
         net.redraw()
         const out = document.createElement('canvas')
-        const tH = titleRef.current ? 40 * k : 0
+        const tH = titleRef.current ? TITLE_BAND * k : 0
         out.width = W * k; out.height = H * k + tH
         const ctx = out.getContext('2d')!
         if (o.background) { ctx.fillStyle = o.background; ctx.fillRect(0, 0, out.width, out.height) }

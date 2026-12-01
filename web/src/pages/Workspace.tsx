@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, downloadFromApi, getWorkspaceId } from '../api/client'
-import { useConfig, useDeleteList, useDeleteRun, useInvalidateWorkspace, useRenameList, useUpdateListContents, useWorkspace } from '../api/hooks'
+import { useConfig, useDeleteList, useInvalidateWorkspace, useRenameList, useUpdateListContents, useWorkspace } from '../api/hooks'
 import type { AnalyteList, Run } from '../api/types'
 import { BusyBar, CopyButton, EmptyState, ErrorNote, Modal, Note, Spinner } from '../components/ui'
 import { useUndoToast } from '../components/Undo'
@@ -34,6 +34,16 @@ export function updownOpened(p: URLSearchParams) {
   const n = new URLSearchParams(p); n.delete('updown'); n.set('tab', 'enrich'); return n
 }
 
+/** Removes a run from the workspace it was in, even if another one is open when the undo toast runs out. */
+export const deleteRunIn = (ws: string, id: string) => api(`/runs/${encodeURIComponent(id)}`, { method: 'DELETE', keepalive: true, workspace: ws })
+
+/** Tooltip of the Compare button for `n` selected finished runs. */
+export const compareHint = (n: number) => n < 2 ? 'Select two or more finished runs to compare them'
+  : n > 10 ? 'At most ten runs can be compared at a time. Untick some, or clear the selection and use Select all with the Tool and List filters.' : ''
+
+/** "+ Add list" is off when the workspace has the most lists allowed (0 means no limit). */
+export const atListLimit = (n: number, max: number) => max > 0 && n >= max
+
 export default function WorkspacePage() {
   const ws = getWorkspaceId()!
   const { data, error, isLoading } = useWorkspace(ws)
@@ -42,7 +52,9 @@ export default function WorkspacePage() {
   // The list saved last from an input dialog: confirmed on the Input tab, where the user lands again.
   const [savedList, setSavedList] = useState<AnalyteList | null>(null)
   const sessionStatus = useSessionStatus(ws, data)
-  useSaveShortcut(ws, useCallback(() => { sessionStatus.refetch() }, [sessionStatus]))
+  // Ctrl/⌘+S: a failed save is said on the page (no dialog is open).
+  const [saveErr, setSaveErr] = useState<string | null>(null)
+  useSaveShortcut(ws, useCallback(() => { setSaveErr(null); sessionStatus.refetch() }, [sessionStatus]), setSaveErr)
   const [params, setParams] = useSearchParams()
   const [selected, setSelected] = useState<string[]>([])
   const [toolFilter, setToolFilter] = useState<string>('all')
@@ -51,14 +63,17 @@ export default function WorkspacePage() {
   const invalidate = useInvalidateWorkspace()
   const exampleStarted = useRef(false)
   const [hiddenRuns, setHiddenRuns] = useState<Set<string>>(new Set())
+  // Another workspace opened in this page (e.g. a session loaded into a new one): run ids repeat across workspaces,
+  // so the hidden and ticked runs of the old one must not carry over.
+  const [pageWs, setPageWs] = useState(ws)
+  if (pageWs !== ws) { setPageWs(ws); setHiddenRuns(new Set()); setSelected([]); setSaveErr(null) }
   const undoToast = useUndoToast()
-  const delRun = useDeleteRun()
   const removeRun = (r: Run) => {
     setHiddenRuns((h) => new Set(h).add(r.id))
     setSelected((s) => s.filter((x) => x !== r.id))
     undoToast(`Removed ${r.title}.`,
       () => setHiddenRuns((h) => { const n = new Set(h); n.delete(r.id); return n }),
-      () => delRun.mutate(r.id))
+      () => deleteRunIn(ws, r.id).then(invalidate))
   }
   const [exampleNote, setExampleNote] = useState<string | null>(null)
   const [openTask, setOpenTask] = useState<string | null>(null)
@@ -269,7 +284,7 @@ export default function WorkspacePage() {
   const setSection = (t: WorkspaceSection) => setParams((p) => { const n = new URLSearchParams(p); n.set('tab', t); return n }, { replace: true })
   const addList = () => { setSection('input'); setAddPulse((n) => n + 1) }
   const maxLists = config?.limits.maxLists ?? 10
-  const listsFull = maxLists > 0 && lists.length >= maxLists
+  const listsFull = atListLimit(lists.length, maxLists)
   const loadExample = (k: string) => runExample(k).catch((e) => setExampleNote(`The example could not be loaded: ${e.message}`))
 
   return (
@@ -280,6 +295,15 @@ export default function WorkspacePage() {
         <ExamplesMenu onPick={loadExample} />
       </div>
       {exampleNote && <Note kind="success">{exampleNote}</Note>}
+      {saveErr && (
+        <div className="note note-error saved-note" role="alert">
+          <span>The session was not saved. {saveErr}</span>
+          <span className="row">
+            <button className="btn btn-secondary btn-sm" onClick={() => { setSaveErr(null); setDialog({ type: 'session', tab: 'save' }) }}>Open Save</button>
+            <button className="icon-btn" aria-label="Dismiss" onClick={() => setSaveErr(null)}>×</button>
+          </span>
+        </div>
+      )}
 
       <div className="workspace">
         <aside className="rail sec-data" aria-label="Your data">
@@ -335,7 +359,7 @@ export default function WorkspacePage() {
                 </div>
                 <div className="row">
                   <button className="btn btn-secondary" disabled={selectableRuns.length < 2 || selectableRuns.length > 10}
-                    title={selectableRuns.length < 2 ? 'Select two or more finished runs to compare them' : selectableRuns.length > 10 ? 'At most ten runs can be compared at a time: untick some, or narrow them with the Tool and List filters' : ''}
+                    title={compareHint(selectableRuns.length)}
                     onClick={() => navigate(`/w/${ws}/compare?runs=${selectableRuns.join(',')}`)}>
                     <IconLabel icon="compare">Compare{selectableRuns.length ? ` (${selectableRuns.length})` : ''}</IconLabel>
                   </button>
@@ -453,7 +477,7 @@ function ShareBanner({ ws, expires }: { ws: string; expires?: number }) {
   )
 }
 
-function ListsSection({ lists, max, onAdd, onCompare, onRunMany, onRun, onQuick }: {
+export function ListsSection({ lists, max, onAdd, onCompare, onRunMany, onRun, onQuick }: {
   lists: AnalyteList[]; max: number; onAdd: () => void; onCompare: (ids: string[]) => void; onRunMany: (ids: string[]) => void; onRun: (id: string) => void; onQuick: (a: QuickAction, id: string) => void
 }) {
   const rename = useRenameList()
@@ -496,15 +520,16 @@ function ListsSection({ lists, max, onAdd, onCompare, onRunMany, onRun, onQuick 
   const [ticked, setTicked] = useState<string[]>([])
   const tickedNow = ticked.filter((id) => lists.some((l) => l.id === id))
   const viewed = viewing ? lists.find((l) => l.id === viewing.id) : undefined
+  const full = atListLimit(lists.length, max)   // FLAME_MAX_LISTS=0 means no limit
   return (
     <section className="rail-section">
       {/* Rendered on <body>: inside the sticky rail it would sit under the rest of the page. */}
       {viewing && viewed && createPortal(<ListContentsModal key={`${viewed.id}-${viewing.edit}`} list={viewed} startEditing={viewing.edit} onRun={() => { setViewing(null); onRun(viewed.id) }} onClose={() => setViewing(null)} />, document.body)}
       <div className="rail-head">
-        <h2>Lists <span className="count">{lists.length}/{max}</span></h2>
+        <h2>Lists <span className="count">{max > 0 ? `${lists.length}/${max}` : lists.length}</span></h2>
       </div>
-      <button className="btn btn-primary btn-block" onClick={onAdd} disabled={lists.length >= max}>+ Add list</button>
-      {lists.length >= max && <p className="muted small">List limit reached. Delete a list to add another.</p>}
+      <button className="btn btn-primary btn-block" onClick={onAdd} disabled={full}>+ Add list</button>
+      {full && <p className="muted small">List limit reached. Delete a list to add another.</p>}
       <ErrorNote error={rename.error ?? del.error} />
       <ul className="plain-list">
         {lists.map((l) => (

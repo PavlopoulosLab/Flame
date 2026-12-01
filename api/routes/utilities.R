@@ -1,9 +1,15 @@
 # /api/utilities — quick actions on a list: convert IDs, find orthologs, PPI network
 
 .list_ids <- function(r) as.character(from_json(r$ids_json))
+# The STRING score: one of the values STRING offers (150, 400, 700, 900), else 400 Bad Request.
+.string_score <- function(x, default = 400L) {
+  sc <- suppressWarnings(as.integer(x %||% default)[1])
+  if (is.na(sc) || !sc %in% c(150L, 400L, 700L, 900L)) api_abort(400, "score must be 150, 400, 700 or 900.")
+  sc
+}
 # Arguments of ppi_network() for the external-service workers (which only know the flame package).
 .ppi_args <- function(r, b, extra = list())
-  c(list(ids = .list_ids(r), taxid = r$taxid, nt = b$networkType %||% "functional", ne = b$networkEdges %||% "evidence", sc = b$score %||% 400), extra)
+  c(list(ids = .list_ids(r), taxid = r$taxid, nt = b$networkType %||% "functional", ne = b$networkEdges %||% "evidence", sc = .string_score(b$score)), extra)
 
 #* Convert a list's IDs (g:Convert). Body: { listId, targetFormat, mappingMode: all|best }
 #* @post /convert

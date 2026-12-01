@@ -17,8 +17,17 @@ export function BrandLockup({ size = 30, stacked = false }: { size?: number; sta
   return <span className={`lockup${stacked ? ' lockup-stacked' : ''}`}><Logo size={size} /><Wordmark /></span>
 }
 
+/** Calls `set` whenever something else changes the page's theme (a loaded session file does). Returns the cleanup. */
+export function followTheme(root: Element, set: (theme: string) => void) {
+  const o = new MutationObserver(() => set(root.getAttribute('data-theme') ?? 'light'))
+  o.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+  return () => o.disconnect()
+}
+
 function ThemeToggle() {
   const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-theme') ?? 'light')
+  // Keep the button in step with the page, or its icon and next click are for the old theme.
+  useEffect(() => followTheme(document.documentElement, setTheme), [])
   useEffect(() => {
     if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark')
     else document.documentElement.removeAttribute('data-theme')

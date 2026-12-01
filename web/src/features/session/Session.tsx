@@ -59,6 +59,12 @@ export function checkRestored(r: { skipped?: string[] } | null | undefined) {
   if (n) throw new PartialUndo(`Undo brought back only part of the data. ${n === 1 ? '1 item was' : `${n} items were`} not restored: ${skipped.slice(0, 2).join('; ')}${n > 2 ? '; ...' : ''}`)
 }
 
+/** Undo of Clear: loads the snapshot back into the workspace it came from, even if another one is open by then. */
+export const restoreSnapshot = (ws: string, snapshot: unknown) => api<{ skipped?: string[] }>('/workspace/import', { body: snapshot, workspace: ws }).then(checkRestored)
+
+/** "3 of 10" lists, or just "3" when there is no limit (FLAME_MAX_LISTS=0). */
+export const listsOf = (n: number, max: number) => (max > 0 ? `${n} of ${max}` : String(n))
+
 /** After a failed Replace: may the import have gone through (or part way) and so replaced the snapshot's contents? */
 export function lostContents(snapshot: unknown, now: SessionStatus | null): boolean {
   const s = snapshot as SessionFile | null
@@ -172,7 +178,7 @@ export function SessionModal({ ws, summary, status, initialTab = 'status', onClo
         {tab === 'status' && <StatusPanel ws={ws} status={status} onSave={() => setTab('save')} />}
         {tab === 'save' && <SavePanel ws={ws} runs={summary?.runs ?? []} status={status} />}
         {tab === 'load' && <LoadPanel ws={ws} status={status} onDone={onClose} />}
-        {tab === 'clear' && <ClearPanel hasEmail={!!summary?.hasEmail} status={status} onClose={onClose} />}
+        {tab === 'clear' && <ClearPanel ws={ws} hasEmail={!!summary?.hasEmail} status={status} onClose={onClose} />}
       </div>
     </Modal>
   )
@@ -196,7 +202,7 @@ function StatusPanel({ ws, status, onSave }: { ws: string; status?: SessionStatu
         <dt>Created</dt><dd>{new Date(status.created * 1000).toLocaleString()}</dd>
         <dt>Last active</dt><dd>{ago(status.lastActive)}</dd>
         <dt>Kept until</dt><dd>{date(status.expires)} ({plural(daysLeft, 'day')} left; the clock restarts whenever you use the workspace)</dd>
-        <dt>Gene lists</dt><dd>{c.lists} of {c.maxLists}</dd>
+        <dt>Gene lists</dt><dd>{listsOf(c.lists, c.maxLists)}</dd>
         <dt>Enrichment runs</dt><dd>{c.runsComplete} finished{c.runsActive ? `, ${c.runsActive} running` : ''}{c.runsFailed ? `, ${c.runsFailed} failed` : ''}</dd>
         <dt>Variant analyses</dt><dd>{c.variantAnalyses}{c.variantActive ? ` (${c.variantActive} running)` : ''}</dd>
         <dt>Other analyses</dt><dd>{c.analyses ?? 0}{c.analysesActive ? ` (${c.analysesActive} running)` : ''}</dd>
@@ -393,7 +399,7 @@ function LoadPanel({ ws, status, onDone }: { ws: string; status?: SessionStatus;
   )
 }
 
-function ClearPanel({ hasEmail, status, onClose }: { hasEmail: boolean; status?: SessionStatus; onClose: () => void }) {
+function ClearPanel({ ws, hasEmail, status, onClose }: { ws: string; hasEmail: boolean; status?: SessionStatus; onClose: () => void }) {
   const { data: config } = useConfig()
   const undoToast = useUndoToast()
   const invalidate = useInvalidateWorkspace()
@@ -418,14 +424,14 @@ function ClearPanel({ hasEmail, status, onClose }: { hasEmail: boolean; status?:
         <p className="muted small">Removes every list, run, variant analysis and custom gene set. The workspace link stays valid. You can undo this for a few seconds. Undo brings back finished results only. Anything still running, and anything that failed, is lost.</p>
         <button className="btn btn-secondary" onClick={async () => {
           try {
-            const snapshot = await api<unknown>(SNAPSHOT_PATH)
+            const snapshot = await api<unknown>(SNAPSHOT_PATH, { workspace: ws })
             // The undo imports this snapshot again: if the server would refuse it, say so before clearing.
             const max = status?.maxSessionBytes ?? DEFAULT_MAX_SESSION
             const undoable = !tooBigToRestore(snapshot, max)
             if (!undoable && !confirm(`This workspace holds ${mb(jsonBytes(snapshot))} of data, more than the ${mb(max)} that can be loaded back, so clearing it cannot be undone. Save a session file first if you may need it. Clear anyway?`)) return
-            await api('/workspace/data', { method: 'DELETE' })
+            await api('/workspace/data', { method: 'DELETE', workspace: ws })
             invalidate(); onClose()
-            if (undoable) undoToast('Cleared all lists, runs, analyses and gene sets.', () => api<{ skipped?: string[] }>('/workspace/import', { body: snapshot }).then(checkRestored).finally(invalidate), undefined, 15000)
+            if (undoable) undoToast('Cleared all lists, runs, analyses and gene sets.', () => restoreSnapshot(ws, snapshot).finally(invalidate), undefined, 15000)
           } catch (e) { setErr(e) }
         }}>Clear all data</button>
       </section>
@@ -441,16 +447,21 @@ function ClearPanel({ hasEmail, status, onClose }: { hasEmail: boolean; status?:
   )
 }
 
-/** Ctrl/⌘+S saves the whole session from anywhere in the workspace. */
-export function useSaveShortcut(ws: string, onSaved: () => void) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        quickSave(ws).then(onSaved).catch(() => { /* reported by the dialog when used */ })
-      }
+/** The Ctrl/⌘+S key handler. No dialog is open, so a failed save goes to `onError` (it used to be silent). */
+export function saveShortcutKey(ws: string, onSaved: () => void, onError?: (message: string) => void) {
+  return (e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'key' | 'preventDefault'>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault()
+      return quickSave(ws).then(onSaved, (err) => onError?.(err instanceof Error && err.message ? err.message : 'Saving the session failed.'))
     }
+  }
+}
+
+/** Ctrl/⌘+S saves the whole session from anywhere in the workspace. */
+export function useSaveShortcut(ws: string, onSaved: () => void, onError?: (message: string) => void) {
+  useEffect(() => {
+    const onKey = saveShortcutKey(ws, onSaved, onError)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [ws, onSaved])
+  }, [ws, onSaved, onError])
 }

@@ -190,7 +190,7 @@ for run in requests.get(f"{BASE}/runs", headers=H).json():
     terms = requests.post(f"{BASE}/runs/{run['id']}/view", headers=H,
                           json={"view": "table", "top": "all"}).json()["terms"]
     print(run["title"], len(terms), "terms; top:", terms[0]["name"] if terms else "-")
-print("Open in the browser:", BASE.replace("/api", f"/w/{ws}"))`
+print("Open in the browser:", BASE.replace("/api/v1", f"/w/{ws}"))`
 
 const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
   { title: 'Workspace and sessions', rows: [
@@ -338,7 +338,7 @@ function ApiDocs() {
           </table>
         </section>
       ))}
-      <p className="small muted">Limits: requests up to 2 MB (session files up to 25 MB); 600 requests per minute per address; up to 8 jobs in progress per workspace; Arena3D links last one hour.</p>
+      <p className="small muted">Limits: requests up to 2 MB (session files up to 25 MB); 600 requests per minute per address; up to 20 jobs queued or running per workspace (the default; set by FLAME_MAX_ACTIVE_JOBS); Arena3D links last one hour.</p>
     </article>
   )
 }

@@ -1,0 +1,132 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// L13 and L24 (PdfAnnotate). No DOM here: React's hooks are replaced by a tiny store (effects run
+// when their dependencies change), the components are called as functions and PDF.js is a stub.
+const h = vi.hoisted(() => ({ slots: [] as unknown[], i: 0, fx: [] as (() => void)[], saved: [] as string[],
+  calls: [] as { path: string; body: any; resolve: (v: unknown) => void; reject: (e: unknown) => void }[] }))
+const PAGE = 'Insulin aside, insulin binds the insulin receptor and TP53 does not.'
+
+vi.mock('react', async (orig) => {
+  const actual = await orig<typeof import('react')>()
+  const slot = (init: () => unknown) => { const k = h.i++; if (!(k in h.slots)) h.slots[k] = init(); return k }
+  const el = { style: { setProperty: () => {} }, replaceChildren: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0 }), parentElement: null, clientWidth: 900 }
+  return {
+    ...actual,
+    useState: (init: unknown) => {
+      const k = slot(() => (typeof init === 'function' ? (init as () => unknown)() : init))
+      return [h.slots[k], (v: unknown) => { h.slots[k] = typeof v === 'function' ? (v as (c: unknown) => unknown)(h.slots[k]) : v }]
+    },
+    useRef: (init: unknown) => h.slots[slot(() => ({ current: init ?? { ...el } }))],
+    useMemo: (f: () => unknown) => { h.i++; return f() },
+    useEffect: (f: () => void, deps?: unknown[]) => {
+      const k = h.i++, prev = h.slots[k] as unknown[] | undefined
+      if (!(k in h.slots) || !deps || deps.some((d, j) => !Object.is(d, prev?.[j]))) { h.slots[k] = deps; h.fx.push(f) }
+    },
+  }
+})
+vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
+vi.mock('pdfjs-dist', () => {
+  const viewport = (scale: number) => ({ width: 600 * scale, height: 800 * scale, scale, convertToPdfPoint: (x: number, y: number) => [x, y] })
+  const page = { getViewport: ({ scale }: { scale: number }) => viewport(scale), getTextContent: async () => ({ items: [{ str: PAGE, hasEOL: false }] }),
+    render: () => ({ promise: Promise.resolve(), cancel: () => {} }) }
+  const doc = { numPages: 1, getPage: async () => page, loadingTask: { destroy: async () => {} } }
+  return { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve(doc) }), TextLayer: class { render() { return Promise.resolve() } } }
+})
+vi.mock('../../lib/pdfText', async (orig) => {
+  const actual = await orig<typeof import('../../lib/pdfText')>()
+  return { ...actual, textLayerString: () => ({ text: PAGE, nodes: [] }), locate: (_n: unknown, pos: number) => ({ node: {}, offset: pos }), annotatePdf: async () => new Uint8Array() }
+})
+vi.mock('../../api/client', () => ({
+  api: (path: string, opts: { body: any }) => new Promise((resolve, reject) => { h.calls.push({ path, body: opts.body, resolve, reject }) }),
+  saveText: (text: string) => { h.saved.push(text) },
+}))
+vi.mock('../../components/ui', () => ({ BusyBar: () => null, ErrorNote: () => null, Note: () => null, OrganismPicker: () => null }))
+vi.mock('./InputModal', () => ({ SaveList: () => null }))
+
+const { PdfAnnotate } = await import('./PdfAnnotate')
+const { Note, OrganismPicker } = await import('../../components/ui')
+const { SaveList } = await import('./InputModal')
+
+const all = (n: any, out: any[] = []): any[] => {
+  if (Array.isArray(n)) n.forEach((c) => all(c, out))
+  else if (n && typeof n === 'object' && 'props' in n) { out.push(n); all(n.props.children, out); if (n.props.popup) all(n.props.popup, out) }
+  return out
+}
+const find = (tree: any, ok: (e: any) => boolean) => all(tree).find(ok)
+const flat = (c: any): string => (Array.isArray(c) ? c.map(flat).join('') : c == null || typeof c === 'boolean' ? '' : typeof c === 'object' ? flat(c.props?.children) : String(c))
+const flush = async () => { for (let k = 0; k < 5; k++) await new Promise((r) => setTimeout(r, 0)) }
+/** One render of the page, its document and its pages, then their effects. */
+const cycle = () => {
+  h.i = 0
+  const top = PdfAnnotate({ onCreated: () => {} }) as any
+  const doc = find(top, (e) => typeof e.type === 'function' && 'rerun' in e.props)
+  let docTree: any = null; const pages: any[] = []
+  if (doc) {
+    h.i = 1000; docTree = doc.type(doc.props)
+    all(docTree).filter((e) => typeof e.type === 'function' && 'onHits' in e.props).forEach((p, m) => { h.i = 2000 + 1000 * m; pages.push(p.type(p.props)) })
+  }
+  const fx = h.fx; h.fx = []; fx.forEach((f) => f())
+  return { top, docTree, pages }
+}
+const settle = async () => { let r = cycle(); for (let k = 0; k < 8; k++) { await flush(); r = cycle() } return r }
+const ENTITIES = [
+  { name: 'insulin', kind: 'genes', id: 'ENSP_INS', url: '' },
+  { name: 'insulin', kind: 'chemicals', id: 'CID_INS', url: '' },
+  { name: 'TP53', kind: 'genes', id: 'ENSP_TP53', url: '' },
+]
+const openPdf = async () => {
+  find(cycle().top, (e) => e.type === 'input' && e.props['aria-label'] === 'PDF files').props.onChange({ target: { files: [{ name: 'paper.pdf', size: 10, type: 'application/pdf', arrayBuffer: async () => new ArrayBuffer(4) }], value: '' } })
+  await settle()
+  const c = h.calls.filter((x) => x.path === '/inputs/textmining/annotate').at(-1)!
+  c.resolve({ entities: ENTITIES })
+  return settle()
+}
+
+beforeEach(() => { h.slots = []; h.calls = []; h.fx = []; h.saved = []; h.i = 0
+  ;(globalThis as any).ResizeObserver = class { observe() {} disconnect() {} }
+  ;(globalThis as any).window = { devicePixelRatio: 1 }
+  ;(globalThis as any).document = { createRange: () => ({ setStart: () => {}, setEnd: () => {}, getClientRects: () => [{ left: 1, top: 2, width: 20, height: 10 }] }) }
+})
+
+describe('L13: a name tagged as two kinds counts under both', () => {
+  it('highlights, legend counts and the entities CSV include the second kind', async () => {
+    const { docTree, pages } = await openPdf()
+    expect(h.calls.at(-1)!.body.text).toContain('insulin')
+    const titles = all(pages).filter((e) => e.props.className === 'pdfdoc-hl').map((e) => e.props.title)
+    expect(titles.filter((t) => t === 'insulin — Chemicals')).toHaveLength(2)    // 'Insulin' (capital) is a different name
+    expect(titles.filter((t) => t === 'insulin — Genes / proteins')).toHaveLength(2)
+    expect(titles.filter((t) => t === 'TP53 — Genes / proteins')).toHaveLength(1)
+    const legend = (label: string) => flat(find(docTree, (e) => e.type === 'label' && flat(e.props.children).includes(label)).props.children)
+    expect(legend('Chemicals')).toContain('(2)')
+    expect(legend('Genes / proteins')).toContain('(3)')
+    find(docTree, (e) => e.type === 'button' && flat(e.props.children) === 'Entities (CSV)').props.onClick()
+    expect(h.saved[0]).toContain('insulin,Chemicals,CID_INS,,2,')
+    expect(h.saved[0]).toContain('insulin,Genes / proteins,ENSP_INS,,2,')
+  })
+
+  it('hiding genes keeps the chemical highlights', async () => {
+    const { docTree } = await openPdf()
+    find(docTree, (e) => e.type === 'label' && flat(e.props.children).includes('Genes / proteins')).props.children[0].props.onChange({ target: { checked: false } })
+    const titles = all((await settle()).pages).filter((e) => e.props.className === 'pdfdoc-hl').map((e) => e.props.title)
+    expect(titles).toEqual(['insulin — Chemicals', 'insulin — Chemicals'])
+  })
+})
+
+describe('L24: genes are saved under the organism used to tag them', () => {
+  it('a new organism applies after Annotate again', async () => {
+    const { top } = await openPdf()
+    expect(h.calls.at(-1)!.body.organismTaxId).toBe(9606)
+    find(top, (e) => e.type === OrganismPicker).props.onChange(10090)
+    let r = await settle()
+    expect(find(r.docTree, (e) => e.type === SaveList).props.organism).toBe(9606)
+    expect(flat(find(r.docTree, (e) => e.type === Note && flat(e.props.children).includes('Annotate again'))?.props.children)).toContain('organism used before')
+    find(r.top, (e) => e.type === 'button' && flat(e.props.children).startsWith('Annotate again')).props.onClick()
+    await settle()
+    const c = h.calls.at(-1)!
+    expect(c.body.organismTaxId).toBe(10090)
+    c.resolve({ entities: ENTITIES.map((e) => ({ ...e, id: `${e.id}_mm` })) })
+    r = await settle()
+    expect(find(r.docTree, (e) => e.type === SaveList).props.organism).toBe(10090)
+    expect(find(r.docTree, (e) => e.type === Note && flat(e.props.children).includes('Annotate again'))).toBeUndefined()
+  })
+})

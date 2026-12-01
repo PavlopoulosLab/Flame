@@ -309,9 +309,11 @@ execute_gsea_run <- function(lst, params, customSets = NULL) {
   list(
     status = "complete", resultCount = if (is.null(results)) 0L else nrow(results), results = results,
     gseaRanking = ranking,
-    parameters = c(params, list(namespace = "ENTREZGENE_ACC", paradigm = "GSEA", rankedGenes = length(geneList),
-                                scoreType = scoreType)),
-    conversionTable = ct, backgroundConversionTable = NULL, backgroundSize = NULL,
+    # modifyList replaces namespace and paradigm (c() would store them twice, and readers take the first).
+    parameters = utils::modifyList(params, list(namespace = "ENTREZGENE_ACC", paradigm = "GSEA", rankedGenes = length(geneList),
+                                                scoreType = scoreType)),
+    # The IDs this run analysed, for Run details (the list may be edited later).
+    conversionTable = ct, inputIds = as.character(unlist(lst$ids)), backgroundConversionTable = NULL, backgroundSize = NULL,
     noHitAnalytes = character(0), details = NULL, messages = unique(messages)
   )
 }

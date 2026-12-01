@@ -220,7 +220,12 @@ vep_annotate <- function(df, species = "homo_sapiens") {
         for (v in res %||% list()) {
           r <- .vep_row(v)
           k <- match(strsplit(v$input %||% "", " ")[[1]][3], idx)
-          if (!is.na(k)) r$input <- sub$input[k]
+          if (!is.na(k)) {
+            r$input <- sub$input[k]
+            # No rsID found: show the variant's own ID or position, not the internal index.
+            if (identical(r$id, idx[k])) r$id <- if (!is.na(sub$rsid[k])) sub$rsid[k] else
+              paste0(sub$chr[k], ":", sub$pos[k], if (!is.na(sub$ref[k])) paste0(":", sub$ref[k], ":", sub$alt[k]))
+          }
           rows[[length(rows) + 1]] <- r
         }
         tick()

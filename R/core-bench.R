@@ -54,7 +54,9 @@ bench_samples <- function(text, fileName = "", layout = "auto") {
   firstText <- mean(is.na(num1) & nzchar(trimws(as.character(df[[1]])))) > 0.5 || .bench_id_col(df, num1)
   layout <- if (identical(layout, "column") || identical(layout, "grouped")) layout else if (firstText) "grouped" else "column"
   if (layout == "column") {
-    g <- trimws(names(df))
+    # Columns with no numbers are dropped when analysed (bench_parse): leave them out here too, so the groups match.
+    keep <- vapply(df, function(x) any(is.finite(suppressWarnings(as.numeric(gsub(",", ".", as.character(x), fixed = TRUE))))), TRUE)
+    g <- trimws(names(df))[if (any(keep)) keep else TRUE]
     return(list(layout = layout, samples = as.list(g), guess = as.list(g), rowNames = list(), maxGroups = BENCH_MAX_GROUPS))
   }
   cols <- make.unique(names(df)[-1])
@@ -64,6 +66,10 @@ bench_samples <- function(text, fileName = "", layout = "auto") {
     byLetter <- trimws(sub("[ _.-]+[A-Za-z]$", "", substr(cols, 1, 100)))
     guess <- if (usable(byLetter)) byLetter else rep("", length(cols))
   }
+  # Group names are cut to 60 characters when analysed (.bench_user_groups): guess them the same, kept distinct.
+  u <- unique(guess); cu <- trimws(substr(u, 1, 60)); dup <- cu %in% cu[duplicated(cu)]
+  if (any(dup)) cu[dup] <- make.unique(trimws(substr(u[dup], 1, 54)), sep = " ")
+  guess <- cu[match(guess, u)]
   list(layout = layout, samples = as.list(cols), guess = as.list(guess),
        rowNames = as.list(make.unique(trimws(as.character(df[[1]])))), maxGroups = BENCH_MAX_GROUPS)
 }
@@ -226,6 +232,7 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
   dropNote <- attr(d, "note")
   groups <- p$groups
   ctrl <- as.character(control %||% "")[1]
+  if (length(sampleGroups) && !is.na(ctrl)) ctrl <- substr(trimws(ctrl), 1, 60)     # as the group names (.bench_user_groups)
   if (!ctrl %in% groups) ctrl <- .bench_default_control(groups)
   groups <- c(ctrl, setdiff(groups, ctrl))
   paired <- isTRUE(paired); nonpar <- isTRUE(nonparametric); allPairs <- isTRUE(allPairs)
@@ -326,8 +333,19 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
   }
   if (length(dropNote)) warn <- c(warn, dropNote)
   if (ratioOnLog) warn <- c(warn, "The values are on a log2 scale already, so the ratio paired t test is the paired t test on them: that test was used.")
-  if (ch$test %in% c("mann_whitney", "wilcoxon", "ks", "kruskal", "friedman", "one_sample_wilcoxon") && any(unlist(lapply(res, function(r) vapply(r$summary, `[[`, 0, "n"))) <= 3))
-    warn <- c(warn, "With 3 values per group a non-parametric test cannot reach p < 0.05 (the smallest possible two-sided p is 0.10); the t-test or ANOVA is more useful here.")
+  # Exact rank tests have a smallest possible p: 2 / choose(n1 + n2, n1) for two groups, 2 / 2^n for signed ranks.
+  # One-sample tests: only the groups tested (a group with no variation is left out).
+  # Signed ranks: only complete pairs are tested, so count those (a replicate missing in one group drops the pair).
+  nsOf <- lapply(res, function(r) { n <- vapply(r$summary, `[[`, 0, "n")
+    if (ch$test == "wilcoxon") return(length(Reduce(intersect, split(vapply(r$values, function(v) as.character(v$pair), ""), factor(vapply(r$values, function(v) as.character(v$group), ""), levels = groups)))))
+    if (ch$test == "one_sample_wilcoxon") n[vapply(r$summary, `[[`, "", "group") %in% vapply(r$comparisons %||% list(), `[[`, "", "a")] else n })
+  floorP <- if (ch$test %in% c("mann_whitney", "ks")) max(vapply(nsOf, function(n) if (length(n) == 2 && all(n > 0)) 2 / choose(sum(n), n[1]) else 0, 0), 0)
+            else if (ch$test %in% c("wilcoxon", "one_sample_wilcoxon")) max(vapply(nsOf, function(n) if (length(n) && all(n > 0)) 2^(1 - min(n)) else 0, 0), 0) else 0
+  if (floorP > 0.05)
+    warn <- c(warn, sprintf("With so few values the %s cannot reach p < 0.05. The smallest possible two-sided p is %s. The t test is more useful here.",
+                            c(BENCH_TESTS$two, BENCH_TESTS$value)[[ch$test]], signif(min(floorP, 1), 2)))
+  if (ch$test %in% c("kruskal", "friedman") && any(unlist(nsOf) <= 3))
+    warn <- c(warn, sprintf("With 3 or fewer values per group the %s p-value comes from a large-sample approximation and may be inaccurate. An ANOVA is more useful here.", BENCH_TESTS$many[[ch$test]]))
   if (!is.null(two) && !logScale && length(targets) > 1)
     warn <- c(warn, "A two-way ANOVA pools the error of all rows: rows measured on different scales (e.g. different cytokines) are better compared on a log scale or one row at a time.")
   list(layout = p$layout, helper = helper, groups = as.list(groups), control = ctrl, paired = paired, nonparametric = nonpar, allPairs = allPairs,

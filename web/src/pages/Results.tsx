@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, getWorkspaceId, saveText } from '../api/client'
@@ -31,12 +31,12 @@ const LAYOUT_LABELS: Record<string, string> = {
   star: 'Star', circle: 'Circle', grid: 'Grid', random: 'Random', hierarchical: 'Hierarchical (igraph tree)',
 }
 
-const VIEW_HELP: Record<string, string> = {
+export const VIEW_HELP: Record<string, string> = {
   dotplot: 'Each dot is a term: position = gene ratio (or the chosen metric), size = number of your genes in the term, colour = significance.',
   barchart: 'Most significant terms, coloured by annotation source.',
   scatter: 'Significance (x) against the share of the term covered by your genes (y).',
   'heatmap-tg': 'Which of your genes belong to which terms.',
-  'heatmap-tt': 'How much terms overlap: shared genes / all genes of the two terms.',
+  'heatmap-tt': 'How much terms overlap: your genes found in both terms ÷ your genes found in either (Jaccard %).',
   'heatmap-gg': 'How many of the shown terms each pair of genes shares.',
   'network-tg': 'Terms connected to the genes they contain.',
   'network-tt': 'Terms connected when they share genes (edge = similarity %).',
@@ -61,6 +61,77 @@ const EXTRA_TABS = [
 ]
 
 const EMPTY_SELECTION = new Set<string>()
+
+/** The server view a tab draws from. */
+const apiViewOf = (v: string) => EXTRA_TABS.find((t) => t.tabId === v)?.from ?? v
+/** Placeholder while a view loads: the last data, but only when it came from the same server view.
+ *  Another view's data has no network or cells, so it would be drawn as "no edges" or an empty heatmap. */
+export const keepSameView = (view: string) => <T,>(prev: T | undefined, prevQuery?: { queryKey: readonly unknown[] }) =>
+  (prevQuery && apiViewOf(String(prevQuery.queryKey[3])) === apiViewOf(view) ? prev : undefined)
+
+/** "all N" or "top X of N" terms of one plot. N counts the representative terms when redundancy is reduced. */
+export function poolCaption(d: ViewData) {
+  const pool = d.reduction?.after ?? d.filteredCount, rep = d.reduction ? ' representative' : ''
+  return d.shownCount === pool ? `all ${pool}${rep}` : `top ${d.shownCount} of ${pool}${rep}`
+}
+
+/** The toolbar's Image export. Not offered when the figure is several panels: each panel has its own Image button. */
+export const offersImage = (view: string, splitOn: boolean, upDownPanels: boolean) =>
+  view !== 'table' && view !== 'themes' && view !== 'gsea-plot' && !splitOn && !upDownPanels
+
+const BASE_COLUMNS = ['source', 'id', 'name', 'pvalue', 'intersection', 'coverage', 'genes']
+/** View settings and table columns with the run's defaults: GSEA runs plot and list NES unless the user chose otherwise.
+ *  The defaults are not kept in the state, so they never become an undo step. */
+export function runDefaults(s: ViewSettings, cols: string[] | null, gsea: boolean) {
+  return {
+    settings: { ...s, xAxis: s.xAxis ?? (gsea ? 'nes' : 'geneRatio'), ...(gsea && !s.barMetric ? { barMetric: 'nes' } : {}) } as ViewSettings,
+    columns: cols ?? (gsea ? [...BASE_COLUMNS.slice(0, 4), 'nes', ...BASE_COLUMNS.slice(4)] : BASE_COLUMNS),
+  }
+}
+
+/** Terms of the up & down figure. With `full` (every filtered term of each list), as one figure: a term of both
+ *  lists moves to the shared section, once per direction. Without it, as two panels: each list's top terms. */
+export function upDownTerms(top: Record<'up' | 'down', Term[]>, full: Record<'up' | 'down', Term[]> | null) {
+  if (!full) return { terms: (['up', 'down'] as const).flatMap((d) => top[d].map((t) => ({ ...t, direction: d }))), shared: [] as string[] }
+  const fullIdx = { up: new Map(full.up.map((t) => [t.id, t])), down: new Map(full.down.map((t) => [t.id, t])) }
+  const topIds = new Set([...top.up, ...top.down].map((t) => t.id))
+  const shared = [...topIds].filter((id) => fullIdx.up.has(id) && fullIdx.down.has(id))
+  const sharedSet = new Set(shared)
+  const only = (d: 'up' | 'down') => top[d].filter((t) => !sharedSet.has(t.id)).map((t) => ({ ...t, direction: d, section: d }))
+  return { terms: [...only('up'), ...only('down'),
+    ...shared.flatMap((id) => (['up', 'down'] as const).map((d) => ({ ...fullIdx[d].get(id)!, direction: d, section: 'shared' as const })))], shared }
+}
+
+/** The terms a view draws, for the "Shown terms" exports: each source's own top N when plotted one per source,
+ *  both directions on an up & down page, otherwise the view's terms. */
+export async function shownTermsFor(main: Term[], split: string[] | null, perSource: (src: string) => Promise<ViewData>, upDown: Term[] | null) {
+  if (split) return (await Promise.all(split.map(perSource))).flatMap((d) => d.terms)
+  return upDown ?? main
+}
+
+/** One source's own plot in split mode. Shared by the plot and the "Shown terms" exports, so both use one cache entry. */
+export const sourceViewQuery = (runId: string, apiView: string, view: string, filters: ResultFilters, src: string, top: number | 'all', sortBy: string,
+  settings: Record<string, unknown>, viewSettings: Record<string, unknown> | null) => {
+  const f = { ...filters, sources: [src] }
+  return {
+    queryKey: ['view', getWorkspaceId(), runId, view, f, top, sortBy, viewSettings],
+    queryFn: () => api<ViewData>(`/runs/${encodeURIComponent(runId)}/view`, { body: { view: apiView, filters: f, top, sortBy, settings } }),
+  }
+}
+
+/** The focused gene, if a selected term still has it. A focus left over from an earlier selection is ignored. */
+export const activeFocus = (focus: string | null, terms: Term[]) =>
+  focus && terms.some((t) => splitGenes(t.genes).some((g) => g.toUpperCase() === focus.toUpperCase())) ? focus : null
+
+/** Opens an HTML table in a new tab to print or save as PDF. Saves it as a file when pop-ups are blocked.
+ *  No 'noopener': with it window.open always returns null, so the file was saved on every click. */
+export function printHtml(html: string, fileName: string) {
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
+  const w = window.open(url, '_blank')
+  if (!w) saveText(html, fileName, 'text/html')
+  else { w.opener = null; w.addEventListener('load', () => w.print()) }
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
 
 const SORTS = [
   { value: '-log10Pvalue', label: 'Significance' },
@@ -143,21 +214,18 @@ function SourcePlot({ src, runId, apiView, view, filters, top, sortBy, settings,
   /** This panel's network handle (the toolbar's network actions reach every panel through it). */
   networkRef: { current: NetworkHandle | null }
 }) {
-  const ws = getWorkspaceId()!
   const plotRef = useRef<PlotHandle | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
-  const f = { ...filters, sources: [src] }
   const q = useQuery({
-    queryKey: ['view', ws, runId, view, f, top, sortBy, viewSettings],
-    queryFn: () => api<ViewData>(`/runs/${encodeURIComponent(runId)}/view`, { body: { view: apiView, filters: f, top, sortBy, settings } }),
-    placeholderData: keepPreviousData,
+    ...sourceViewQuery(runId, apiView, view, filters, src, top, sortBy, settings, viewSettings),
+    placeholderData: keepSameView(view),
   })
   if (q.error) return <ErrorNote error={q.error} />
   if (!q.data) return <Spinner label={`Loading ${src}`} />
   if (!q.data.shownCount) return null
   return (
     <section className="chart-card source-plot">
-      <p className="muted small">{src}: {q.data.shownCount === q.data.filteredCount ? `all ${q.data.filteredCount}` : `top ${q.data.shownCount} of ${q.data.filteredCount}`} terms. Use “Image” on the plot to save this source as its own figure.</p>
+      <p className="muted small">{src}: {poolCaption(q.data)} terms. Use “Image” on the plot to save this source as its own figure.</p>
       <PlotView view={view} svgRef={svgRef} props={{ ...base, data: q.data, plotRef, networkRef, title: src, exportName: `${base.exportName}_${slug(src)}` }} />
     </section>
   )
@@ -202,19 +270,17 @@ function ResultsPageBody() {
   const [top, setTop] = useState<number | 'all'>(20)
   // The ranking is remembered per view, so the dotplot and barchart keep their own defaults.
   const [sortByView, setSortByView] = useState<Record<string, string>>({})
-  const [settings, setSettings] = useState<ViewSettings>({ labels: 'name', xAxis: 'geneRatio', palette: 'OrRd', layout: 'force', similarityCutoff: 10, minShared: 3 })
-  const [columns, setColumns] = useState<string[]>(['source', 'id', 'name', 'pvalue', 'intersection', 'coverage', 'genes'])
+  // The user's settings and columns; the run's defaults (NES for GSEA) are added by runDefaults.
+  const [userSettings, setSettings] = useState<ViewSettings>({ labels: 'name', palette: 'OrRd', layout: 'force', similarityCutoff: 10, minShared: 3 })
+  const [userColumns, setColumns] = useState<string[] | null>(null)
+  const { settings, columns } = useMemo(() => runDefaults(userSettings, userColumns, run?.paradigm === 'GSEA'), [userSettings, userColumns, run?.paradigm])
   // Plots: all annotation sources in one plot, or one standalone plot per source.
   const [splitSources, setSplitSources] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   // Drawn selection; empty while an image is exported without highlighting.
   const shownSelection = usePlainSelection(selected, EMPTY_SELECTION)
   useEffect(() => {
-    if (run?.paradigm === 'GSEA') {
-      setSettings((st) => ({ ...st, xAxis: 'nes', barMetric: 'nes' }))
-      setVisible((v) => (v.includes('gsea-plot') ? v : [...v, 'gsea-plot']))
-      setColumns((c) => (c.includes('nes') ? c : [...c.slice(0, 4), 'nes', ...c.slice(4)]))
-    }
+    if (run?.paradigm === 'GSEA') setVisible((v) => (v.includes('gsea-plot') ? v : [...v, 'gsea-plot']))
   }, [run?.paradigm])
   const isGseaRun = run?.paradigm === 'GSEA'
   // GSEA: the table keeps its own ranking (most significant first) while the dot plot ranks by |NES|.
@@ -237,21 +303,22 @@ function ResultsPageBody() {
   const svgRef = useRef<SVGSVGElement | null>(null)
   // Undo/redo covers filters, ranking, view settings, table columns and the selection.
   const history = useHistory(
-    { filters, top, sortByView, settings, columns, splitSources, selected: [...selected].sort() },
+    { filters, top, sortByView, settings: userSettings, columns: userColumns, splitSources, selected: [...selected].sort() },
     (snap) => {
       setFilters(snap.filters); setTop(snap.top); setSortByView(snap.sortByView); setSplitSources(snap.splitSources)
       setSettings(snap.settings); setColumns(snap.columns); setSelected(new Set(snap.selected))
     },
   )
   const netStyle = useNetworkStyle('results')
+  const queryClient = useQueryClient()
   const debouncedFilters = useDebounced(filters)
   const viewSettings = { layout: settings.layout, similarityCutoff: settings.similarityCutoff, minShared: settings.minShared }
 
   const q = useQuery({
     queryKey: ['view', ws, runId, view, debouncedFilters, top, sortBy, view.startsWith('network') ? viewSettings : null],
-    queryFn: () => api<ViewData>(`/runs/${encodeURIComponent(runId)}/view`, { body: { view: EXTRA_TABS.find((t) => t.tabId === view)?.from ?? view, filters: debouncedFilters, top, sortBy, settings: viewSettings } }),
+    queryFn: () => api<ViewData>(`/runs/${encodeURIComponent(runId)}/view`, { body: { view: apiViewOf(view), filters: debouncedFilters, top, sortBy, settings: viewSettings } }),
     enabled: run?.status === 'complete',
-    placeholderData: keepPreviousData,
+    placeholderData: keepSameView(view),
   })
   // Up/down pair: this run's list was saved with a partner list (the other direction) from one volcano table or one ranked list.
   // The partner run is the latest finished run on that list with the same tool, annotation sources, threshold and background.
@@ -336,6 +403,23 @@ function ResultsPageBody() {
     if (!r) { r = { current: null }; panelNetRefs.current.set(src, r) }
     return r
   }
+  // "Shown terms" exports: the terms drawn, with a Direction column on an up & down page.
+  const upDownShown = () => {
+    if (!directional || !pair || !q.data || !partnerQ.data) return null
+    const mine = pair.dir === 'up'
+    const top = { up: (mine ? q.data : partnerQ.data).terms, down: (mine ? partnerQ.data : q.data).terms }
+    const full = dirMode === 'combined' && ownFull.data && partnerFull.data
+      ? { up: (mine ? ownFull.data : partnerFull.data).terms, down: (mine ? partnerFull.data : ownFull.data).terms } : null
+    return upDownTerms(top, full).terms
+  }
+  const shownTerms = () => shownTermsFor(q.data?.terms ?? [], splitOn ? splitList : null,
+    (src) => queryClient.ensureQueryData(sourceViewQuery(runId, apiViewOf(view), view, debouncedFilters, src, top, sortBy, viewSettings, isNetwork ? viewSettings : null)),
+    upDownShown())
+  const saveShown = (kind: 'xlsx' | 'csv') => shownTerms().then((terms) => {
+    const dirs = terms.some((t) => t.direction)
+    if (kind === 'xlsx') saveXlsx(sheetsByCategory(termSheetRows(terms).map((r, i) => (dirs ? { Direction: terms[i].direction ?? '', ...r } : r)), 'Source', 'All terms'), `${baseName}_${view}.xlsx`)
+    else saveText(toCsv(exportRows(terms), [...(dirs ? [{ key: 'direction', label: 'Direction' }] : []), ...exportCols]), `${baseName}_${view}.csv`, 'text/csv')
+  })
   if (splitOn && isNetwork) {
     const each = () => splitList.map((src) => panelNetRefs.current.get(src)?.current).filter((h): h is NetworkHandle => !!h)
     networkRef.current = {
@@ -363,16 +447,16 @@ function ResultsPageBody() {
                 {view !== 'table' && <PaletteSelect />}
                 <UndoRedoButtons h={history} />
                 <ExportMenu items={[
-                  ...(view !== 'table' && view !== 'themes' && view !== 'gsea-plot' && !splitOn ? [{ label: 'Image (PNG, SVG, PDF, JPEG, WebP)…', run: () => {
+                  ...(offersImage(view, splitOn, directional && dirMode === 'panels') ? [{ label: 'Image (PNG, SVG, PDF, JPEG, WebP)…', run: () => {
                     const name = `${baseName}_${view}`
                     if (isNetwork) networkRef.current?.exportImage(name)
                     else if (isSvg) { const src = svgSource(svgRef.current, name); if (src) openImageExport(src) }
                     else plotRef.current?.exportImage(name)
                   } }] : []),
-                  { label: 'Shown terms (Excel)', run: () => saveXlsx(sheetsByCategory(termSheetRows(q.data?.terms ?? []), 'Source', 'All terms'), `${baseName}_${view}.xlsx`) },
+                  { label: 'Shown terms (Excel)', run: () => saveShown('xlsx') },
                   { label: 'All filtered terms (Excel, one sheet per source)', run: () => api<ViewData>(`/runs/${runId}/view`, { body: { view: 'table', filters, top: 'all', sortBy } })
                       .then((d) => saveXlsx(sheetsByCategory(termSheetRows(d.terms), 'Source', 'All terms'), `${baseName}_all.xlsx`)) },
-                  { label: 'Shown terms (CSV)', run: () => saveText(toCsv(exportRows(q.data?.terms ?? []), exportCols), `${baseName}_${view}.csv`, 'text/csv') },
+                  { label: 'Shown terms (CSV)', run: () => saveShown('csv') },
                   { label: 'All filtered terms (CSV)', run: () => api<ViewData>(`/runs/${runId}/view`, { body: { view: 'table', filters, top: 'all', sortBy } })
                       .then((d) => saveText(toCsv(exportRows(d.terms), exportCols), `${baseName}_all.csv`, 'text/csv')) },
                 ]} />
@@ -643,7 +727,7 @@ function ResultsPageBody() {
                     {(['up', 'down'] as const).map((d) => (
                       <section key={d} className="chart-card source-plot">
                         <p className="muted small"><span className={`dir-badge dir-${d}`}>{d === 'up' ? '▲ up' : '▼ down'}</span> {byDir[d].name}: {byDir[d].data.shownCount
-                          ? (byDir[d].data.shownCount === byDir[d].data.filteredCount ? `all ${byDir[d].data.filteredCount}` : `top ${byDir[d].data.shownCount} of ${byDir[d].data.filteredCount}`) + ' terms'
+                          ? poolCaption(byDir[d].data) + ' terms'
                           : 'no terms match the current filters'}{d === 'up' ? cutText : ''}</p>
                         {byDir[d].data.shownCount > 0 && <View {...props} data={byDir[d].data} plotRef={d === pair!.dir ? plotRef : { current: null }}
                           title={`${d === 'up' ? 'Up' : 'Down'}-regulated · ${byDir[d].name}`} exportName={`${baseName}_${view}_${d}`} />}
@@ -655,14 +739,9 @@ function ResultsPageBody() {
                 // other list's results too) moves to the shared section, drawn for both directions.
                 if (!ownFull.data || !partnerFull.data) return <Spinner label="Finding terms enriched in both lists" />
                 const full = { [pair!.dir]: ownFull.data, [pair!.dir === 'up' ? 'down' : 'up']: partnerFull.data } as Record<'up' | 'down', ViewData>
-                const fullIdx = { up: new Map(full.up.terms.map((t) => [t.id, t])), down: new Map(full.down.terms.map((t) => [t.id, t])) }
-                const topIds = new Set([...byDir.up.data.terms, ...byDir.down.data.terms].map((t) => t.id))
-                const shared = [...topIds].filter((id) => fullIdx.up.has(id) && fullIdx.down.has(id))
-                const sharedSet = new Set(shared)
-                const only = (d: 'up' | 'down') => byDir[d].data.terms.filter((t) => !sharedSet.has(t.id)).map((t) => ({ ...t, direction: d, section: d }))
+                const { terms: mergedTerms, shared } = upDownTerms({ up: byDir.up.data.terms, down: byDir.down.data.terms }, { up: full.up.terms, down: full.down.terms })
                 const merged: ViewData = { ...q.data,
-                  terms: [...only('up'), ...only('down'),
-                    ...shared.flatMap((id) => (['up', 'down'] as const).map((d) => ({ ...fullIdx[d].get(id)!, direction: d, section: 'shared' as const })))],
+                  terms: mergedTerms,
                   shownCount: byDir.up.data.shownCount + byDir.down.data.shownCount,
                   availableSources: [...new Set([...byDir.up.data.availableSources, ...byDir.down.data.availableSources])] }
                 if (!merged.terms.length) return <Note kind="warning">No terms match the current filters in either direction.</Note>
@@ -720,6 +799,10 @@ function ColumnPicker({ columns, setColumns }: { columns: string[]; setColumns: 
     </div>
   )
 }
+
+/** The site a term link opens. MSigDB links (e.g. clusterProfiler TF and miRNA sets) name MSigDB, whatever the source. */
+export const termLinkProvider = (link: string | null, source: string, providers?: Record<string, string>) =>
+  /^https?:\/\/(www\.)?gsea-msigdb\.org\//.test(link ?? '') ? 'MSigDB' : providers?.[source] ?? 'source database'
 
 export function ExportMenu({ items, label = 'Export' }: { items: { label: string; run: () => void }[]; label?: string }) {
   const [open, setOpen] = useState(false)
@@ -888,7 +971,9 @@ function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onCle
   allTerms: Term[]; listName: string; runId: string; partnerRunId?: string; onSelect: (ids: string[], additive: boolean) => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
-  const [focus, setFocus] = useState<string | null>(null)
+  const [chosenFocus, setFocus] = useState<string | null>(null)
+  // A focused gene that no selected term has (e.g. after Clear) would fade every term with no way back.
+  const focus = activeFocus(chosenFocus, terms)
   const hasFocus = (t: Term) => !!focus && splitGenes(t.genes).some((g) => g.toUpperCase() === focus.toUpperCase())
   // Up & down page: a term of both lists is listed once per direction.
   const dirs = terms.some((t) => t.direction)
@@ -900,7 +985,7 @@ function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onCle
     <aside className="selection" aria-label="Selected terms">
       <div className="row between">
         <h2>Selected <span className="count">{terms.length}</span></h2>
-        {terms.length > 0 && <button className="btn btn-ghost btn-sm" onClick={onClear}>Clear</button>}
+        {terms.length > 0 && <button className="btn btn-ghost btn-sm" onClick={() => { setFocus(null); onClear() }}>Clear</button>}
       </div>
       {terms.length > 0 && (
         <div className="row wrap sel-copy">
@@ -928,7 +1013,7 @@ function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onCle
                 <div>{t.intersection} of {formatNum(t.termSize)} genes</div>
                 <div className="gene-chips">{splitGenes(t.genes).slice(0, 40).map((g) => <span key={g} className="gene"><LinkMenu label={g} links={geneLinks(g, taxid)} /></span>)}
                   {splitGenes(t.genes).length > 40 && <span className="muted small">+{splitGenes(t.genes).length - 40} more (copy to get all)</span>}</div>
-                {isHttpUrl(t.link) && <a href={t.link} target="_blank" rel="noopener noreferrer">Open in {config?.linkProviders[t.source] ?? 'source database'} ↗</a>}
+                {isHttpUrl(t.link) && <a href={t.link} target="_blank" rel="noopener noreferrer">Open in {termLinkProvider(t.link, t.source, config?.linkProviders)} ↗</a>}
                 <PathwayLinks runId={runOf(t)} termId={t.id} />
               </div>
             )}
@@ -943,12 +1028,7 @@ function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onCle
           <button className="btn btn-ghost btn-sm" onClick={() => saveXlsx(sheetsByCategory(sheetRows, 'Source', 'Selected terms'), `${baseName}_selection.xlsx`)}>Excel</button>
           <button className="btn btn-ghost btn-sm" onClick={() => saveText(toCsv(rows, cols), `${baseName}_selection.csv`, 'text/csv')}>CSV</button>
           <button className="btn btn-ghost btn-sm" onClick={() => saveText(toHtmlTable('Selected terms', rows, cols), `${baseName}_selection.html`, 'text/html')}>HTML</button>
-          <button className="btn btn-ghost btn-sm" onClick={() => {
-            const url = URL.createObjectURL(new Blob([toHtmlTable('Selected terms', rows, cols)], { type: 'text/html' }))
-            const w = window.open(url, '_blank', 'noopener')
-            if (!w) saveText(toHtmlTable('Selected terms', rows, cols), `${baseName}_selection.html`, 'text/html')
-            setTimeout(() => URL.revokeObjectURL(url), 60_000)
-          }}>Print / PDF</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => printHtml(toHtmlTable('Selected terms', rows, cols), `${baseName}_selection.html`)}>Print / PDF</button>
         </div>
       )}
     </aside>

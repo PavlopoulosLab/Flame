@@ -37,7 +37,7 @@ export function GseaPlots({ runId, terms, chosen, exportName }: { runId: string;
         {chosen.length ? `Enrichment plots of the ${shown.length} selected term${shown.length > 1 ? 's' : ''}` : `Enrichment plots of the first ${shown.length} terms shown in the table; select terms (table, dot plot…) to plot those instead`}
         {chosen.length > 12 || (!chosen.length && terms.length > 12) ? ' (at most 12 at once)' : ''}. Each plot is a standalone figure: use “Image” on it to save it.
       </p>
-      {q.data.terms.map((t) => <GseaPlot key={t.id} term={t} data={q.data!} exportName={`${exportName}_${slug(t.name).slice(0, 40)}`} />)}
+      {q.data.terms.map((t) => <GseaPlot key={t.id} term={t} data={q.data!} exportName={`${exportName}_${slug(t.name).slice(0, 40)}_${slug(t.id)}`} />)}
     </div>
   )
 }
@@ -104,7 +104,7 @@ function GseaPlot({ term, data, exportName }: { term: GseaPlotTerm; data: GseaPl
     <section className="chart-card">
       <Plot data={traces} layout={layout} height={520} title={term.source && term.source !== term.name ? `${term.name} (${term.source})` : term.name} exportName={exportName} colorKey="flame_gsea_plot" tools={false} />
       <details>
-        <summary className="small">Leading-edge genes ({term.leadingEdge.length}): the genes before the peak that drive the enrichment</summary>
+        <summary className="small">Leading-edge genes ({term.leadingEdge.length}): the genes {up ? 'before' : 'after'} the peak that drive the enrichment</summary>
         <p className="mono small">{term.leadingEdge.join(', ')}</p>
         <CopyButton text={term.leadingEdge.join('\n')} label="Copy genes" />
       </details>

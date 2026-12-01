@@ -21,6 +21,10 @@ Invisible exit status of the server process.
 Starts the Flame server: the REST API and, when built (\code{npm run build} in
 \code{web/}), the web application on the same port.
 }
+\details{
+The server runs from a Flame source folder (the one that holds \code{api/run.R}).
+Run it from inside that folder, or set the \code{FLAME_ROOT} environment variable to it.
+}
 \examples{
 \dontrun{
 run_flame()

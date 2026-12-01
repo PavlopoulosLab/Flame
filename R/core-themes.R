@@ -34,13 +34,24 @@ term_keywords <- function(names, weights, max = 60L) {
   lapply(names(score), function(w) list(word = w, weight = round(unname(score[[w]]), 3)))
 }
 
+#' Louvain with a fixed seed: it visits nodes in random order, so without one the same terms
+#' give different themes on each call. The caller's random state is put back afterwards.
+.louvain_seeded <- function(g, seed = 1L) {
+  had <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  old <- if (had) get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  on.exit(if (had) assign(".Random.seed", old, envir = globalenv()) else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()))
+  set.seed(seed)
+  igraph::cluster_louvain(g, weights = igraph::E(g)$weight)
+}
+
 #' Group terms into themes.
 #' terms: data.frame with id, name, source, pvalue, genes (comma-separated); optional runs (list column).
 term_themes <- function(terms, cutoff = 0.35, maxTerms = 800L) {
   terms <- terms[order(terms$pvalue), , drop = FALSE]
+  total <- nrow(terms)  # before the cap, so the UI can say when only the top terms are used
   terms <- utils::head(terms, maxTerms)
   n <- nrow(terms)
-  if (!n) return(list(themes = list(), words = list(), termCount = 0L))
+  if (!n) return(list(themes = list(), words = list(), termCount = 0L, totalTerms = 0L))
   gl <- lapply(terms$genes, function(g) unique(trimws(unlist(strsplit(g %||% "", ",")))))
   w <- -log10(pmax(terms$pvalue, 1e-300))
   # Pairwise Jaccard similarity via a sparse term x gene incidence matrix.
@@ -54,7 +65,7 @@ term_themes <- function(terms, cutoff = 0.35, maxTerms = 800L) {
   edges <- which(jac >= cutoff & upper.tri(jac), arr.ind = TRUE)
   g <- igraph::make_empty_graph(n, directed = FALSE)
   if (nrow(edges)) g <- igraph::add_edges(g, as.vector(t(edges)), weight = jac[edges])
-  memb <- if (igraph::ecount(g)) as.integer(igraph::membership(igraph::cluster_louvain(g, weights = igraph::E(g)$weight))) else seq_len(n)
+  memb <- if (igraph::ecount(g)) as.integer(igraph::membership(.louvain_seeded(g))) else seq_len(n)
   groups <- split(seq_len(n), memb)
   groups <- groups[order(vapply(groups, function(ix) min(terms$pvalue[ix]), 0))]
   themes <- lapply(seq_along(groups), function(k) {
@@ -74,7 +85,7 @@ term_themes <- function(terms, cutoff = 0.35, maxTerms = 800L) {
     }
     th
   })
-  list(themes = themes, words = term_keywords(terms$name, w, 80L), termCount = n, cutoff = cutoff,
+  list(themes = themes, words = term_keywords(terms$name, w, 80L), termCount = n, totalTerms = total, cutoff = cutoff,
        method = "Terms linked when they share genes (Jaccard >= cutoff), grouped by Louvain community detection.")
 }
 

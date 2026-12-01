@@ -64,7 +64,7 @@ annotate_genes <- function(ids, taxid = 9606L) {
     resp <- tryCatch(httr::POST(MYGENE_API, encode = "form", httr::timeout(90), body = list(
       q = paste(chunk, collapse = ","), species = as.character(as.integer(taxid)), size = "2",
       scopes = "symbol,alias,retired,ensembl.gene,entrezgene,uniprot",
-      fields = "symbol,name,type_of_gene,genomic_pos.chr,genomic_pos.start,genomic_pos.end,genomic_pos.strand,ensembl.gene,entrezgene,map_location")),
+      fields = "symbol,name,type_of_gene,genomic_pos.chr,genomic_pos.start,genomic_pos.end,genomic_pos.strand,ensembl.gene,entrezgene,map_location,uniprot")),
       error = function(e) stop(sprintf("mygene.info could not be reached (%s). Check the internet connection, or try again later.", conditionMessage(e))))
     code <- httr::status_code(resp)
     if (code >= 500) stop(sprintf("mygene.info is not available right now (it answered with HTTP %d). This is a problem at that external service, not with your list — please try again later.", code))
@@ -82,7 +82,8 @@ annotate_genes <- function(ids, taxid = 9606L) {
       if (!is.null(gp) && is.null(names(gp))) { main <- Filter(function(g) nchar(as.character(g$chr %||% "")) <= 2, gp); gp <- if (length(main)) main[[1]] else gp[[1]] }
       pos <- gp; ens <- first(h$ensembl)
       sym <- as.character(h$symbol %||% ""); ensg <- as.character(ens$gene %||% ""); entrez <- as.character(h$entrezgene %||% "")
-      isId <- toupper(id) %in% toupper(c(sym, ensg, entrez)) || grepl("^(ENS[A-Z]*G[0-9]+|[0-9]+|[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9][A-Z][A-Z0-9]{2}[0-9])$", id, ignore.case = TRUE)
+      # A UniProt input counts only when it is one of the hit's accessions: symbols such as B3GNT1 fit the accession pattern.
+      isId <- toupper(id) %in% toupper(c(sym, ensg, entrez, unlist(h$uniprot))) || grepl("^(ENS[A-Z]*G[0-9]+|[0-9]+)$", id, ignore.case = TRUE)
       others <- unique(vapply(hs, function(x) as.character(x$symbol %||% ""), ""))
       rows[[length(rows) + 1]] <- list(
         input = id, status = if (isId) "ok" else "alias", symbol = sym, name = as.character(h$name %||% ""),
@@ -207,6 +208,7 @@ execute_gmt_run <- function(lst, sets, sourceName, threshold = 0.05, correction 
                                 backgroundMode = if (is.null(backgroundIds)) "genome" else "custom"),
               conversionTable = data.frame(input = as.character(unlist(lst$ids)), target = toupper(as.character(unlist(lst$ids))),
                                            name = as.character(unlist(lst$ids)), stringsAsFactors = FALSE),
+              inputIds = as.character(unlist(lst$ids)),
               backgroundSize = N, noHitAnalytes = character(0), messages = character(0))
   if (n == 0) { out$messages <- "None of the list's IDs occur in this custom source."; return(out) }
 

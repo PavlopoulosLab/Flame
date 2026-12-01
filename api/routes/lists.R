@@ -31,12 +31,18 @@ function(req, res) {
     }
     meta <- b$meta %||% list()
     if (!is.list(meta)) meta <- list()
-    meta <- meta[intersect(names(meta), c("source", "sourceLists", "mode", "derivedFrom", "method", "direction", "pairId", "cutoffs"))]
+    meta <- meta[intersect(names(meta), c("source", "sourceLists", "mode", "derivedFrom", "method", "direction", "pairId", "cutoffs", "sourceListId"))]
     # Up/down lists from one volcano table share a pairId, so their runs can be plotted together.
     if (!is.null(meta$direction) && !identical(as.character(meta$direction)[1], "up") && !identical(as.character(meta$direction)[1], "down")) meta$direction <- NULL
     if (!is.null(meta$pairId)) meta$pairId <- substr(gsub("[^A-Za-z0-9_-]", "", as.character(meta$pairId)[1]), 1, 40)
-    if (!is.null(meta$cutoffs)) meta$cutoffs <- list(log2fc = suppressWarnings(as.numeric(meta$cutoffs$log2fc)[1]),
-                                                     pvalue = suppressWarnings(as.numeric(meta$cutoffs$pvalue)[1]))
+    # The list a ranked list was split from, so the split can be found again.
+    if (!is.null(meta$sourceListId)) meta$sourceListId <- substr(gsub("[^A-Za-z0-9_-]", "", as.character(meta$sourceListId)[1]), 1, 64)
+    # Numeric cut-offs only: log2fc and p-value of a volcano split, score and top of a ranked split.
+    if (!is.null(meta$cutoffs)) {
+      cf <- if (is.list(meta$cutoffs)) meta$cutoffs else list()
+      keep <- intersect(names(cf), c("log2fc", "pvalue", "score", "top"))
+      meta$cutoffs <- setNames(lapply(keep, function(k) suppressWarnings(as.numeric(cf[[k]])[1])), keep)
+    }
     res$status <- 201
     create_list(ws, b$name, ids, b$organismTaxId %||% 9606L, b$analyteType %||% "GENE",
                 b$idFormat %||% "USERINPUT", meta, uniquify = isTRUE(b$uniqueName), scores = scores)
@@ -117,7 +123,9 @@ function(req, res, id) {
     }
     if (!identical(name, r$name)) {
       db_exec("UPDATE lists SET name = ? WHERE id = ?", list(name, r$id))
-      db_exec("UPDATE runs SET list_name = ? WHERE ws = ? AND list_name = ?", list(name, ws, r$name))
+      # Runs of this list, and imported runs that have no list id. Not runs of a deleted list of the same name.
+      db_exec("UPDATE runs SET list_name = ? WHERE ws = ? AND (list_id = ? OR ((list_id IS NULL OR list_id = '') AND list_name = ?))",
+              list(name, ws, r$id, r$name))
       db_exec("UPDATE runs SET bg_list_name = ? WHERE ws = ? AND bg_list_name = ?", list(name, ws, r$name))
     }
     if (!is.null(newIds))

@@ -14,7 +14,7 @@ interface Theme {
   sources: Record<string, number>; keywords: CloudWord[]; cohesion: number; runs?: Record<string, { terms: number }>
 }
 interface ThemesResult {
-  themes: Theme[]; words: CloudWord[]; termCount: number; cutoff: number; method: string
+  themes: Theme[]; words: CloudWord[]; termCount: number; totalTerms?: number; cutoff: number; method: string
   runs?: { id: string; label: string; tool: string; listName: string }[]; activeRunIds?: string[]
 }
 
@@ -25,6 +25,12 @@ export function wordTermIds(word: string, terms: { id: string; name: string }[],
   const inCloud = new Set(themes.flatMap((t) => t.terms))
   return terms.filter((t) => inCloud.has(t.id) && nameWords(t.name).includes(word)).map((t) => t.id)
 }
+
+/** Word cloud heading. The server groups at most 800 terms, so say when the rest were left out. */
+export const cloudTitle = (n: number, total = n) =>
+  (total > n ? `Word cloud of the ${n.toLocaleString()} most significant of ${total.toLocaleString()} terms` : `Word cloud of all ${n.toLocaleString()} terms`)
+/** Heatmap rows, numbered: Plotly merges rows with equal names, and two themes can share a (cut) label. */
+export const themeRowLabels = (themes: { label: string }[]) => themes.map((t, i) => `${i + 1}. ${t.label.length > 40 ? `${t.label.slice(0, 36)}…` : t.label}`)
 
 /**
  * Functional themes: overlapping terms grouped by shared genes, each named by
@@ -57,12 +63,13 @@ export function ThemesView({ path, body, terms, onSelect, colorOf, baseName }: {
   const runs = (d.runs ?? []).filter((r) => (d.activeRunIds ?? []).includes(r.id))
   const shown = showAll ? d.themes : d.themes.slice(0, 24)
   const maxScore = Math.max(1, ...d.themes.map((t) => t.score))
+  const total = d.totalTerms ?? d.termCount
   return (
     <div className="stack themes-view">
       <div className="themes-top">
         <div className="chart-card">
           <div className="row between wrap">
-            <h3>Word cloud of all {d.termCount.toLocaleString()} terms</h3>
+            <h3>{cloudTitle(d.termCount, total)}</h3>
             <span className="row">
               {word && <button className="chip on" onClick={() => { setWord(null); onSelect([], false) }}>{word} ×</button>}
               <button className="btn btn-ghost btn-sm" title="Excel workbook: themes with their genes, the terms of each theme, and the word weights" onClick={() => saveXlsx([
@@ -82,9 +89,10 @@ export function ThemesView({ path, body, terms, onSelect, colorOf, baseName }: {
             <input type="range" min={0.1} max={0.8} step={0.05} value={cutoff} onChange={(e) => setCutoff(Number(e.target.value))} aria-label="Gene overlap needed to group terms" />
           </label>
           <p className="muted small">Lower = fewer, broader themes; higher = more, tighter themes. {d.method}</p>
+          {total > d.termCount && <p className="muted small">Only the {d.termCount.toLocaleString()} most significant of {total.toLocaleString()} terms are grouped.</p>}
           {runs.length > 0 && (
             <Plot exportName={`${baseName}_themes`} colorKey="flame_themes" height={Math.max(220, 26 * Math.min(d.themes.length, 20) + 90)} data={[{
-              type: 'heatmap', x: runs.map((r) => r.label), y: d.themes.slice(0, 20).map((t) => (t.label.length > 40 ? `${t.label.slice(0, 39)}…` : t.label)),
+              type: 'heatmap', x: runs.map((r) => r.label), y: themeRowLabels(d.themes.slice(0, 20)),
               z: d.themes.slice(0, 20).map((t) => runs.map((r) => t.runs?.[r.id]?.terms ?? 0)),
               customdata: d.themes.slice(0, 20).map((t) => runs.map(() => t.id)), colorscale: [[0, '#f5f3ff'], [1, '#6d28d9']],
               hovertemplate: '%{y}<br>%{x}: %{z} terms<extra></extra>', showscale: false,

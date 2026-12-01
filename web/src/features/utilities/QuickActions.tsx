@@ -7,12 +7,13 @@ import { NetworkGraph, type NetworkHandle } from '../../components/charts'
 import { LayoutSelect, NetworkOptions } from '../../components/NetworkOptions'
 import { useNetworkStyle } from '../../lib/networkStyle'
 import { Arena3DIcon } from '../../components/ExternalIcons'
+import { geneCardsUrl } from '../../lib/links'
 import { BusyBar, CopyButton, ErrorNote, Field, Modal, Note, OpenExternalButton, OrganismPicker, Segmented } from '../../components/ui'
 import { plural } from '../../lib/format'
 import { categorical, PaletteScope, roleColors, usePaletteMode } from '../../lib/palette'
 import { ModuleList } from '../analyses/Analyses'
 import { saveXlsx } from '../../lib/xlsx'
-import { startTask, useTask, type ModulesResult } from '../analyses/tasks'
+import { startTask, useTask, type ModulesResult, type TaskState } from '../analyses/tasks'
 import { ProgressBar } from '../../components/Progress'
 
 export type QuickAction = 'convert' | 'orthologs' | 'ppi' | 'annotate' | 'clean' | 'filter'
@@ -138,7 +139,13 @@ const chrSort = (a: string, b: string) => { const i = CHR_ORDER.indexOf(a), j = 
 // Placeholder and non-gene-like names (LOC…, antisense, readthrough, lncRNA placeholders).
 const PLACEHOLDER = /^(LOC[0-9]+|LINC[0-9]+|MIR[0-9]+HG|C[0-9XY]+orf[0-9]+|FAM[0-9]+[A-Z]?[0-9]*|KIAA[0-9]+|FLJ[0-9]+)$|-(AS|IT|OT|DT)[0-9]*$/i
 
-function Annotate({ list }: { list: AnalyteList }) {
+// GeneCards covers human genes only, so other organisms show the symbol without a link.
+function SymbolCell({ symbol, taxid }: { symbol: string; taxid: number }) {
+  const gc = geneCardsUrl(symbol, taxid)
+  return gc ? <a href={gc} target="_blank" rel="noopener noreferrer">{symbol}</a> : <>{symbol}</>
+}
+
+export function Annotate({ list }: { list: AnalyteList }) {
   const q = useAnnotation(list)
   const [find, setFind] = useState('')
   const rows = q.data?.rows ?? []
@@ -172,7 +179,7 @@ function Annotate({ list }: { list: AnalyteList }) {
                 {shown.slice(0, 1000).map((r) => (
                   <tr key={r.input} className={r.status === 'notfound' ? 'muted' : ''}>
                     <td className="mono">{r.input}</td>
-                    <td>{r.symbol ? <a href={`https://www.genecards.org/cgi-bin/carddisp.pl?gene=${encodeURIComponent(r.symbol)}`} target="_blank" rel="noopener noreferrer">{r.symbol}</a> : <span className="muted">not found</span>}{r.status === 'alias' && <span className="tag-ranked" title="Your ID is an older or alternative name of this gene"> current symbol</span>}</td>
+                    <td>{r.symbol ? <SymbolCell symbol={r.symbol} taxid={list.organismTaxId} /> : <span className="muted">not found</span>}{r.status === 'alias' && <span className="tag-ranked" title="Your ID is an older or alternative name of this gene"> current symbol</span>}</td>
                     <td className="small">{r.name}</td><td className="small">{r.type}</td>
                     <td className="small">{r.chr ? `chr${r.chr}${r.start ? `:${r.start.toLocaleString()}` : ''}` : ''}{r.band ? <span className="muted"> {r.band}</span> : null}</td>
                     <td className="mono small">{r.ensembl && <a href={`https://www.ensembl.org/id/${r.ensembl}`} target="_blank" rel="noopener noreferrer">{r.ensembl}</a>}</td>
@@ -315,6 +322,9 @@ function FilterList({ list, onDone }: { list: AnalyteList; onDone: () => void })
   )
 }
 
+/** The format the IDs were converted to: the server's record of the run, not the dropdown (it can change after the run). */
+export const convertedFormat = (stats: Record<string, string | number>, target: string) => String(stats.targetFormat ?? target)
+
 function Convert({ list, onDone }: { list: AnalyteList; onDone: () => void }) {
   const { data: config } = useConfig()
   const [target, setTarget] = useState('ENTREZGENE_ACC')
@@ -349,7 +359,7 @@ function Convert({ list, onDone }: { list: AnalyteList; onDone: () => void }) {
         <>
           <Note kind="success">{res.stats.mappedInputs} of {res.stats.inputCount} IDs converted to {res.stats.targetLabel}.</Note>
           <MappingTable rows={res.rows} targetKey="converted" chosen={chosen} setChosen={setChosen} />
-          <SaveDerived ids={ids} defaultName={`${list.name} (${res.stats.targetLabel})`} taxid={list.organismTaxId} idFormat={target}
+          <SaveDerived ids={ids} defaultName={`${list.name} (${res.stats.targetLabel})`} taxid={list.organismTaxId} idFormat={convertedFormat(res.stats, target)}
             meta={{ method: 'convert', derivedFrom: list.name }} onDone={onDone} />
         </>
       )}
@@ -400,6 +410,23 @@ interface PpiResult {
   link: string | null
   tsv: string
   stats: { nodes: number; edges: number; averageDegree: number; unmapped: number }
+  built?: PpiBuilt
+}
+/** The settings the shown network was built with (the selects can change after the build). */
+interface PpiBuilt { type: 'functional' | 'physical'; score: string }
+
+/** Bodies for module search and Arena3D: the network as built, not the current selects. Edges follow the live toggle, as the drawing does. */
+export const ppiBodies = (listId: string, built: PpiBuilt, edgesMode: 'evidence' | 'confidence') => ({
+  modules: { type: 'modules', listId, networkType: built.type, score: Number(built.score) },
+  arena3d: { listId, networkType: built.type, networkEdges: edgesMode, score: Number(built.score) },
+})
+
+/** Progress of a module search; a failed poll (e.g. the search was removed) shows its error instead of a stuck bar. */
+export function ModuleSearchStatus({ mod }: { mod: { error: unknown; data?: TaskState } }) {
+  if (mod.data?.status === 'complete') return null
+  if (mod.error) return <ErrorNote error={mod.error} />
+  if (mod.data?.status === 'error') return <ErrorNote error={new Error(mod.data.error ?? 'Module search failed')} />
+  return <ProgressBar progress={mod.data?.progress} status="running" />
 }
 
 const EVIDENCE: [string, string, string][] = [
@@ -427,9 +454,12 @@ function Ppi({ list, onDone }: { list: AnalyteList; onDone: () => void }) {
   const evidence = EVIDENCE.map(([k, label, c], i) => [k, label, pm === 'flame' ? c : categorical(pm)[i % categorical(pm).length]] as [string, string, string])
   const run = () => {
     setBusy(true); setErr(null)
+    const built: PpiBuilt = { type, score }
+    // Modules of the old network are dropped with it, so they are not drawn over the new one.
     api<PpiResult>('/utilities/ppi', { body: { listId: list.id, networkType: type, networkEdges: edgesMode, score: Number(score) } })
-      .then(setRes).catch(setErr).finally(() => setBusy(false))
+      .then((r) => { setRes({ ...r, built }); setModTask(null); setModPick(null) }).catch(setErr).finally(() => setBusy(false))
   }
+  const bodies = ppiBodies(list.id, res?.built ?? { type, score }, edgesMode)
   // A direct link to the same network on the STRING website, built from the list's IDs.
   const ids = useQuery({ queryKey: ['list-ids', getWorkspaceId(), list.id], queryFn: () => api<{ ids: string[] }>(`/lists/${list.id}`), staleTime: 60_000 })
   const stringUrl = ids.data?.ids?.length && list.size <= 2000
@@ -499,11 +529,11 @@ function Ppi({ list, onDone }: { list: AnalyteList; onDone: () => void }) {
             <NetworkOptions style={ppiStyle.style} onChange={ppiStyle.setStyle} onReset={ppiStyle.reset} handle={net} />
             <span className="toolbar-spacer" />
             <button className="btn btn-secondary btn-sm" disabled={!!modTask && mod.data?.status === 'running'} title="Split the network into modules (Louvain) and run enrichment on each"
-              onClick={() => { setModPick(null); startTask({ type: 'modules', listId: list.id, score: Number(score) }).then((r) => setModTask(r.id)) }}>
+              onClick={() => { setModPick(null); startTask(bodies.modules).then((r) => setModTask(r.id)) }}>
               {modules ? 'Recompute modules' : 'Find modules'}
             </button>
           </div>
-          {modTask && mod.data?.status !== 'complete' && (mod.data?.status === 'error' ? <ErrorNote error={new Error(mod.data.error ?? 'Module search failed')} /> : <ProgressBar progress={mod.data?.progress} status="running" />)}
+          {modTask && <ModuleSearchStatus mod={mod} />}
           <NetworkGraph exportName={`${list.name}_string_network`} nodes={graph.nodes} edges={graph.edges} handleRef={net} style={ppiStyle.style} height={480} selected={picked}
             onSelect={(ids, add) => setPicked((cur) => (add ? [...new Set([...cur, ...ids])] : ids))} />
           {picked.length > 0 && (
@@ -527,7 +557,7 @@ function Ppi({ list, onDone }: { list: AnalyteList; onDone: () => void }) {
             <button className="btn btn-ghost" onClick={() => saveText(res.tsv, `${list.name}_string_network.tsv`, 'text/tab-separated-values')}>Download TSV</button>
             <button className="btn btn-ghost" onClick={() => net.current?.exportImage(`${list.name}_string_network`)}>Save image…</button>
             <OpenExternalButton className="btn btn-secondary" path="/utilities/ppi/arena3d" label="Arena3D" caption="evidence types as 3D channels" icon={<Arena3DIcon />}
-              body={{ listId: list.id, networkType: type, networkEdges: edgesMode, score: Number(score) }}
+              body={bodies.arena3d}
               title="Open in Arena3D (3D): each STRING evidence type becomes its own edge channel" />
           </div>
           <SaveDerived ids={res.nodes.map((n) => n.label)} defaultName={`${list.name} network`} taxid={list.organismTaxId} idFormat="USERINPUT"

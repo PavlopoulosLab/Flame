@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from 'react'
 import { BrushModes, pointInPolygon, useBrush, type BrushMode, type Pt } from '../lib/brush'
 import { saveBlob } from '../api/client'
 import { ExportImageButton } from './ExportImage'
-import { htmlElementToString, htmlFigureSize, svgElementToString, svgFigureSize, type ImageSource, type LegendItem } from '../lib/imageExport'
+import { htmlElementToString, htmlFigureSize, svgElementToString, svgFigureSize, usePlainSelection, type ImageSource, type LegendItem } from '../lib/imageExport'
 import { saveXlsx } from '../lib/xlsx'
 
 /** Client → SVG user coordinates. */
@@ -72,7 +72,7 @@ export function ChordDiagram({ names, matrix, colors, onSelect, selected, size =
           return (
             <g key={g.index} style={{ cursor: onSelect ? 'pointer' : undefined }} onClick={() => onSelect?.(g.index)}>
               <path d={arcGen(g) ?? ''} fill={colors[g.index]} stroke={selected?.has(g.index) ? 'currentColor' : 'none'} strokeWidth={2}>
-                <title>{`${names[g.index]}: ${Math.round(g.value)} ${unit} in total`}</title>
+                <title>{`${names[g.index]}: ${Math.round(g.value)} ${unit}, summed over its ribbons (an item shared with several others counts once per ribbon)`}</title>
               </path>
               <text transform={`rotate(${(angle * 180) / Math.PI - 90}) translate(${outer + 8},0)${flip ? ' rotate(180)' : ''}`}
                 textAnchor={flip ? 'end' : 'start'} dominantBaseline="middle" fontSize={11} fill="currentColor">{label}</text>
@@ -198,6 +198,7 @@ export function upsetCombos(mode: UpsetBarMode, keyed: { item: string; key: stri
   return { all: out, combos: out.slice(0, maxBars), hidden: Math.max(0, out.length - maxBars) }
 }
 
+const NO_KEYS: string[] = []
 export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, itemNoun = 'terms', exportName = 'flame_upset' }: {
   sets: { id: string; label: string }[]; membership: { item: string; sets: string[] }[]; colors: string[]
   onSelect?: (items: string[]) => void
@@ -206,6 +207,7 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
 }) {
   const [mode, setMode] = useState<UpsetBarMode>('distinct')
   const [picked, setPicked] = useState<string[]>([])   // keys ("1010") of the selected bars
+  const shownPicked = usePlainSelection(picked, NO_KEYS)   // none while an image is saved without highlighting
   const n = sets.length
   const MAX_BARS = 48
   const comboName = (key: string, m: UpsetBarMode = mode) => {
@@ -272,7 +274,7 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
         </div>
         <div className="upset-combos" role="group" aria-label="Combinations — click to select, click again to remove">
           {combos.map((c) => {
-            const on = picked.includes(c.key)
+            const on = shownPicked.includes(c.key)
             return (
               <button key={c.key} type="button" aria-pressed={on} className={`upset-col${on ? ' active' : ''}`} onClick={() => toggle(c.key)}
                 title={`${comboName(c.key)}: ${c.items.length} ${itemNoun} — click to ${on ? 'remove from' : 'add to'} the selection`}>

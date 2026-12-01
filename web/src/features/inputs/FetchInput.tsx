@@ -52,6 +52,7 @@ export function FetchInput({ mode, title, example, onClose, onCreated }: {
     setBusy(label); setErr(null)
     try { return await api<T>(path, { body }) } catch (e) { setErr(e); return null } finally { setBusy(null) }
   }
+  const canSearch = !!query.trim() && !busy && !(mode === 'disease' && dbs.length === 0)   // the button and Enter alike
   const search = async () => {
     setResult(null); setExtra(null)
     if (mode === 'disease') { const r = await call<Record<string, unknown>>(dbs.length === DISEASE_DBS.length ? 'Searching Open Targets and disease libraries' : `Searching ${DISEASE_DBS.filter((d) => dbs.includes(d.id)).map((d) => d.short).join(', ')}`, '/inputs/disease/search', { query, libraries: dbs }); if (r) setExtra(r) }
@@ -73,8 +74,8 @@ export function FetchInput({ mode, title, example, onClose, onCreated }: {
         <div className="row wrap fetch-bar">
           {mode === 'pubmed'
             ? <textarea className="input" rows={2} value={query} placeholder={PLACEHOLDER[mode]} onChange={(e) => setQuery(e.target.value)} />
-            : <input className="input" value={query} placeholder={PLACEHOLDER[mode]} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search() }} />}
-          <button className="btn btn-primary" disabled={!query.trim() || !!busy || (mode === 'disease' && dbs.length === 0)} onClick={search}>{mode === 'pubmed' ? 'Fetch' : 'Search'}</button>
+            : <input className="input" value={query} placeholder={PLACEHOLDER[mode]} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && canSearch) search() }} />}
+          <button className="btn btn-primary" disabled={!canSearch} onClick={search}>{mode === 'pubmed' ? 'Fetch' : 'Search'}</button>
           {!query && <button className="btn btn-ghost btn-sm" onClick={() => setQuery(EXAMPLES[mode])}>Example</button>}
         </div>
         {mode === 'pubmed' && (
@@ -150,6 +151,7 @@ function DiseasePicker({ data, onResult, call, showingGenes }: {
 }) {
   const [ticked, setTicked] = useState<string[]>([])
   const [used, setUsed] = useState<DiseaseSource[]>([])
+  const [missed, setMissed] = useState<DiseaseSource[]>([])   // selected results whose genes could not be fetched
   const [gwas, setGwas] = useState<{ disease: DiseaseHit; r: GwasResult } | null>(null)
   const [filter, setFilter] = useState('')
   const [source, setSource] = useState('')
@@ -169,14 +171,14 @@ function DiseasePicker({ data, onResult, call, showingGenes }: {
   // several are merged and ranked by the number of selected results that list each gene.
   const fetchGenes = async (items: DiseaseSource[]) => {
     if (!items.length) return
-    setGwas(null); onResult(null)
-    const got: { item: DiseaseSource; r: GeneResult }[] = []
+    setGwas(null); onResult(null); setMissed([])
+    const got: { item: DiseaseSource; r: GeneResult }[] = [], failed: DiseaseSource[] = []
     for (const [i, item] of items.entries()) {
       const r = await call<GeneResult>(`Fetching genes: ${item.title} (${item.from})${items.length > 1 ? ` — ${i + 1} of ${items.length}` : ''}`, '/inputs/disease/genes', item.body)
-      if (r) got.push({ item, r })
+      if (r) got.push({ item, r }); else failed.push(item)
     }
     if (!got.length) return
-    setUsed(got.map((g) => g.item))
+    setUsed(got.map((g) => g.item)); setMissed(failed)
     if (got.length === 1) { onResult(got[0].r); return }
     const merged = new Map<string, FGene & { sources: number; from: string[] }>()
     got.forEach(({ item, r }) => r.genes.forEach((g) => {
@@ -190,7 +192,7 @@ function DiseasePicker({ data, onResult, call, showingGenes }: {
       citation: [...new Set(got.map((g) => g.r.citation).filter(Boolean))].join(' ') })
   }
   const fetchGwas = async (d: DiseaseHit) => {
-    setGwas(null); onResult(null)
+    setGwas(null); onResult(null); setMissed([])
     const r = await call<GwasResult>(`Fetching GWAS Catalog associations: ${d.name}`, '/inputs/disease/genes', { source: 'gwas', id: d.id, size: 500 })
     if (!r) return
     setUsed([{ key: `gwas:${d.id}`, title: d.name, from: 'GWAS Catalog', body: {} }])
@@ -213,6 +215,7 @@ function DiseasePicker({ data, onResult, call, showingGenes }: {
           <button className="btn btn-secondary btn-sm" onClick={() => { onResult(null); setGwas(null) }}>← Back to results</button>
           <span className="small">Genes from: {used.map((u, i) => <span key={u.key}>{i ? '; ' : ''}<strong>{u.title}</strong> <span className="muted">({u.from})</span></span>)}</span>
         </div>
+        {missed.length > 0 && <Note kind="warning">Could not fetch the genes of {missed.map((m) => `${m.title} (${m.from})`).join('; ')}. The genes shown are only from the results that answered.</Note>}
         {gwas && (
           <div className="stack-sm">
             <div className="row between wrap">

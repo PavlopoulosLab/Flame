@@ -4,6 +4,7 @@ import type { AnalyteList } from '../../api/types'
 import { BusyBar, ErrorNote, Field, Modal, Note, Segmented } from '../../components/ui'
 import { GenePicker, type GeneResult } from './FetchInput'
 import { parseMaf } from '../../lib/maf'
+import { requestGate } from './kmExport'
 
 interface Study { id: string; code: string; name: string; samples: number; /** Adjacent normal tissue samples in the tumour-vs-normal table (0: not available). */ normals?: number }
 interface Attribute { id: string; name: string; patient: boolean; values: { value: string; count: number }[] }
@@ -53,8 +54,9 @@ export function TcgaInput({ title, example, onClose, onCreated }: { title: strin
   useEffect(() => {
     if (query !== 'de') return
     setAttrs(null)
+    let live = true                                       // groups of an earlier cancer type that arrive late are dropped
     call<{ attributes: Attribute[] }>('Loading the clinical groups', '/inputs/tcga/groups', { study }).then((r) => {
-      if (!r) return
+      if (!r || !live) return
       setAttrs(r.attributes)
       const a = r.attributes[0]
       if (a) {
@@ -64,9 +66,12 @@ export function TcgaInput({ title, example, onClose, onCreated }: { title: strin
         setGroupA((g) => ({ ...g, attribute: a.id, values: [va].filter(Boolean) as string[] }))
         setGroupB((g) => ({ ...g, attribute: a.id, values: [vb].filter(Boolean) as string[] }))
       }
-    }) // eslint-disable-next-line react-hooks/exhaustive-deps
+    })
+    return () => { live = false } // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [study, query])
-  useEffect(() => { setResult(null) }, [study, query])
+  // A result for an earlier cancer type or query that arrives late is dropped.
+  const [gate] = useState(requestGate)
+  useEffect(() => { gate.drop(); setResult(null) }, [gate, study, query])
   // Tumour vs normal exists only for the cancer types with enough normal tissue samples.
   const normalStudies = studies?.filter((s) => (s.normals ?? 0) > 0) ?? []
   useEffect(() => {
@@ -76,6 +81,7 @@ export function TcgaInput({ title, example, onClose, onCreated }: { title: strin
   const st = studies?.find((s) => s.id === study)
   const run = async () => {
     setResult(null)
+    const id = gate.next()
     const base = { study }
     let r: GeneResult | null = null
     if (query === 'mutated') r = await call<GeneResult>(`Counting mutated genes in TCGA ${st?.code ?? ''}`, '/inputs/tcga/genes', { ...base, query })
@@ -88,7 +94,7 @@ export function TcgaInput({ title, example, onClose, onCreated }: { title: strin
     }
     if (query === 'normal') r = await call<GeneResult>(`Loading tumour vs normal genes for TCGA ${st?.code ?? ''}`, '/inputs/tcga/genes',
       { ...base, query, direction: deDir, minLog2FC: minFC, maxQ, all: deAll })
-    if (r) setResult({ ...r, defaultTop: query === 'coexpression' || query === 'de' || query === 'normal' ? 500 : 200 })
+    if (r && gate.isCurrent(id)) setResult({ ...r, defaultTop: query === 'coexpression' || query === 'de' || query === 'normal' ? 500 : 200 })
   }
   useEffect(() => { if (example && query === 'de' && attrs && !result && !busy) run() // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attrs])
@@ -255,6 +261,11 @@ async function readText(file: File): Promise<string> {
   return new TextDecoder().decode(await new Blob(parts as BlobPart[]).arrayBuffer())
 }
 
+/** Reads a chosen MAF file. Its name is kept only when the read works; a failed read also drops the previous file's genes. */
+export async function pickMaf(f: File, s: { setText: (t: string | null) => void; setFileName: (n: string) => void; onResult: (r: null) => void; setErr: (e: unknown) => void }) {
+  try { const t = await readText(f); s.setFileName(f.name); s.setText(t) } catch (x) { s.setText(null); s.setFileName(''); s.onResult(null); s.setErr(x) }
+}
+
 function MafImport({ onResult, setErr }: { onResult: (r: GeneResult | null) => void; setErr: (e: unknown) => void }) {
   const [text, setText] = useState<string | null>(null)
   const [fileName, setFileName] = useState('')
@@ -277,9 +288,7 @@ function MafImport({ onResult, setErr }: { onResult: (r: GeneResult | null) => v
       <p className="muted small">A Mutation Annotation Format file, e.g. a masked somatic mutation MAF from the GDC Data Portal (portal.gdc.cancer.gov) or a cBioPortal download; .maf, .txt or .gz. Genes are ranked by the share of samples with a mutation. The file is read in your browser and not uploaded.</p>
       <input type="file" accept=".maf,.txt,.tsv,.gz" aria-label="MAF file" onChange={async (e) => {
         const f = e.target.files?.[0]
-        if (!f) return
-        setFileName(f.name)
-        try { setText(await readText(f)) } catch (x) { setErr(x) }
+        if (f) await pickMaf(f, { setText, setFileName, onResult, setErr })
       }} />
       <label className="check small"><input type="checkbox" checked={includeSilent} onChange={(e) => setIncludeSilent(e.target.checked)} /> Include silent, intronic, UTR and other non-protein-changing mutations</label>
     </div>

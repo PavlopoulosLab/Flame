@@ -12,7 +12,7 @@ import { PlotControls } from './BenchPlotControls'
 import { BenchTestControls } from './BenchTestControls'
 import { BenchNormality, type Recommendation } from './BenchNormality'
 import { BenchExport, TableView } from './BenchExport'
-import { DEFAULT_STAT, resolvePosthoc, resolveTest, validTest, type StatOpts } from './benchTests'
+import { DEFAULT_STAT, resolvePosthoc, validTest, type StatOpts } from './benchTests'
 import { SampleGroupPicker, SaveList } from './InputModal'
 import { plural } from '../../lib/format'
 
@@ -50,6 +50,11 @@ const setupFrom = (p: Parsed): GroupSetup => {
 export const keepGroupSetup = (prev: Parsed | null, p: Parsed) => !!prev && prev.layout === p.layout && JSON.stringify(prev.samples) === JSON.stringify(p.samples)
 /** The comparison to save: the one picked while it is still offered, else the first (the labels change with the control). */
 export const benchCompOf = (comps: string[], picked: string | undefined) => (picked !== undefined && comps.includes(picked) ? picked : comps[0])
+/** The test sent: 'auto' stays 'auto', so the server picks it for the groups it finds (an empty column is dropped there). */
+export const benchTestArgs = (st: StatOpts, k: number) => ({ test: st.test, posthoc: resolvePosthoc(st, k) ?? 'auto' })
+/** Stacked bars need two or more tested rows (not the reference genes or the normalising row). */
+export const benchCanStack = (rowNames: string[], helper: string, refs: string[], loading: string) =>
+  rowNames.filter((r) => !(helper === 'qpcr' && refs.includes(r)) && r !== loading).length > 1
 
 type Analysis = 'generic' | 'ddct'
 /** Example experiments: each loads its table and the settings that suit it. */
@@ -73,6 +78,10 @@ const EXAMPLES: { kind: string; analysis: Analysis; label: string; what: string;
   { kind: 'bench_qpcr', analysis: 'ddct', label: 'qPCR: glucocorticoid target genes in airway cells, raw Ct values (dexamethasone ± RU486)', refs: ['GAPDH', 'ACTB'], stat: { test: 'rm_anova' },
     what: 'Ct values of 6 genes and 2 reference genes → ΔCt → ΔΔCt → fold change, paired by experiment (repeated-measures ANOVA).', plot: { kind: 'bar' } },
 ]
+/** The normalising row of an example ('' = none). */
+export const benchExampleLoading = (kind: string) => EXAMPLES.find((x) => x.kind === kind)?.loading ?? ''
+/** The normalising row kept by 'Analyse with this test': the one the normality step checked ('' = none). */
+export const benchKeepLoading = (helper: string, loading: string) => (helper === 'western' ? loading : '')
 const REF_GENES = ['GAPDH', 'ACTB', 'B2M', 'HPRT1', 'RPLP0', 'TBP', '18S', 'RN18S1', 'PPIA', 'YWHAZ', 'UBC', 'GUSB', 'TUBB', 'Gapdh', 'Actb']
 const PHASES = /^(G0\/G1|G1|S|G2\/M|G2|M|sub-?G1)$/i
 const fmtP = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? '' : p < 0.0001 ? p.toExponential(1) : p < 0.01 ? p.toPrecision(2) : p.toFixed(3))
@@ -118,6 +127,10 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   const groupNames = useMemo(() => (grouped && groupSetup ? groupSetup.names.map((n) => n.trim()).filter((_, i) => groupSizes[i] > 0)
     : [...new Set(parsed?.guess ?? [])]), [grouped, groupSetup, parsed, groupSizes.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
   const effControl = groupNames.includes(control) ? control : defaultControl(groupNames)
+  // Stacked bars stop being offered (e.g. reference genes ticked): draw bars, as the menu then shows. Run when the
+  // table or the tested rows change, not when the chart changes (an example sets it before its table is read).
+  const canStack = !!parsed && benchCanStack(parsed.rowNames, helper, refs, loading)
+  useEffect(() => { if (parsed && !canStack) setPlot((p) => (p.kind === 'stacked' ? { ...p, kind: 'bar' } : p)) }, [parsed, canStack])
   // Rows that are tested: all but the reference genes (ΔΔCt) or the row everything is normalised to.
   const testRows = (parsed?.rowNames ?? []).filter((r) => !(helper === 'qpcr' && refs.includes(r)) && !(helper === 'western' && r === loading)).length || (parsed?.layout === 'column' ? 1 : 0)
 
@@ -149,8 +162,10 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
     setSource(null); setExampleKind('')
   }
   // "Analyse with this test" from the normality step: the Bench Data analysis, with that test, drawn at once.
+  // It keeps the normalising row the normality step checked (an example's western or luciferase row).
   const useRecommendation = (r: Recommendation) => {
-    setMode('generic'); setHelper('none'); setLoading(''); setLog(r.log); setStat({ ...DEFAULT_STAT, test: r.test }); setApplied(null)
+    const keep = benchKeepLoading(helper, loading)
+    setMode('generic'); setHelper(keep ? 'western' : 'none'); setLoading(keep); setLog(r.log); setStat({ ...DEFAULT_STAT, test: r.test }); setApplied(null)
   }
   const loadExample = async (ex: (typeof EXAMPLES)[number]) => {
     try {
@@ -203,8 +218,9 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
     const k = a.k
     // Only a test offered now (as the menu shows it): a hidden, stale choice is sent as 'auto'.
     const st = { ...a.stat, test: validTest(a.stat.test, k, a.rows, a.helper === 'none' && !a.log) }
+    const ta = benchTestArgs(st, k)
     api<Result>('/inputs/bench/analyse', { body: { text, fileName, ...(a.layout !== 'auto' ? { layout: a.layout } : {}), helper: a.helper, refs: a.refs, loading: a.loading, control: a.control || null, log: a.log,
-      test: resolveTest(st.test, k), posthoc: resolvePosthoc(st, k) ?? 'auto', allPairs: a.stat.compare === 'all', across: a.stat.across,
+      test: ta.test, posthoc: ta.posthoc, allPairs: a.stat.compare === 'all', across: a.stat.across,
       ...(a.stat.hypo.trim() !== '' ? { hypothetical: Number(a.stat.hypo) } : {}), ...(a.groupsBody ? { groups: JSON.parse(a.groupsBody) } : {}) } })
       .then(setRes)
       .catch((e) => { setErr(e); setRes(null) })
@@ -298,7 +314,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
           </div>
         )}
         {parsed && confirmed && mode === 'normality' && (
-          <BenchNormality text={text} fileName={fileName} groupsBody={groupsBody} auto={!!source} layout={layoutPick === 'auto' ? undefined : layoutPick} colors={(g, i) => {
+          <BenchNormality text={text} fileName={fileName} groupsBody={groupsBody} auto={!!source} layout={layoutPick === 'auto' ? undefined : layoutPick} helper={helper} loading={loading} colors={(g, i) => {
             const at = groupSetup ? groupSetup.names.map((n) => n.trim()).indexOf(g) : -1
             return at >= 0 ? groupColors[at] : palette[i % palette.length]
           }} onUse={useRecommendation} />
@@ -338,7 +354,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
           {helper === 'qpcr' && !refs.length && <Note kind="info">Tick the reference gene(s) to compute ΔΔCt.</Note>}
           {helper === 'qpcr' && !grouped && <Note kind="warning">ΔΔCt needs genes in rows (including a reference gene) and samples in columns.</Note>}
           <h3 className="small">Plot</h3>
-          <PlotControls o={plot} set={setPlot} hasComparisons canStack={parsed.rowNames.filter((r) => !(helper === 'qpcr' && refs.includes(r)) && r !== loading).length > 1} />
+          <PlotControls o={plot} set={setPlot} hasComparisons canStack={canStack} />
           <div className="toolbar">
             <span className="small muted">Colours</span>
             <PaletteSelect />

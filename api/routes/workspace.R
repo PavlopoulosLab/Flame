@@ -8,20 +8,8 @@
 function(req, res) {
   api_handle(res, {
     # New workspaces per hour per client address (FLAME_WORKSPACE_LIMIT, default 30; 0 = no limit).
-    limit <- suppressWarnings(as.numeric(Sys.getenv("FLAME_WORKSPACE_LIMIT", "30")))
-    if (is.na(limit)) limit <- 30
-    if (limit > 0) {
-      # Same address as the rate limit (X-Forwarded-For only from a trusted proxy). Counters
-      # live for one hour, so no client can reset the others' counters by flooding the table.
-      key <- client_address(req)
-      hour <- floor(now_s() / 3600)
-      if (!identical(.flame_ws_creations$.hour, hour)) {
-        rm(list = ls(.flame_ws_creations, all.names = TRUE), envir = .flame_ws_creations); .flame_ws_creations$.hour <- hour
-      }
-      n <- (.flame_ws_creations[[key]] %||% 0) + 1
-      .flame_ws_creations[[key]] <- n
-      if (n > limit) api_abort(429, "Too many new workspaces from this address in the last hour. Please reuse your workspace link or try again later.")
-    }
+    # Same address as the rate limit (X-Forwarded-For only from a trusted proxy).
+    check_workspace_quota(req, Sys.getenv("FLAME_WORKSPACE_LIMIT", "30"))
     res$status <- 201
     list(id = create_workspace(), retentionDays = FLAME_LIMITS$retentionDays)
   })
@@ -66,6 +54,11 @@ function(req, res) {
     email <- trimws(as.character(body_of(req)$email %||% "")[1])
     if (nzchar(email) && !grepl("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", email, perl = TRUE))
       api_abort(400, "That does not look like an email address.")
+    # Addresses are not confirmed, so one client may set only so many an hour. Count only when mail can
+    # go out and the address really changes.
+    smtp <- nzchar(Sys.getenv("FLAME_SMTP_URL", "")) && nzchar(Sys.getenv("FLAME_SMTP_FROM", ""))
+    if (smtp && nzchar(email) && !identical(db_query("SELECT email FROM workspaces WHERE id = ?", list(ws))$email[1], email))
+      check_email_quota(req)
     db_exec("UPDATE workspaces SET email = ? WHERE id = ?", list(if (nzchar(email)) email else NA, ws))
     list(ok = TRUE, hasEmail = nzchar(email))
   })
@@ -178,12 +171,12 @@ function(req, res, mode = "add", parts = "") {
     added <- list(lists = 0L, runs = 0L, sources = 0L, variants = 0L, analyses = 0L, skipped = list())
     skip <- function(what, why) added$skipped[[length(added$skipped) + 1]] <<- paste0(what, ": ", why)
     listMap <- list()   # the file's lists (by id and by name) to the lists they became, for their runs
-    # Imports keep to the same caps as new work: runs per workspace and what one session file can load back.
-    # Variant analyses and other analyses have no count cap when made, so only the storage cap applies to them.
+    # Imports keep to the same caps as new work: runs, variant analyses and analyses per workspace,
+    # and what one session file can load back.
     maxMB <- round(FLAME_LIMITS$maxSessionBytes / 1024^2)
     bytes <- 0; count <- function(sql) db_query(sql, list(ws))$n
-    fits <- function(what, b, n = -Inf) {
-      if (n >= FLAME_LIMITS$maxRuns) { skip(what, sprintf("the workspace already holds %d runs", FLAME_LIMITS$maxRuns)); return(FALSE) }
+    fits <- function(what, b, n = -Inf, cap = FLAME_LIMITS$maxRuns, kind = "runs") {
+      if (n >= cap) { skip(what, sprintf("the workspace already holds %d %s", cap, kind)); return(FALSE) }
       if (bytes + b > FLAME_LIMITS$maxSessionBytes) { skip(what, sprintf("the workspace would hold more than %d MB, the most a session file can load back", maxMB)); return(FALSE) }
       bytes <<- bytes + b; TRUE
     }
@@ -224,7 +217,7 @@ function(req, res, mode = "add", parts = "") {
         what <- paste("Variant analysis", substr(as.character(v$name %||% "?"), 1, 60))
         if (is.null(result)) { skip(what, "could not be read"); next }
         blob <- serialize(result, NULL)
-        if (!fits(what, length(blob))) next
+        if (!fits(what, length(blob), count("SELECT COUNT(*) AS n FROM variant_analyses WHERE ws = ?"), FLAME_LIMITS$maxVariantAnalyses, "variant analyses")) next
         db_exec("INSERT INTO variant_analyses (id, ws, name, taxid, status, input_count, result_blob, created, finished)
                  VALUES (?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
                 list(new_object_id(), ws, .import_label(v$name, "Imported analysis", 80), result$organismTaxId,
@@ -238,7 +231,8 @@ function(req, res, mode = "add", parts = "") {
           skip(paste("Analysis", substr(as.character(a$label %||% "?"), 1, 60)), "could not be read"); next
         }
         json <- .task_json(a$result)
-        if (!fits(paste("Analysis", substr(as.character(a$label %||% "?"), 1, 60)), nchar(json, type = "bytes"))) next
+        if (!fits(paste("Analysis", substr(as.character(a$label %||% "?"), 1, 60)), nchar(json, type = "bytes"),
+                  count("SELECT COUNT(*) AS n FROM analyses WHERE ws = ?"), FLAME_LIMITS$maxAnalyses, "analyses")) next
         db_exec("INSERT INTO analyses (id, ws, type, label, status, result_json, meta_json, created, finished) VALUES (?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
                 list(new_object_id(), ws, type, .import_label(a$label, type, 200), json,
                      .task_json(if (is.list(a$meta)) a$meta else list()), now_s(), now_s()))

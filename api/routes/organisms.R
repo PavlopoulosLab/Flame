@@ -9,7 +9,9 @@
 function(res, q = "", limit = 50, tool = "") {
   api_handle(res, {
     q <- substr(trimws(as.character(q)), 1, 100)
-    limit <- max(1L, min(100L, suppressWarnings(as.integer(limit)) %||% 50L))
+    # A limit that is not a number ("all") falls back to 50; %||% would keep the NA.
+    limit <- suppressWarnings(as.integer(limit)[1]); if (length(limit) == 0 || is.na(limit)) limit <- 50L
+    limit <- max(1L, min(100L, limit))
     hits <- if (nchar(q) >= 2) searchWorkspaceOrganisms(q, limit = limit * 3) else getWorkspaceCommonOrganismChoices()
     if (nzchar(tool)) {
       toolId <- getWorkspaceToolIdByKey(tool)

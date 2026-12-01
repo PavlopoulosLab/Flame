@@ -9,6 +9,8 @@ FLAME_LIMITS <- list(
   maxIdsPerList   = MAX_LIST_IDS,           # FLAME_MAX_IDS
   maxRankedIds    = MAX_RANKED_IDS,         # FLAME_MAX_RANKED_IDS
   maxRuns         = as.integer(Sys.getenv("FLAME_MAX_RUNS", "60")),
+  maxVariantAnalyses = as.integer(Sys.getenv("FLAME_MAX_VARIANT_ANALYSES", "30")),   # per workspace
+  maxAnalyses     = as.integer(Sys.getenv("FLAME_MAX_ANALYSES", "50")),   # regulators, drugs, modules, ... per workspace
   maxActiveJobs   = as.integer(Sys.getenv("FLAME_MAX_ACTIVE_JOBS", "20")),   # queued + running, per workspace
   maxTextBytes    = 1024L * 1024L,          # 1 MB pasted/uploaded text
   maxNameChars    = 80L,
@@ -112,7 +114,7 @@ db_exec <- function(sql, params = list()) DBI::dbExecute(db(), sql, params = par
 
 # ---- Workspaces -------------------------------------------------------------
 
-# Per-address counter of new workspaces (shared by /api and /api/v1).
+# Per-address counters for the current hour: new workspaces and notification addresses (shared by /api and /api/v1).
 .flame_ws_creations <- new.env()
 
 # The client address for the rate limits. X-Forwarded-For is set by whoever sends the
@@ -126,6 +128,50 @@ client_address <- function(req) {
   if (!trusted || !nzchar(xff)) return(paste0("ip:", remote))
   hops <- trimws(strsplit(xff, ",")[[1]])
   paste0("ip:", utils::tail(hops[nzchar(hops)], 1) %||% remote)
+}
+
+# Counts one more request of this kind from the client's address and returns the count for this hour.
+# Counters live for one hour, so no client can reset the others' counters by flooding the table.
+count_this_hour <- function(req, kind = "") {
+  key <- paste0(kind, client_address(req))
+  hour <- floor(now_s() / 3600)
+  if (!identical(.flame_ws_creations$.hour, hour)) {
+    rm(list = ls(.flame_ws_creations, all.names = TRUE), envir = .flame_ws_creations); .flame_ws_creations$.hour <- hour
+  }
+  n <- (.flame_ws_creations[[key]] %||% 0) + 1
+  .flame_ws_creations[[key]] <- n
+  n
+}
+
+# New workspaces per hour per client address (`limit` from FLAME_WORKSPACE_LIMIT, default 30; 0 = no limit).
+# Every route that creates a workspace calls it (POST /workspace and the legacy entry points).
+check_workspace_quota <- function(req, limit) {
+  limit <- suppressWarnings(as.numeric(limit)[1]); if (length(limit) == 0 || is.na(limit)) limit <- 30
+  if (limit > 0 && count_this_hour(req) > limit)
+    api_abort(429, "Too many new workspaces from this address in the last hour. Please reuse your workspace link or try again later.")
+  invisible(TRUE)
+}
+
+# Notification address changes per hour per client address. The limit is the workspace one, so every
+# workspace a network may create can get its address (shared networks and proxies stay usable).
+check_email_quota <- function(req) {
+  limit <- suppressWarnings(as.numeric(Sys.getenv("FLAME_WORKSPACE_LIMIT", "30"))[1]); if (is.na(limit)) limit <- 30
+  if (limit > 0 && count_this_hour(req, "email ") > limit)
+    api_abort(429, "Too many email changes from this network in the last hour. Please try again later.")
+  invisible(TRUE)
+}
+
+# Results emails sent per recipient, so one address gets at most 3 an hour and 10 a day,
+# however many workspaces name it. Call it just before sending: it records the send.
+.flame_mail_log <- new.env()
+email_notice_allowed <- function(email, now = now_s()) {
+  for (k in ls(.flame_mail_log)) if (max(.flame_mail_log[[k]]) < now - 86400) rm(list = k, envir = .flame_mail_log)
+  key <- tolower(trimws(email))
+  sent <- .flame_mail_log[[key]] %||% numeric(0)
+  sent <- sent[sent >= now - 86400]
+  if (length(sent) >= 10 || sum(sent >= now - 3600) >= 3) return(FALSE)
+  .flame_mail_log[[key]] <- c(sent, now)
+  TRUE
 }
 
 create_workspace <- function() {
@@ -225,9 +271,13 @@ delete_workspace_data <- function(ws, keepWorkspace = TRUE, stopTasks = TRUE) {
   invisible(TRUE)
 }
 
+# Stops the workspace's analyses, and its runs and variant analyses too, so they free their workers.
 stop_workspace_tasks <- function(ws) {
   for (k in ls(.flame_tasks)) if (identical(.flame_tasks[[k]]$ws, ws)) {
     try(mirai::stop_mirai(.flame_tasks[[k]]$m), silent = TRUE); rm(list = k, envir = .flame_tasks)
+  }
+  for (k in ls(.flame_jobs)) if (identical(.flame_jobs[[k]]$ws, ws)) {
+    try(mirai::stop_mirai(.flame_jobs[[k]]$m), silent = TRUE); unlink(.flame_jobs[[k]]$progress); rm(list = k, envir = .flame_jobs)
   }
   invisible(TRUE)
 }
@@ -420,6 +470,7 @@ run_output_to_json <- function(out) {
   list(results = out$results, conversionTable = out$conversionTable,
        parameters = out$parameters, backgroundSize = out$backgroundSize,
        noHitAnalytes = as.list(out$noHitAnalytes %||% character(0)),
+       inputIds = if (!is.null(out$inputIds)) I(as.character(out$inputIds)),   # the IDs the run analysed (run details)
        messages = as.list(out$messages %||% character(0)),
        # GSEA: the ranking the enrichment plot is drawn from (I() keeps one-item vectors as arrays).
        gseaRanking = if (!is.null(rk <- out$gseaRanking)) list(
@@ -477,6 +528,7 @@ run_output_from_json <- function(x) {
        backgroundSize = if (length(bg) == 1 && is.finite(bg)) bg else NULL,
        noHitAnalytes = as.character(unlist(x$noHitAnalytes)),
        messages = as.character(unlist(x$messages)),
+       inputIds = if (!is.null(x$inputIds)) as.character(unlist(x$inputIds)),
        gseaRanking = .ranking_from_json(x$gseaRanking))
 }
 

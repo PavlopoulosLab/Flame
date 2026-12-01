@@ -42,6 +42,12 @@ function interpret(t: Test | undefined, what: string, yes: string, no: string) {
   return <>{sig ? yes : no} <span className="muted small">({t.method}{t.statistic != null ? `, statistic ${t.statistic}` : ''}{t.df != null ? `, df ${t.df}` : ''}, p = {formatP(t.p)}; {what})</span></>
 }
 
+/** The pair to compare: the one the user picked while both its runs are still active, else the first two runs. */
+export function activePair(pairSel: [string, string] | null, ids: string[]): [string, string] | null {
+  if (pairSel && ids.includes(pairSel[0]) && ids.includes(pairSel[1])) return pairSel
+  return ids.length >= 2 ? [ids[0], ids[1]] : null
+}
+
 export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
   runIds: string[]; filters: ComparisonFilters; colors: Record<string, string>; onSelect: (ids: string[], additive: boolean) => void
 }) {
@@ -56,7 +62,7 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
   const d = q.data
   const runs = d?.runs ?? []
   const label = useMemo(() => new Map(runs.map((r) => [r.id, r.label])), [runs])
-  const pair: [string, string] | null = pairSel ?? (runs.length >= 2 ? [runs[0].id, runs[1].id] : null)
+  const pair = activePair(pairSel, runs.map((r) => r.id))
   const sources = useMemo(() => [...new Set((d?.terms ?? []).map((t) => t.source))].sort(), [d])
   const srcColor = (s: string) => categoricalColor(pm, s, sources)
 

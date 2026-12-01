@@ -366,7 +366,9 @@ norma_payload_for_view <- function(results, view, filters = list(), top = 20L,
     for (t in terms) {
       genes <- .split_hits(t$genes)
       members <- if (view == "network-tg") c(label(t$id), genes) else genes
-      groups[[substr(t$name, 1, 60)]] <- unique(members)
+      key <- substr(t$name, 1, 60)
+      if (!is.null(groups[[key]])) key <- paste0(key, " (", t$id, ")")   # same (shortened) name as an earlier term
+      groups[[key]] <- unique(members)
     }
   }
   expression <- list()

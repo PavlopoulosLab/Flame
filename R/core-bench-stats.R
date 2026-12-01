@@ -236,9 +236,10 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
   d$group <- factor(d$group, levels = groups); d$target <- factor(d$target, levels = unique(d$target))
   if (nlevels(d$target) < 2) stop("A two-way ANOVA needs two or more rows (genes or readouts) besides the reference or normalising rows.")
   if (any(table(d$target, d$group) < 2)) stop("Each row needs at least 2 values in every group for a two-way ANOVA.")
-  fit <- stats::aov(y ~ target * group, data = d)
-  tab <- summary(fit)[[1]]; rn <- trimws(rownames(tab))
-  mse <- tab[rn == "Residuals", "Mean Sq"]; df <- tab[rn == "Residuals", "Df"]
+  # Type III sums of squares (sum-to-zero contrasts), as Prism: with unequal n each effect is adjusted for the others.
+  fit <- stats::lm(y ~ target * group, data = d, contrasts = list(target = "contr.sum", group = "contr.sum"))
+  tab <- stats::drop1(fit, . ~ ., test = "F"); rn <- trimws(rownames(tab))
+  df <- stats::df.residual(fit); mse <- sum(stats::resid(fit)^2) / df
   row <- function(nm, label) list(effect = label, F = signif(tab[rn == nm, "F value"], 4), df1 = tab[rn == nm, "Df"], df2 = df, p = tab[rn == nm, "Pr(>F)"])
   table2 <- list(row("target:group", "Interaction (row × group)"), row("group", "Group (treatment)"), row("target", "Row (gene / readout)"))
   postName <- if (ch$allPairs) sprintf("%s (all pairs, within each row)", BENCH_POSTHOC[[ch$posthoc]]) else sprintf("%s vs %s, within each row", BENCH_POSTHOC[[ch$posthoc]], ctrl)
@@ -331,11 +332,21 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
 
 #' The normality tests of each group (per row), equal-SD checks, QQ-plot points, and a recommended test.
 #' matched: the same experiment / donor in every group (recommends paired tests).
-bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups = NULL, log = FALSE, matched = FALSE) {
+#' helper, refs, loading: as in bench_analyse, so that the values checked are the ones analysed (qPCR -ΔCt,
+#' western log2 ratios to the loading row), which are on a log2 scale already.
+bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups = NULL, log = FALSE, matched = FALSE,
+                            helper = "none", refs = NULL, loading = NULL) {
+  helper <- as.character(helper %||% "none")[1]
+  if (!helper %in% c("qpcr", "western")) helper <- "none"
   p <- bench_parse(text, fileName, layout, sampleGroups)
   if (isTRUE(p$needsGroups)) stop("Put the samples into groups first.")
+  if (helper != "none" && p$layout != "grouped")
+    stop("The qPCR and western helpers need a grouped table: genes or proteins in the first column, samples across.")
   d <- p$data; groups <- p$groups; k <- length(groups)
-  if (isTRUE(log)) { if (any(d$value <= 0)) stop("A log scale needs positive values."); d$value <- log2(d$value) }
+  if (helper != "none") {
+    d <- .bench_transform(p, helper, refs, loading); d$value <- d$y; log <- TRUE
+    if (!nrow(d)) stop("No values are left to test after the normalisation.")
+  } else if (isTRUE(log)) { if (any(d$value <= 0)) stop("A log scale needs positive values."); d$value <- log2(d$value) }
   one <- function(x) list(n = length(x), shapiro = .norm_shapiro(x), dagostino = .norm_dagostino(x), anderson = .norm_anderson(x),
                           ks = .norm_lilliefors(x), lognormal = if (isTRUE(log)) NA_real_ else .prob_lognormal(x))
   # the test Prism suggests reading: D'Agostino-Pearson from n = 8, Shapiro-Wilk below
@@ -373,8 +384,10 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
   parametric <- allNormal || logSuggest
   test <- if (k == 2) { if (!parametric) (if (matched) "wilcoxon" else "mann_whitney") else if (matched) (if (logSuggest) "t_ratio" else "t_paired") else if (sdOK) "t_unpaired" else "t_welch" }
           else { if (!parametric) (if (matched) "friedman" else "kruskal") else if (matched) "rm_anova" else if (sdOK) "anova" else "welch_anova" }
-  if (logSuggest && test == "t_ratio") logSuggest <- FALSE                    # the ratio paired t test logs the values itself
+  ratioLog <- logSuggest && test == "t_ratio"
+  if (ratioLog) logSuggest <- FALSE                    # the ratio paired t test logs the values itself
   if (allNormal) why <- c(why, "Every group passed the normality test (p ≥ 0.05), so a parametric test fits.")
+  else if (ratioLog) why <- c(why, "Some groups failed the normality test, but the values look lognormal and pass on a log scale. The ratio paired t test compares the log ratios with a parametric test.")
   else if (logSuggest) why <- c(why, "Some groups failed the normality test, but the values look lognormal and pass on a log scale: test them on a log2 scale with a parametric test.")
   else if (length(tested)) why <- c(why, "At least one group failed the normality test (p < 0.05): a non-parametric test does not assume Gaussian data.")
   if (parametric && !matched && test %in% c("t_unpaired", "anova")) why <- c(why, "The SDs look similar (equal-SD test p ≥ 0.05).")

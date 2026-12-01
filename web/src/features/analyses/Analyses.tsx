@@ -205,7 +205,7 @@ export function TaskResultModal({ id, lists, onClose }: { id: string; lists: Ana
   const taxid = (st?.type === 'modules' || st?.type === 'robustness') ? lists.find((l) => l.id === summary?.listId)?.organismTaxId : 9606
   return (
     <Modal title={info?.title ?? 'Analysis'} subtitle={info ? `${info.tool} · ${info.text}` : undefined} size="xl" onClose={onClose} palette={st?.status === 'complete'}>
-      {!st || st.status === 'running' ? (
+      {q.error ? <ErrorNote error={q.error} /> : !st || st.status === 'running' ? (
         <div className="stack"><ProgressBar progress={st?.progress} status="running" /><p className="muted small">You can close this window; the analysis keeps running and appears under “Your analyses”.</p></div>
       ) : st.status === 'error' ? (
         <ErrorNote error={new Error(st.error ?? 'The analysis failed.')} />
@@ -247,9 +247,11 @@ function RegulatorsView({ r, onDone }: { r: RegulatorResult; onDone: () => void 
       </div>
       <Plot colorKey="flame_analysis_top" height={Math.max(300, top.length * 20 + 80)} onSelect={(ids, add) => setSel((c) => (add ? [...new Set([...c, ...ids])] : ids))} data={[{
         type: 'bar', orientation: 'h', y: top.map((x) => x.name), x: top.map((x) => x.overlap.length), customdata: top.map((x) => x.name),
+        // The score comes from the data: a selected bar's marker colour is a hex code, not its mean rank.
+        hovertext: top.map((x) => `${x.name}<br>${x.overlap.length} genes of your list · mean rank ${x.score}`),
         marker: { color: top.map((x) => (selV.includes(x.name) ? '#e11d48' : x.score)), colorscale: 'Viridis', reversescale: true, showscale: !selV.length, colorbar: { title: { text: 'mean rank' } } },
         text: top.map((x) => `#${x.rank}`), textposition: 'outside',
-        hovertemplate: `%{y}<br>%{x} genes of your list · mean rank %{marker.color}<extra></extra>`,
+        hovertemplate: '%{hovertext}<extra></extra>',
       } as never]} layout={{ yaxis: { autorange: 'reversed', automargin: true }, xaxis: { title: { text: 'genes of your list with evidence' } }, margin: { l: 90, r: 40, t: 10, b: 50 } }} />
       {sel.length > 0 && (
         <div className="chart-card stack-sm">

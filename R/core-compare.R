@@ -367,7 +367,7 @@ cmp_top_panels <- function(cs, filtered, active, top, sortBy, settings = list())
   sum_of <- function(k) sum(vapply(panels, function(p) as.numeric(p[[k]] %||% 0), numeric(1)))
   # Threshold as in cmp_top_terms, also when no panel is left (the UI then says to lower it).
   M <- length(active); minAg <- suppressWarnings(as.integer(unlist(settings$minAgreement)[1] %||% NA))
-  if (is.na(minAg)) minAg <- ceiling(M / 2)
+  if (is.na(minAg)) minAg <- floor(M / 2) + 1L  # a strict majority: 2 of 2, 3 of 4
   list(minAgreement = max(1L, min(minAg, M)), sortBy = as.character(sortBy %||% "Consensus"),
        eligibleCount = sum_of("eligibleCount"), collapsed = sum_of("collapsed"), shownCount = sum_of("shownCount"),
        panels = panels, terms = if (length(panels)) unlist(lapply(panels, `[[`, "terms"), recursive = FALSE) else list())
@@ -379,7 +379,7 @@ cmp_top_panels <- function(cs, filtered, active, top, sortBy, settings = list())
 cmp_top_terms <- function(cs, filtered, active, top, sortBy, settings = list()) {
   M <- length(active)
   minAg <- suppressWarnings(as.integer(unlist(settings$minAgreement)[1] %||% NA))
-  if (is.na(minAg)) minAg <- ceiling(M / 2)
+  if (is.na(minAg)) minAg <- floor(M / 2) + 1L  # a strict majority: 2 of 2, 3 of 4
   minAg <- max(1L, min(minAg, M))
   ag <- cmp_agreement(cs, filtered, active)
   d <- filtered[ag >= minAg, , drop = FALSE]

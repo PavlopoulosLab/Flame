@@ -3,6 +3,7 @@
 # Environment:
 #   FLAME_PORT, FLAME_HOST, FLAME_DB (SQLite path), FLAME_WORKERS,
 #   FLAME_RETENTION_DAYS (default 30), FLAME_MAX_LISTS (default 10),
+#   FLAME_MAX_VARIANT_ANALYSES (default 30), FLAME_MAX_ANALYSES (default 50),
 #   FLAME_PUBLIC_URL, FLAME_SMTP_URL / FLAME_SMTP_FROM (optional email notice)
 # Production: run behind an HTTPS reverse proxy on port 443.
 
@@ -76,6 +77,8 @@ if (dir.exists(dist)) {
     if (nzchar(path) && path != "/" && startsWith(file, distRoot) && file.exists(file) && !dir.exists(file)) {
       res$setHeader("Content-Type", mime::guess_type(file))
       res$setHeader("Cache-Control", "public, max-age=3600")
+      # /index.html is the app itself: it needs the same policy as the fallback below.
+      if (grepl("\\.html?$", file, ignore.case = TRUE)) res$setHeader("Content-Security-Policy", CSP)
       res$body <- readBin(file, "raw", file.info(file)$size)
       return(res)
     }

@@ -29,14 +29,18 @@ export function useHistory<T>(snapshot: T, apply: (s: T) => void, mergeMs = 600)
     if (now - lastPush.current > mergeMs || past.current.length === 0) past.current.push(current.current)
     if (past.current.length > 100) past.current.shift()
     lastPush.current = now
+    // Edits that came back to where their step started leave no step behind (an undo would change nothing).
+    if (past.current[past.current.length - 1] === key) { past.current.pop(); lastPush.current = 0 }
     future.current = []
     current.current = key
     force((n) => n + 1)
   }, [key, mergeMs])
 
   const undo = useCallback(() => {
-    const prev = past.current.pop()
-    if (prev === undefined) return
+    // Skip steps equal to the current state: restoring one would not change the key, so `restoring` would stay set.
+    let prev = past.current.pop()
+    while (prev === current.current) prev = past.current.pop()
+    if (prev === undefined) { force((n) => n + 1); return }
     future.current.push(current.current)
     restoring.current = true
     lastPush.current = 0
@@ -45,8 +49,9 @@ export function useHistory<T>(snapshot: T, apply: (s: T) => void, mergeMs = 600)
   }, [apply])
 
   const redo = useCallback(() => {
-    const next = future.current.pop()
-    if (next === undefined) return
+    let next = future.current.pop()
+    while (next === current.current) next = future.current.pop()
+    if (next === undefined) { force((n) => n + 1); return }
     past.current.push(current.current)
     restoring.current = true
     lastPush.current = 0

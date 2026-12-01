@@ -201,7 +201,7 @@ arena3d_payload_for_variants <- function(result, topTraits = 25L) {
                url = ifelse(grepl("^rs[0-9]+$", ann$id), paste0("https://www.ensembl.org/Homo_sapiens/Variation/Explore?v=", ann$id), NA),
                description = paste0(ann$consequence, " · ", ann$impact, ifelse(is.na(ann$clinicalSignificance), "", paste0(" · ClinVar: ", ann$clinicalSignificance))),
                stringsAsFactors = FALSE),
-    data.frame(name = unique(e1$target), layer = "Genes", color = "#f97316", size = 1, url = NA, description = NA, stringsAsFactors = FALSE),
+    if (!is.null(e1) && nrow(e1)) data.frame(name = unique(e1$target), layer = "Genes", color = "#f97316", size = 1, url = NA, description = NA, stringsAsFactors = FALSE),
     if (!is.null(e2) && nrow(e2)) data.frame(name = unique(e2$target), layer = "Traits", color = "#e11d48", size = 1.2, url = NA, description = NA, stringsAsFactors = FALSE)
   )
   arena3d_body(edges, nodes)

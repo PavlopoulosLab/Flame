@@ -22,11 +22,13 @@ const pass = (p: number | null | undefined) => (p == null || !Number.isFinite(p)
  * "Which test?": GraphPad Prism's normality tests for every group (and row), the equal-SD check, QQ plots,
  * and the test they point to, which the user can then run in Bench Data.
  */
-export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse, layout }: {
+export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse, layout, helper = 'none', loading = '' }: {
   text: string; fileName: string; groupsBody: string | null; colors: (g: string, i: number) => string; auto: boolean
   onUse: (r: Recommendation) => void
   /** The table layout chosen by the user; read from the table when not set. */
   layout?: 'column' | 'grouped'
+  /** The normalisation the analysis applies: 'western' checks the log2 ratios to the loading row, as they are analysed. */
+  helper?: string; loading?: string
 }) {
   const [log, setLog] = useState(false)
   const [matched, setMatched] = useState(false)
@@ -34,12 +36,14 @@ export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
   const [row, setRow] = useState(0)
-  const data = JSON.stringify([text, groupsBody, layout ?? ''])
+  const western = helper === 'western' && !!loading
+  // The normalising row belongs to the values tested, as the table does.
+  const data = JSON.stringify([text, groupsBody, layout ?? '']) + (western ? JSON.stringify(loading) : '')
   const key = JSON.stringify([data, log, matched])
   const run = () => {
     const k = key, dt = data
     setBusy(true); setErr(null)
-    api<NormResult>('/inputs/bench/normality', { body: { text, fileName, log, matched, ...(layout ? { layout } : {}), ...(groupsBody ? { groups: JSON.parse(groupsBody) } : {}) } })
+    api<NormResult>('/inputs/bench/normality', { body: { text, fileName, log, matched, ...(layout ? { layout } : {}), ...(western ? { helper, loading } : {}), ...(groupsBody ? { groups: JSON.parse(groupsBody) } : {}) } })
       .then((r) => { setResult({ r, key: k, data: dt }); setRow(0) }).catch((e) => { setErr(e); setResult(null) }).finally(() => setBusy(false))
   }
   // Examples are tested straight away (once).
@@ -68,11 +72,12 @@ export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse
     <div className="card stack-sm bench-normality">
       <h3 className="small">Normality: which test should I use?</h3>
       <div className="row wrap">
-        <label className="check small"><input type="checkbox" checked={log} onChange={(e) => setLog(e.target.checked)} /> Test the log of the values (fold changes, ratios, concentrations)</label>
+        <label className="check small"><input type="checkbox" checked={log || western} disabled={western} onChange={(e) => setLog(e.target.checked)} /> Test the log of the values (fold changes, ratios, concentrations)</label>
         <label className="check small" title="The same experiment, donor, blot or plate in every group"><input type="checkbox" checked={matched} onChange={(e) => setMatched(e.target.checked)} /> The samples are matched (the same experiment or donor in every group)</label>
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={run}>{res ? 'Run again' : 'Run normality tests'}</button>
       </div>
       <p className="muted small">GraphPad Prism's normality tests for each group: D'Agostino–Pearson (n ≥ 8, the one Prism suggests), Anderson–Darling (n ≥ 8), Shapiro–Wilk and Kolmogorov–Smirnov. p ≥ 0.05 (✓): no evidence against a Gaussian distribution. Plus the equal-SD check and, for positive values, how likely a lognormal distribution is.</p>
+      {western && <p className="muted small">The values tested are the ratios to {loading}, on a log2 scale, as in the analysis.</p>}
       {busy && <BusyBar label="Testing normality" expect={2} />}
       <ErrorNote error={err} />
       {stale && <Note kind="info">The options changed: press <strong>Run again</strong>.</Note>}

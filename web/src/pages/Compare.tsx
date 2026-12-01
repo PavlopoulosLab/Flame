@@ -42,6 +42,15 @@ function useDebounced<T>(v: T, ms = 300) {
 
 const EMPTY_SELECTION = new Set<string>()
 
+/** Sources after a chip click: undefined (all) when every source is on, and also when none is, as the server then shows all. */
+export function toggleSource(cur: string[] | undefined, s: string, all: string[]): string[] | undefined {
+  const base = cur ?? all
+  const next = base.includes(s) ? base.filter((x) => x !== s) : [...base, s]
+  return next.length === all.length || next.length === 0 ? undefined : next
+}
+/** Default "found by at least": a strict majority of the runs (1 of 1, 2 of 2, 2 of 3, 3 of 4), as on the server. */
+export const majorityOf = (M: number) => Math.min(Math.floor(M / 2) + 1, M)
+
 /** Heatmap row names. Plotly merges rows with equal names, so names two terms share (cut at 50 characters, or equal) get the term ID. */
 export function heatmapRowLabels<T extends { id: string; source: string }>(terms: T[], label: (t: T) => string): string[] {
   const base = terms.map((t) => `${label(t)} [${t.source}]`)
@@ -277,7 +286,7 @@ function ComparePageBody() {
                 const srcs = all.data?.availableSources ?? []
                 const on = !filters.sources || filters.sources.includes(s)
                 return <button key={s} type="button" className={`chip${on ? ' on' : ''}`} aria-pressed={on} style={{ borderColor: config.datasourceColors[s] }}
-                  onClick={() => { const cur = filters.sources ?? srcs; const next = cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]; setFilters({ ...filters, sources: next.length === srcs.length ? undefined : next }) }}>{s}</button>
+                  onClick={() => setFilters({ ...filters, sources: toggleSource(filters.sources, s, srcs) })}>{s}</button>
               })}
             </div>
           </div>
@@ -373,10 +382,10 @@ function ComparePageBody() {
               <label>by <select className="input input-sm" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>{SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></label>
               {view === 'top' && (() => {
                 const M = activeRuns.length
-                const k = Math.min(minAgreement ?? Math.ceil(M / 2), M)
+                const k = Math.min(minAgreement ?? majorityOf(M), M)
                 return <>
                   <label title="Leave out terms found by fewer runs">Found by at least <select className="input input-sm" value={k} onChange={(e) => setMinAgreement(Number(e.target.value))}>
-                    {Array.from({ length: M }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n} of {M}{n === Math.ceil(M / 2) ? ' (majority)' : ''}</option>)}</select></label>
+                    {Array.from({ length: M }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n} of {M}{n === majorityOf(M) ? ' (majority)' : ''}</option>)}</select></label>
                   <label className="check" title="Keep one term per group of terms of the same source that share most of their genes"><input type="checkbox" checked={collapse} onChange={(e) => setCollapse(e.target.checked)} /> Merge similar terms</label>
                   {collapse && <label title="Share of genes (Jaccard) at or above which two terms are merged">at <select className="input input-sm" value={collapseCutoff} onChange={(e) => setCollapseCutoff(Number(e.target.value))}>
                     {[0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((v) => <option key={v} value={v}>{Math.round(v * 100)}% shared genes</option>)}</select></label>}

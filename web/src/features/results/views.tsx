@@ -138,13 +138,15 @@ const selOpacity = (ids: string[], selected: Set<string>, base = 1, anySelected 
 
 // Plotly has no built-in OrRd; light orange → dark red, so more significant = darker.
 const ORRD: [number, string][] = [[0, '#fee8c8'], [0.5, '#fc8d59'], [1, '#b30000']]
+// Nor Magma: these are the stops of viridisLite::magma(9). It ends in light yellow, not white, so the top terms stay visible.
+export const MAGMA: [number, string][] = ['#000004', '#1d1147', '#51127c', '#822681', '#b63679', '#e65164', '#fb8861', '#fec287', '#fcfdbf'].map((c, i) => [i / 8, c])
 
 // Dotplot row spacing and dot diameters (px).
 const ROW = 28, DOT_MIN = 7, DOT_MAX = 22
 
 /** The significance colour scale of the dot plot and the bar chart. */
 function significanceScale(choice: 'OrRd' | 'Viridis' | 'Cividis' | 'Magma', cb: ReturnType<typeof usePaletteMode>): string | [number, string][] {
-  return choice === 'OrRd' ? (cb === 'flame' ? ORRD : sequentialScale(cb, 'OrRd')) : choice === 'Magma' ? 'Hot' : choice
+  return choice === 'OrRd' ? (cb === 'flame' ? ORRD : sequentialScale(cb, 'OrRd')) : choice === 'Magma' ? MAGMA : choice
 }
 /** The default single bar colour: the palette's first colour. */
 export const defaultBarColor = (cb: ReturnType<typeof usePaletteMode>) => categoricalColor(cb, 'x', ['x'], '#f97316')
@@ -205,7 +207,7 @@ export function DotplotView({ data, settings, selected, onSelect, plotRef, expor
           fillcolor: 'rgba(128,128,128,0.45)', line: { color: 'rgba(128,128,128,0.9)', width: 1 } }
       })] as never,
       annotations: ([
-        ...(upDown ? [{ name: 'dir-legend', xref: 'paper' as const, yref: 'paper' as const, x: 1.03, y: legendY - (40 + legendCounts.length * (DOT_MAX + 8)) / area, xanchor: 'left' as const, yanchor: 'top' as const,
+        ...(upDown ? [{ name: 'legend-dir', xref: 'paper' as const, yref: 'paper' as const, x: 1.03, y: legendY - (40 + legendCounts.length * (DOT_MAX + 8)) / area, xanchor: 'left' as const, yanchor: 'top' as const,
           text: '● up<br>◆ down', align: 'left' as const, showarrow: false, font: { size: 11 } }] : []),
         { name: 'legend-title', xref: 'paper' as const, yref: 'paper' as const, x: 1.03, y: legendY, xanchor: 'left' as const, yanchor: 'top' as const, text: 'Genes', showarrow: false },
         ...legendCounts.map((k, i) => ({ name: `legend-label-${i}`, xref: 'paper' as const, yref: 'paper' as const, x: 1.03, xshift: DOT_MAX + 8, xanchor: 'left' as const,
@@ -262,7 +264,7 @@ export function ScatterView({ data, config, selected, onSelect, plotRef, exportN
     x: ts.map((t) => t.log10p), y: ts.map((t) => t.coverage), customdata: ts.map((t) => t.id),
     text: ts.map(hover), hoverinfo: 'text' as const,
     marker: { size: 11, color: colorOf(src), opacity: selOpacity(ts.map((t) => t.id), selected, 0.85, data.terms.some((t) => selected.has(t.id))), line: selLine(ts.map((t) => t.id), selected) },
-  })), [data.terms, config, selected])
+  })), [data.terms, config, selected, colorOf])
   return <Plot title={title} exportName={exportName} colorKey="flame_results_scatter" data={plot} height={480} handleRef={plotRef} onSelect={onSelect}
     layout={{ xaxis: { title: { text: '−log10 p-value' } }, yaxis: { title: { text: 'Term coverage (%)' } }, legend: { orientation: 'h', y: -0.2 }, showlegend: new Set(data.terms.map((t) => t.source)).size > 1 }} />
 }
@@ -311,7 +313,9 @@ export function HeatmapView({ data, settings, onSelect, plotRef, exportName, tit
   const termById = new Map(data.terms.map((t) => [t.id, t]))
   const cells = data.cells ?? []
   const plot = useMemo(() => heatmapTraces(data, settings, cb), [data, settings, cb])
-  const n = data.view === 'heatmap-gg' ? new Set(cells.map((c) => c.source)).size : data.terms.length
+  // Row count: genes for G×G and for T×G with genes as rows, else terms.
+  const n = data.view === 'heatmap-gg' ? new Set(cells.map((c) => c.source)).size
+    : data.view === 'heatmap-tg' && settings.orientation === 'genes-rows' ? new Set(cells.map((c) => String(c.gene))).size : data.terms.length
   // Cell clicks: customdata holds term ids, "a,b" term pairs, or "gene:A,gene:B" gene pairs.
   const resolve = (keys: string[], additive: boolean) => {
     const out = new Set<string>()
@@ -581,7 +585,7 @@ export const isKeggTerm = (t: Term) => (/KEGG/i.test(t.source) && !/MEDICUS/i.te
  * Link that opens the KEGG pathway map with the run's genes highlighted in red
  * (KEGG Mapper coloring; gene IDs mapped through the KEGG API on the server).
  */
-function KeggMapLink({ runId, term }: { runId: string; term: Term }) {
+export function KeggMapLink({ runId, term }: { runId: string; term: Term }) {
   const [busy, setBusy] = useState(false)
   const open = (e: React.MouseEvent) => {
     e.preventDefault(); e.stopPropagation()
@@ -595,7 +599,7 @@ function KeggMapLink({ runId, term }: { runId: string; term: Term }) {
         if (url && isHttpUrl(url)) { if (win) { win.opener = null; win.location.href = url } else window.open(url, '_blank', 'noopener') }
         else win?.close()
       })
-      .catch(() => { if (term.link && isHttpUrl(term.link) && win) win.location.href = term.link; else win?.close() })
+      .catch(() => { if (term.link && isHttpUrl(term.link) && win) { win.opener = null; win.location.href = term.link } else win?.close() })
       .finally(() => setBusy(false))
   }
   return (

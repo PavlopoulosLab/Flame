@@ -25,6 +25,11 @@ export function useTasks() {
   })
 }
 
+/** Poll every 1.2 s while the analysis runs. Stop on a 404 (the analysis was removed), as the modal then shows it.
+ *  Other errors (server restarting, network blip) keep polling, so the view recovers on its own. */
+export const taskPollInterval = (s: { status: string; error?: unknown; data?: { status: string } }) =>
+  ((s.error as { status?: number } | null | undefined)?.status === 404 ? false : s.data?.status === 'running' || !s.data ? 1200 : false)
+
 /** One analysis, polled until it finishes. */
 export function useTask<T>(id: string | null | undefined) {
   const ws = getWorkspaceId()
@@ -40,7 +45,8 @@ export function useTask<T>(id: string | null | undefined) {
       }
       return st
     },
-    refetchInterval: (q) => (q.state.data?.status === 'running' || !q.state.data ? 1200 : false),
+    refetchInterval: (q) => taskPollInterval(q.state),
+    retry: (n, e) => (e as { status?: number }).status !== 404 && n < 1, // a removed analysis will not come back
   })
 }
 

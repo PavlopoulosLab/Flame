@@ -84,9 +84,13 @@ export function gridToText(grid: Grid): string {
 /** Cells pasted into one cell of the grid (several rows or columns from Excel) spread right and down from it. */
 export function pasteInto(grid: Grid, row: number, col: number, text: string): Grid {
   const block = text.replace(/\r?\n$/, '').split(/\r?\n/).map((l) => l.split('\t'))
-  const height = Math.max(grid.rows.length, row + block.length)
-  const width = Math.max(grid.rows[0]?.length ?? 0, col + Math.max(...block.map((b) => b.length)))
-  const rows = Array.from({ length: height }, (_, i) => Array.from({ length: width }, (_, j) => grid.rows[i]?.[j] ?? ''))
+  // A block running past the rows shown overwrites the kept rows that follow, instead of going in ahead of them.
+  let base = grid.rows, rest = grid.rest
+  const need = row + block.length - base.length
+  if (rest && need > 0) { const h = headLines(rest, need); base = [...base, ...h.lines.map((l) => splitRow(l, grid.delim))]; rest = h.rest }
+  const height = Math.max(base.length, row + block.length)
+  const width = Math.max(0, ...base.map((r) => r.length), col + Math.max(...block.map((b) => b.length)))
+  const rows = Array.from({ length: height }, (_, i) => Array.from({ length: width }, (_, j) => base[i]?.[j] ?? ''))
   block.forEach((b, i) => b.forEach((v, j) => { rows[row + i][col + j] = v }))
-  return { delim: grid.delim, rows, rest: grid.rest }
+  return { delim: grid.delim, rows, rest }
 }

@@ -11,7 +11,7 @@ import { kmArrays, kmDelimited, kmTables, kmXlsx, requestGate, textSig } from '.
 export interface ClinicalTable { text: string; fileName: string }
 interface SurvGene { gene: string; z: number; hr: number; lo: number; hi: number; p: number; q: number }
 interface SurvResult {
-  genes: SurvGene[]; samples: number; events: number; unmatched: number; excluded: number; medianTime: number; strata: number
+  genes: SurvGene[]; samples: number; events: number; unmatched: number; excluded: number; /** Reverse Kaplan–Meier median follow-up (null: not reached). */ medianTime: number | null; strata: number
   tested: number; significant: number; timeColumn: string; eventColumn: string; strataColumn?: string | null; note: string
 }
 type Pick = 'poor' | 'good' | 'both' | 'all'
@@ -29,6 +29,14 @@ export interface ExpressionInfo { fileName: string; genes: number; samples: numb
 
 /** "p = 0.012" or "p < 0.0001". */
 const pIs = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? 'p = —' : p < 0.0001 ? 'p < 0.0001' : `p = ${p < 0.01 ? p.toPrecision(2) : p.toFixed(3)}`)
+
+/** The Top % field: a typed value from 5 to 95 is used at once; others wait until the field is left (percentCommit clamps them). */
+export const percentTyped = (s: string): number | null => { const n = Number(s); return s.trim() !== '' && n >= 5 && n <= 95 ? n : null }
+export const percentCommit = (s: string, prev: number): number => { const n = Number(s); return s.trim() === '' || !Number.isFinite(n) ? prev : Math.min(95, Math.max(5, n)) }
+/** The KM result only for the settings it was computed for: none while new curves load. */
+export const currentKm = <T,>(km: { r: T; key: string } | null, ready: boolean, key: string): T | null => (km && ready && km.key === key ? km.r : null)
+/** The KM column kept when a new survival table comes in: only if the table has it and it is not the time or event column. */
+export const keepKmCol = (k: string, c: { columns: string[]; timeColumn: string | null; eventColumn: string | null }) => (c.columns.includes(k) && k !== c.timeColumn && k !== c.eventColumn ? k : '')
 
 /** One input table: always its drop box and paste box, with the loaded file named above them. */
 function TableBox({ step, title, what, loaded, current, onText, placeholder, maxBytes }: {
@@ -85,6 +93,7 @@ export function SurvivalPanel({ text, fileName, log, clinical, setClinical, onCr
   const [kmGene, setKmGene] = useState('')
   const [split, setSplit] = useState<Split>('median')
   const [percent, setPercent] = useState(25)
+  const [percentText, setPercentText] = useState('25')
   const [kmCol, setKmCol] = useState('')
   const [showCI, setShowCI] = useState(false)
   const [km, setKm] = useState<{ r: KmResult; key: string } | null>(null)
@@ -93,12 +102,13 @@ export function SurvivalPanel({ text, fileName, log, clinical, setClinical, onCr
   // Both tables by their whole contents, so an edit that keeps the length still redraws the curves.
   const textKey = useMemo(() => textSig(text), [text]), clinicalKey = useMemo(() => textSig(clinical?.text ?? ''), [clinical])
   const kmKey = JSON.stringify([textKey, clinicalKey, timeCol, eventCol, kmBy, kmBy === 'gene' ? [kmGene.trim(), split, split === 'percentile' ? percent : 0] : kmCol, log])
-  const kmReady = !!text && !!clinical && !!timeCol && !!eventCol && (kmBy === 'gene' ? !!kmGene.trim() : !!kmCol)
+  const kmReady = !!cols && !!text && !!clinical && !!timeCol && !!eventCol && (kmBy === 'gene' ? !!kmGene.trim() : !!kmCol)
   const seq = useRef(0)
   // The curves follow the choices (after a short pause while typing a gene).
   useEffect(() => {
-    if (!kmReady || !clinical) return
+    // A request still in flight is dropped on any change, also when the curves cannot be drawn now.
     const id = ++seq.current, key = kmKey
+    if (!kmReady || !clinical) { setKmBusy(false); return }
     const tm = setTimeout(() => {
       setKmBusy(true); setKmErr(null)
       api<KmResult>('/inputs/expression/km', { body: { text, fileName, log, clinical: clinical.text, clinicalFileName: clinical.fileName, timeColumn: timeCol, eventColumn: eventCol,
@@ -108,7 +118,7 @@ export function SurvivalPanel({ text, fileName, log, clinical, setClinical, onCr
     }, 450)
     return () => clearTimeout(tm)
   }, [kmKey, kmReady]) // eslint-disable-line react-hooks/exhaustive-deps
-  const kmRes = km && kmReady ? km.r : null
+  const kmRes = currentKm(km, kmReady, kmKey)
 
   useEffect(() => {
     setCols(null); setRes(null)
@@ -116,7 +126,7 @@ export function SurvivalPanel({ text, fileName, log, clinical, setClinical, onCr
     setErr(null)
     api<{ columns: string[]; samples: number; timeColumn: string | null; eventColumn: string | null }>('/inputs/expression/survival-columns',
       { body: { clinical: clinical.text, clinicalFileName: clinical.fileName } })
-      .then((c) => { setCols(c); setTimeCol(c.timeColumn ?? ''); setEventCol(c.eventColumn ?? ''); setStrataCol('') })
+      .then((c) => { setCols(c); setTimeCol(c.timeColumn ?? ''); setEventCol(c.eventColumn ?? ''); setStrataCol(''); setKmCol((k) => keepKmCol(k, c)) })
       .catch(setErr)
   }, [clinical])
   // A Cox run still in flight when the inputs change is dropped: its answer is for the old inputs.
@@ -228,7 +238,9 @@ export function SurvivalPanel({ text, fileName, log, clinical, setClinical, onCr
                   <option value="median">At the median</option><option value="tertile">Top vs bottom third</option><option value="quartile">Top vs bottom quarter</option>
                   <option value="percentile">Top … % vs the rest</option><option value="optimal">Best cut-off (smallest p)</option>
                 </select></Field>
-              {split === 'percentile' && <Field label="Top %"><input className="input input-sm input-narrow" type="number" min={5} max={95} step={5} value={percent} onChange={(e) => setPercent(Math.min(95, Math.max(5, Number(e.target.value) || 25)))} /></Field>}
+              {split === 'percentile' && <Field label="Top %"><input className="input input-sm input-narrow" type="number" min={5} max={95} step={5} value={percentText}
+                onChange={(e) => { setPercentText(e.target.value); const n = percentTyped(e.target.value); if (n != null) setPercent(n) }}
+                onBlur={() => { const n = percentCommit(percentText, percent); setPercent(n); setPercentText(String(n)) }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} /></Field>}
             </>) : (
               <Field label="Column"><select className="input input-sm" aria-label="Clinical column" value={kmCol} onChange={(e) => setKmCol(e.target.value)}>
                 <option value="">choose…</option>{cols.columns.filter((c) => c !== timeCol && c !== eventCol).map((c) => <option key={c}>{c}</option>)}</select></Field>
@@ -287,7 +299,7 @@ export function SurvivalPanel({ text, fileName, log, clinical, setClinical, onCr
       {res && (
         <>
           <p className="muted small">Click a gene in the plot to see its Kaplan–Meier curves above.</p>
-          <p className="small"><strong>{res.samples}</strong> samples with <strong>{res.events}</strong> events (median follow-up {res.medianTime.toFixed(1)}){res.excluded ? `, ${res.excluded} left out (no usable time or event${res.strataColumn ? ' or stratum' : ''})` : ''}{res.unmatched ? `, ${res.unmatched} expression columns not in the clinical table` : ''}. <strong>{res.significant.toLocaleString()}</strong> of {res.tested.toLocaleString()} genes with q ≤ 0.05{res.strataColumn ? `; stratified by ${res.strataColumn} (${res.strata} strata)` : ''}.</p>
+          <p className="small"><strong>{res.samples}</strong> samples with <strong>{res.events}</strong> events{res.medianTime != null && ` (median follow-up ${res.medianTime.toFixed(1)})`}{res.excluded ? `, ${res.excluded} left out (no usable time or event${res.strataColumn ? ' or stratum' : ''})` : ''}{res.unmatched ? `, ${res.unmatched} expression columns not in the clinical table` : ''}. <strong>{res.significant.toLocaleString()}</strong> of {res.tested.toLocaleString()} genes with q ≤ 0.05{res.strataColumn ? `; stratified by ${res.strataColumn} (${res.strata} strata)` : ''}.</p>
           {volcano && (
             <Plot colorKey="flame_tcga_volcano" tools={false} height={320} data={volcano as never} onPointClick={(g) => { setKmBy('gene'); setKmGene(g) }}
               layout={{ xaxis: { title: { text: 'log2 hazard ratio per SD (→ shorter survival)' }, zeroline: true }, yaxis: { title: { text: '−log10 p' } }, margin: { l: 55, r: 10, t: 10, b: 45 } }} />

@@ -115,11 +115,14 @@ ORAEnrichmentSession <- R6::R6Class(
           return(invisible(self))
         }
         convertedBackgroundIds <- backgroundConversionTable$target
+        # STRING's table can map two inputs to one protein (see stringConvert): send and count it once.
+        if (identical(self$toolName, ToolId$STRING)) convertedBackgroundIds <- unique(convertedBackgroundIds)
         private$.backgroundConversionTable <- backgroundConversionTable
       }
 
       # Step 2: Call strategyRegistry strategy
       convertedInputIds <- inputConversionTable$target
+      if (identical(self$toolName, ToolId$STRING)) convertedInputIds <- unique(convertedInputIds)
 
       # Check if we have a strategy
       if (!strategyRegistry$hasStrategy(self$toolName, ParadigmId$ORA)) {
@@ -585,21 +588,35 @@ ORAEnrichmentSession <- R6::R6Class(
 
     #' STRING-specific gene conversion via STRING API
     stringConvert = function(geneList) {
-      url <- "https://string-db.org/api/json/get_string_ids"
-      params <- list(
-        "identifiers" = paste0(geneList, collapse = "%0d"),
-        "species" = stringSpecies(self$organism)
-      )
-      request <- httr::POST(url, body = params)
-      if (httr::status_code(request) == 200) {
-        result <- jsonlite::fromJSON(rawToChar(httr::content(request, "raw")))
-        if (is.data.frame(result) && nrow(result) > 0) {
-          result <- result[, c("queryItem", "stringId", "preferredName")]
-          colnames(result) <- c("input", "target", "name")
-          return(result)
+      fetch <- function(ids) {
+        url <- "https://string-db.org/api/json/get_string_ids"
+        params <- list(
+          "identifiers" = paste0(ids, collapse = "%0d"),
+          "species" = stringSpecies(self$organism)
+        )
+        request <- httr::POST(url, body = params)
+        if (httr::status_code(request) == 200) {
+          result <- jsonlite::fromJSON(rawToChar(httr::content(request, "raw")))
+          if (is.data.frame(result) && nrow(result) > 0) {
+            result <- result[, c("queryItem", "stringId", "preferredName")]
+            colnames(result) <- c("input", "target", "name")
+            return(result)
+          }
         }
+        NULL
       }
-      NULL
+      result <- fetch(geneList)
+      # STRING answers once per protein in a request, so of two IDs for the same protein only one
+      # comes back. Ask again for the missing IDs until no more are resolved.
+      while (!is.null(result)) {
+        missing <- setdiff(geneList, result$input)
+        more <- if (length(missing)) tryCatch(fetch(missing), error = function(e) NULL) else NULL
+        if (is.null(more)) break
+        more <- more[!more$input %in% result$input, , drop = FALSE]
+        if (nrow(more) == 0) break
+        result <- rbind(result, more)
+      }
+      result
     },
 
     #' PANTHER-specific gene conversion
@@ -689,10 +706,11 @@ ORAEnrichmentSession <- R6::R6Class(
       # Tissue ontologies
       df <- private$attachLinksToDF(df, "BTO", "https://www.ebi.ac.uk/ols/ontologies/bto/terms?iri=http%3A%2F%2Fpurl.obolibrary.org%2Fobo%2FBTO_", gSub = "BTO:")
 
-      # Regulatory elements
-      df <- private$attachLinksToDF(df, "TF", "http://gene-regulation.com/cgi-bin/pub/databases/transfac/search.cgi?species=Homo_sapiens&factor=")
+      # Regulatory elements (clusterProfiler's TF and MIRNA are MSigDB GTRD and miRDB sets, linked with MSigDB below)
+      msigdbTargets <- identical(self$toolName, ToolId$CLUSTERPROFILER)
+      if (!msigdbTargets) df <- private$attachLinksToDF(df, "TF", "http://gene-regulation.com/cgi-bin/pub/databases/transfac/search.cgi?species=Homo_sapiens&factor=")
       df <- private$attachLinksToDF(df, "CollecTRI", "https://www.genecards.org/cgi-bin/carddisp.pl?gene=")
-      df <- private$attachLinksToDF(df, "MIRNA", "https://www.mirbase.org/textsearch.shtml?q=", gSub = "MIRNA:")
+      if (!msigdbTargets) df <- private$attachLinksToDF(df, "MIRNA", "https://www.mirbase.org/textsearch.shtml?q=", gSub = "MIRNA:")
 
       # Pharmacogenomics
       df <- private$attachLinksToDF(df, "PharmGKB", "https://www.clinpgx.org/chemical/")
@@ -704,9 +722,13 @@ ORAEnrichmentSession <- R6::R6Class(
       # Rummagene terms with the PubMed Central id of the paper.
       df <- private$attachLiteratureLinks(df)
 
-      # MSigDB-only collections: the set's page on the MSigDB website (term ID = set name)
-      for (src in MSIGDB_CARD_SOURCES)
-        df <- private$attachLinksToDF(df, src, "https://www.gsea-msigdb.org/gsea/msigdb/human/geneset/", urlSuffix = ".html")
+      # MSigDB-only collections: the set's page on the MSigDB website (term ID = set name).
+      # Mouse runs use MSigDB's mouse collections where they exist (see msigdb_sets), whose pages are under mouse/.
+      mouse <- isTRUE(MSIGDB_SPECIES[as.character(self$organism)] == "Mus musculus")
+      for (src in c(MSIGDB_CARD_SOURCES, if (msigdbTargets) c("TF", "MIRNA"))) {
+        sp <- if (mouse && !is.null(MSIGDB_MOUSE_CODES[[src]])) "mouse" else "human"
+        df <- private$attachLinksToDF(df, src, paste0("https://www.gsea-msigdb.org/gsea/msigdb/", sp, "/geneset/"), urlSuffix = ".html")
+      }
 
       # KEGG (special handling)
       df <- private$attachKEGGLinksToDF(df)

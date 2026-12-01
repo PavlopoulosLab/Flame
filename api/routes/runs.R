@@ -31,11 +31,6 @@ function(req, res) {
     sourceIds <- unique(as.character(unlist(b$sourceIds)))
     if (length(toolKeys) + length(sourceIds) == 0) api_abort(400, "Select at least one tool or custom source.")
 
-    total <- db_query("SELECT COUNT(*) AS n FROM runs WHERE ws = ?", list(ws))$n
-    if (total + length(toolKeys) + length(sourceIds) > FLAME_LIMITS$maxRuns)
-      api_abort(409, sprintf("A workspace can hold at most %d runs. Remove some runs first.", FLAME_LIMITS$maxRuns))
-    if (active_job_count(ws) + length(toolKeys) + length(sourceIds) > FLAME_LIMITS$maxActiveJobs)
-      api_abort(429, sprintf("At most %d runs can be queued or running at once in a workspace. Wait for some to finish and try again.", FLAME_LIMITS$maxActiveJobs))
     # Keep the workspace small enough to load back from a session file (and to undo Clear or Replace).
     wsBytes <- workspace_bytes(ws)
     if (wsBytes >= FLAME_LIMITS$maxSessionBytes)
@@ -44,6 +39,10 @@ function(req, res) {
 
     perTool <- b$perTool %||% list()
     created <- list(); reused <- list(); skipped <- list()
+    # Runs to make. They are inserted only after every lookup and limit check has passed,
+    # so a bad source or list ID, or a full workspace, creates no runs at all.
+    todo <- list()
+    plan_run <- function(...) todo[[length(todo) + 1]] <<- list(...)
 
     insert_run <- function(toolKey, toolId, params, bgName, runParadigm = ParadigmId$ORA) {
       ids <- next_run_ids(ws, toolKey, toolId)
@@ -82,9 +81,8 @@ function(req, res) {
         existing <- db_query("SELECT id, taxid, params_json FROM runs WHERE ws = ? AND tool = ? AND paradigm = 'GSEA' AND status != 'error' AND COALESCE(result_count, 1) > 0 AND list_id = ?", list(ws, toolId, lstRow$id))
         match <- Filter(function(i) { p <- from_json(existing$params_json[i]); run_params_match(p, params, existing$taxid[i], lstRow$taxid) && identical(p$listHash, params$listHash) }, seq_len(nrow(existing)))
         if (length(match) > 0) { reused[[length(reused) + 1]] <- existing$id[match[[1]]]; next }
-        runId <- insert_run(paste0(key, "-gsea"), toolId, params, NULL, ParadigmId$GSEA)
-        submit_run(ws, runId, list(kind = "gsea", lst = lst, params = params))
-        created[[length(created) + 1]] <- runId
+        plan_run(key = paste0(key, "-gsea"), toolId = toolId, params = params, bgName = NULL, paradigm = ParadigmId$GSEA,
+                 job = list(kind = "gsea", lst = lst, params = params))
         next
       }
       bgRow <- NULL
@@ -102,10 +100,9 @@ function(req, res) {
                       seq_len(nrow(existing)))
       if (length(match) > 0) { reused[[length(reused) + 1]] <- existing$id[match[[1]]]; next }
 
-      runId <- insert_run(key, toolId, params, params$backgroundList)
-      submit_run(ws, runId, list(kind = "ora", toolId = toolId, lst = lst, params = params,
-                                 bg = if (identical(params$backgroundMode, "custom")) bg else NULL))
-      created[[length(created) + 1]] <- runId
+      plan_run(key = key, toolId = toolId, params = params, bgName = params$backgroundList, paradigm = ParadigmId$ORA,
+               job = list(kind = "ora", toolId = toolId, lst = lst, params = params,
+                          bg = if (identical(params$backgroundMode, "custom")) bg else NULL))
     }
 
     # Custom gene sets with a ranked list: GSEA (clusterProfiler/fgsea) on the user's own signatures.
@@ -115,10 +112,10 @@ function(req, res) {
         cfg <- perTool[["custom"]] %||% list()
         corr <- as.character(cfg$correction %||% "BH"); if (!corr %in% c("BH", "bonferroni", "none")) corr <- "BH"
         params <- list(geneListName = lstRow$name, datasources = src$name, threshold = 1, namespace = "ENTREZGENE_ACC",
-                       metric = corr, backgroundMode = "genome", customSourceId = sid, paradigm = ParadigmId$GSEA)
-        runId <- insert_run("custom-gsea", paste0("Custom: ", src$name), params, NULL, ParadigmId$GSEA)
-        submit_run(ws, runId, list(kind = "gsea", lst = lst, params = params, sets = src$sets))
-        created[[length(created) + 1]] <- runId
+                       metric = corr, backgroundMode = "genome", customSourceId = sid, paradigm = ParadigmId$GSEA,
+                       listHash = list_content_hash(lstRow))
+        plan_run(key = "custom-gsea", toolId = paste0("Custom: ", src$name), params = params, bgName = NULL, paradigm = ParadigmId$GSEA,
+                 job = list(kind = "gsea", lst = lst, params = params, sets = src$sets))
       }
       sourceIds <- character(0)
     }
@@ -133,10 +130,26 @@ function(req, res) {
       params <- list(geneListName = lstRow$name, datasources = src$name, threshold = thr, namespace = "USERINPUT",
                      metric = corr, backgroundMode = if (is.null(bgRow)) "genome" else "custom",
                      backgroundList = if (is.null(bgRow)) NULL else bgRow$name, customSourceId = sid)
-      runId <- insert_run("custom", paste0("Custom: ", src$name), params, params$backgroundList)
-      submit_run(ws, runId, list(kind = "gmt", lst = lst, sets = src$sets, sourceName = src$name,
-                                 threshold = thr, correction = corr,
-                                 bgIds = if (is.null(bgRow)) NULL else from_json(bgRow$ids_json)))
+      params$listHash <- list_content_hash(lstRow, bgRow)
+      plan_run(key = "custom", toolId = paste0("Custom: ", src$name), params = params, bgName = params$backgroundList, paradigm = ParadigmId$ORA,
+               job = list(kind = "gmt", lst = lst, sets = src$sets, sourceName = src$name,
+                          threshold = thr, correction = corr,
+                          bgIds = if (is.null(bgRow)) NULL else from_json(bgRow$ids_json)))
+    }
+
+    # Only the runs this request makes count against the limits, not reused or skipped tools.
+    if (length(todo) > 0) {
+      # A metabolite analysis that has not yet become a run will become one, so it counts too.
+      total <- db_query("SELECT COUNT(*) AS n FROM runs WHERE ws = ?", list(ws))$n +
+        db_query("SELECT COUNT(*) AS n FROM analyses WHERE ws = ? AND type = 'metabolites' AND run_id IS NULL AND status IN ('running', 'complete')", list(ws))$n
+      if (total + length(todo) > FLAME_LIMITS$maxRuns)
+        api_abort(409, sprintf("A workspace can hold at most %d runs. Remove some runs first.", FLAME_LIMITS$maxRuns))
+      if (active_job_count(ws) + length(todo) > FLAME_LIMITS$maxActiveJobs)
+        api_abort(429, sprintf("At most %d runs can be queued or running at once in a workspace. Wait for some to finish and try again.", FLAME_LIMITS$maxActiveJobs))
+    }
+    for (t in todo) {
+      runId <- insert_run(t$key, t$toolId, t$params, t$bgName, t$paradigm)
+      submit_run(ws, runId, t$job)
       created[[length(created) + 1]] <- runId
     }
 
@@ -159,8 +172,15 @@ function(req, res) {
   row <- tryCatch(get_list(ws, r$list_name), flame_api_error = function(e) NULL)
   p <- tryCatch(from_json(r$params_json), error = function(e) list())
   if (is.null(row) || is.null(p$listHash)) return(NULL)
+  if (.list_holds_run(ws, row, r)) row else NULL
+}
+
+# Whether a list still holds what a run analysed (TRUE when the run has no content hash to check).
+.list_holds_run <- function(ws, row, r) {
+  p <- tryCatch(from_json(r$params_json), error = function(e) list())
+  if (is.null(p$listHash)) return(TRUE)
   bg <- if (identical(p$backgroundMode, "custom") && length(p$backgroundList)) tryCatch(get_list(ws, p$backgroundList), flame_api_error = function(e) NULL)
-  if (identical(list_content_hash(row), p$listHash) || identical(list_content_hash(row, bg), p$listHash)) row else NULL
+  identical(list_content_hash(row), p$listHash) || identical(list_content_hash(row, bg), p$listHash)
 }
 
 #* One run with status
@@ -196,16 +216,24 @@ function(req, res, id) {
     out <- run_output(ws, id)
     ct <- out$conversionTable
     inputs <- if (!is.null(ct)) unique(as.character(ct$input)) else character(0)
-    lstRow <- .run_list_row(ws, r)
-    lstIds <- if (!is.null(lstRow)) from_json(lstRow$ids_json) else inputs
+    # What the run analysed. An ORA run stores its input size and unmapped IDs, and a custom-set ORA
+    # run maps every input. Otherwise use the run's list, unless it was edited since (then only the
+    # mapped inputs are known).
+    conv <- out$details$conversion
+    p <- tryCatch(from_json(r$params_json), error = function(e) list())
+    customOra <- !is.null(p$customSourceId) && !identical(r$paradigm, "GSEA")
+    lstRow <- if (is.null(conv$inputSize) && is.null(out$inputIds) && !customOra) .run_list_row(ws, r)
+    if (!is.null(lstRow) && !.list_holds_run(ws, lstRow, r)) lstRow <- NULL
+    lstIds <- if (!is.null(out$inputIds)) as.character(unlist(out$inputIds)) else if (!is.null(lstRow)) from_json(lstRow$ids_json) else inputs
     mapped <- intersect(lstIds, inputs)
+    useConv <- is.null(out$inputIds) && !is.null(conv$inputSize)
     c(obj, list(
       details = out$details,
       backgroundSize = out$backgroundSize,
       sourcesWithHits = as.list(if (!is.null(out$results)) sort(unique(as.character(out$results$Source))) else character(0)),
-      inputSize = length(lstIds),
-      mappedCount = length(mapped),
-      unmapped = as.list(setdiff(lstIds, inputs)),
+      inputSize = if (useConv) conv$inputSize else length(lstIds),
+      mappedCount = if (useConv) conv$convertedSize %||% 0L else length(mapped),
+      unmapped = as.list(if (useConv) as.character(unlist(conv$unconvertedInputs)) else setdiff(lstIds, inputs)),
       noHitAnalytes = as.list(out$noHitAnalytes %||% character(0)),
       significantTerms = out$resultCount %||% 0L
     ))

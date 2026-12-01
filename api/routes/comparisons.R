@@ -51,8 +51,9 @@ function(req, res) {
   api_handle(res, {
     ws <- require_workspace(req)
     b <- body_of(req)
+    kind <- as.character(b$kind %||% "")
+    if (length(kind) != 1 || !kind %in% c("bubble", "pin")) api_abort(400, "kind must be bubble or pin.")
     cs <- .comparison_for(ws, b$runIds)
-    kind <- if (identical(b$kind, "pin")) "pin" else "bubble"
     as.list(comparison_overview_terms(cs, b$filters %||% list(), kind, as.character(b$metric %||% ""),
                                       as.character(b$runId %||% "")))
   })

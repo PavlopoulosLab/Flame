@@ -42,7 +42,9 @@ PANTHERORAStrategy <- R6::R6Class("PANTHERORAStrategy",
         inputList, organism, backgroundList, pantherDatasets, correction
       )
 
-      if (!private$areResponsesValid(allResponses)) {
+      # Keep the datasets that answered: one failed request does not discard the others.
+      allResponses <- private$validResponses(allResponses)
+      if (length(allResponses) == 0) {
         return(NULL)
       }
 
@@ -121,21 +123,18 @@ PANTHERORAStrategy <- R6::R6Class("PANTHERORAStrategy",
           )
         }
 
-        response <- httr::POST(url, body = params, encode = "form")
+        # A network error counts as a failed dataset, like a non-200 reply.
+        response <- tryCatch(httr::POST(url, body = params, encode = "form"), error = function(e) list(status_code = NA_integer_))
         allResults[[dataset]] <- response
       }
 
       return(allResults)
     },
 
-    areResponsesValid = function(responseList) {
-      for (dataset in names(responseList)) {
-        if (responseList[[dataset]]$status_code != 200) {
-          renderWarning(paste("Connection to PANTHER failed for", dataset))
-          return(FALSE)
-        }
-      }
-      return(TRUE)
+    validResponses = function(responseList) {
+      ok <- vapply(responseList, function(r) identical(as.integer(r$status_code), 200L), logical(1))
+      for (dataset in names(responseList)[!ok]) renderWarning(paste("Connection to PANTHER failed for", private$mapPantherDatasetToFlameSource(dataset)))
+      responseList[ok]
     },
 
     parseResponses = function(responseList, metric, threshold) {
@@ -158,11 +157,9 @@ PANTHERORAStrategy <- R6::R6Class("PANTHERORAStrategy",
 
         if (nchar(responseBody) == 0) next
 
-        tryCatch({
-          pantherResult <- jsonlite::fromJSON(responseBody)
-        }, error = function(e) {
-          next
-        })
+        # A body that is not JSON (e.g. an HTML error page) skips this dataset only.
+        pantherResult <- tryCatch(jsonlite::fromJSON(responseBody), error = function(e) NULL)
+        if (is.null(pantherResult)) next
 
         if (!"results" %in% names(pantherResult)) next
         if (!"result" %in% names(pantherResult$results)) next

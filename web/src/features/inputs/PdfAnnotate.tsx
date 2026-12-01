@@ -54,6 +54,7 @@ function PdfDocument({ source, organism, kinds, active, rerun, onCreated, onStat
   const [popup, setPopup] = useState<{ page: number; x: number; y: number; key: string } | null>(null)
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [width, setWidth] = useState(860)
+  const [taggedOrg, setTaggedOrg] = useState(organism)   // the organism the gene IDs were tagged for
   const wrap = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -97,7 +98,7 @@ function PdfDocument({ source, organism, kinds, active, rerun, onCreated, onStat
         const r = await api<{ entities: Entity[] }>('/inputs/textmining/annotate', { body: { text, organismTaxId: organism, kinds: [...kinds] } })
         for (const e of r.entities) { const k = `${e.kind}\u0001${e.name}\u0001${e.id}`; if (!seen.has(k)) { seen.add(k); found.push(e) } }
       }
-      setEntities(found)
+      setEntities(found); setTaggedOrg(organism)
       setShown(new Set(kinds))
       const genes = found.filter((e) => e.kind === 'genes')
       const amb = (n: string) => new Set(genes.filter((g) => g.name.toLowerCase() === n.toLowerCase()).map((g) => g.id)).size > 1
@@ -228,7 +229,8 @@ function PdfDocument({ source, organism, kinds, active, rerun, onCreated, onStat
               </tr>
             ))}</tbody>
           </table></div>
-          {chosen.size > 0 && <SaveList ids={[...chosen]} defaultName={`Genes from ${(file?.name ?? 'PDF').replace(/\.pdf$/i, '')}`.slice(0, 70)} organism={organism} idFormat="USERINPUT" showOrganism={false}
+          {taggedOrg !== organism && <Note kind="info">These genes were found for the organism used before. Press Annotate again to find them for the organism picked now.</Note>}
+          {chosen.size > 0 && <SaveList ids={[...chosen]} defaultName={`Genes from ${(file?.name ?? 'PDF').replace(/\.pdf$/i, '')}`.slice(0, 70)} organism={taggedOrg} idFormat="USERINPUT" showOrganism={false}
             meta={{ method: 'textmining-pdf', source: file?.name ?? 'PDF' }} onCreated={onCreated} />}
         </details>
       )}
@@ -394,10 +396,10 @@ function PdfPage({ pdf, pageNumber, width, entities, shown, onHits, onPick, popu
   useEffect(() => {
     if (!ready || !entities || !layer.current || !box.current || !view.current) { setHits([]); return }
     const { text, nodes } = textLayerString(layer.current)
-    const keyOf = new Map<string, string>()
-    const kindOf = new Map<string, Kind>()
-    for (const e of entities) { const k = `${e.kind}\u0001${e.name}`; if (!keyOf.has(e.name)) { keyOf.set(e.name, k); kindOf.set(e.name, e.kind) } }
-    const mentions = findMentions(text, [...keyOf.keys()])
+    // A name tagged as several kinds (e.g. insulin: gene and chemical) is a mention of each.
+    const targets = new Map<string, { key: string; kind: Kind }[]>()
+    for (const e of entities) { const k = `${e.kind}\u0001${e.name}`, l = targets.get(e.name) ?? []; if (!l.some((x) => x.key === k)) l.push({ key: k, kind: e.kind }); targets.set(e.name, l) }
+    const mentions = findMentions(text, [...targets.keys()])
     const origin = box.current.getBoundingClientRect()
     const vp = view.current
     const out: Hit[] = []
@@ -413,7 +415,7 @@ function PdfPage({ pdf, pageNumber, width, entities, shown, onHits, onPick, popu
         const [x1, y1] = vp.convertToPdfPoint(r.left, r.top + r.height), [x2, y2] = vp.convertToPdfPoint(r.left + r.width, r.top)
         return [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)] as [number, number, number, number]
       })
-      out.push({ key: keyOf.get(m.name)!, kind: kindOf.get(m.name)!, name: m.name, boxes, pdf: pdfBoxes })
+      for (const t of targets.get(m.name)!) out.push({ key: t.key, kind: t.kind, name: m.name, boxes, pdf: pdfBoxes })
     }
     setHits(out)
     onHitsRef.current(out)

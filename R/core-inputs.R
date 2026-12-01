@@ -43,7 +43,7 @@ parse_ranked_text <- function(text, skipFirstRow = FALSE) {
   id <- vapply(parts, function(p) p[1] %||% "", character(1))
   score <- suppressWarnings(vapply(parts, function(p) as.numeric(p[2] %||% NA), numeric(1)))
   valid <- nzchar(id) & grepl("^[A-Za-z0-9_.:-]+$", id) & is.finite(score)
-  dup <- duplicated(tolower(id)) & valid
+  dup <- rep(FALSE, length(id)); dup[valid] <- duplicated(tolower(id[valid]))   # an invalid line does not hide a later valid one
   keep <- valid & !dup
   list(ids = id[keep], scores = score[keep], total = length(lines), unique = sum(keep),
        duplicates = sum(dup), invalid = sum(!valid),
@@ -123,9 +123,15 @@ volcano_default_mapping <- function(df) {
 reduction_default_mapping <- function(df) {
   allCols <- names(df); numericCols <- allCols[vapply(df, is.numeric, logical(1))]
   idCandidates <- allCols[!allCols %in% numericCols]
-  id <- if (length(idCandidates) > 0) idCandidates[1] else allCols[1]
-  x <- if (length(numericCols) >= 1) numericCols[1] else ""
-  y <- if (length(numericCols) >= 2) numericCols[2] else ""
+  # A column named like an ID wins (numeric Entrez IDs too, when two other numeric columns remain for X and Y).
+  # Whole names only, so gene properties such as gene_biotype or gene_length are not taken as IDs.
+  idLike <- allCols[grepl("^(genes?|gene[._ ]?(id|symbol|name)s?|entrez([._ ]?gene)?([._ ]?id)?|(hgnc[._ ]?)?symbols?|ensembl([._ ]?gene)?([._ ]?id)?|feature([._ ]?(id|name))?|probe([._ ]?set)?([._ ]?id)?|id[._ ]?ref|protein([._ ]?id)?|uniprot([._ ]?(id|ac|accession))?|ids?|name)$", tolower(allCols), perl = TRUE)]
+  idLike <- idLike[!idLike %in% numericCols | length(numericCols) >= 3]
+  idLike <- c(idLike[!idLike %in% numericCols], idLike[idLike %in% numericCols])
+  id <- if (length(idLike)) idLike[1] else if (length(idCandidates) > 0) idCandidates[1] else allCols[1]
+  coordCols <- setdiff(numericCols, id)
+  x <- if (length(coordCols) >= 1) coordCols[1] else ""
+  y <- if (length(coordCols) >= 2) coordCols[2] else ""
   colorCand <- setdiff(allCols, c(id, x, y))
   cat <- setdiff(colorCand, numericCols)
   list(id = id, x = x, y = y,

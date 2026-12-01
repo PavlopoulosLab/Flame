@@ -22,10 +22,14 @@ async function figurePng(): Promise<string | null> {
   try { return await Plotly.toImage(el as unknown as Plotly.PlotlyHTMLElement, { format: 'png', width: el.clientWidth, height: el.clientHeight, scale: 2 }) } catch { return null }
 }
 
+/** The table to export: the one chosen while it still exists (e.g. not the two-way ANOVA after a one-way test), else all. */
+export const exportChoice = (which: string, ids: string[]) => (which === 'all' || ids.includes(which) ? which : 'all')
+
 /** Export the statistics as tables, in many formats, or copy one table to paste into Excel or Prism. */
 export function BenchExport({ res, name = '' }: { res: ExportResult; /** One gene / readout shown: in the file names. */ name?: string }) {
   const tables = useMemo(() => resultTables(res), [res])
-  const [which, setWhich] = useState('all')
+  const [pick, setWhich] = useState('all')
+  const which = exportChoice(pick, tables.map((t) => t.id))
   const [busy, setBusy] = useState<Format | null>(null)
   const [copied, setCopied] = useState(false)
   const chosen = which === 'all' ? tables : tables.filter((t) => t.id === which)

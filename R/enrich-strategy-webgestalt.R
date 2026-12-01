@@ -82,15 +82,15 @@ WebGestaltORAStrategy <- R6::R6Class("WebGestaltORAStrategy",
         hostName = "https://www.webgestalt.org/"
       ))
 
-      # Calculate background size
+      if (!private$isResultValid(result)) {
+        return(NULL)
+      }
+
+      # Calculate background size (after the results: a failed lookup only leaves it unknown)
       backgroundSize <- if (is.null(backgroundList)) {
         private$getWebgestaltBackgroundSize(organism = organismName)
       } else {
         length(backgroundList)
-      }
-
-      if (!private$isResultValid(result)) {
-        return(NULL)
       }
 
       # Parse result
@@ -160,10 +160,18 @@ WebGestaltORAStrategy <- R6::R6Class("WebGestaltORAStrategy",
     # WebGestalt-specific helper methods
     # -------------------------------------------------------------------------
 
+    # Protein-coding genes, not the whole "genome" set that is analysed: WebGestalt tests against the
+    # reference genes that have annotations, which is close to this count (the full set adds about
+    # 40,000 mostly unannotated non-coding genes in human). NULL when the lookup fails.
     getWebgestaltBackgroundSize = function(organism = "hsapiens", referenceSet = "genome_protein-coding") {
       url <- sprintf("https://www.webgestalt.org/api/reference?organism=%s&referenceSet=%s", organism, referenceSet)
-      x <- read.csv(url(url), header = FALSE)
-      return(length(x$V1))
+      tryCatch({
+        x <- read.csv(url(url), header = FALSE)
+        length(x$V1)
+      }, error = function(e) {
+        warning("The WebGestalt reference size could not be fetched, so fold enrichment is left empty: ", conditionMessage(e), call. = FALSE)
+        NULL
+      })
     }
   )
 )

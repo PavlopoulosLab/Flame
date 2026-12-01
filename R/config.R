@@ -1052,8 +1052,10 @@ DATASOURCES_PRINT <- list(
     "PharmGKB" = "PharmGKB",
     "LINCS" = "LINCS"
   ),
+  # clusterProfiler serves TF and MIRNA from MSigDB C3 (GTRD and miRDB), the other tools from TRANSFAC and miRTarBase.
   'Regulatory motifs in DNA' = list(
-    "TRANSFAC" = "TF", "CollecTRI TFs" = "CollecTRI", "miRTarBase" = "MIRNA"
+    "TF targets (TRANSFAC, or GTRD in clusterProfiler)" = "TF", "CollecTRI TFs" = "CollecTRI",
+    "miRNA targets (miRTarBase, or miRDB in clusterProfiler)" = "MIRNA"
   ),
   'Literature' = list(
     "PubMed publications (STRING)" = "PUBMED", "GeneSigDB published signatures" = "GENESIGDB",

@@ -66,7 +66,6 @@ export function NutritionInput({ title, example, onClose, onCreated }: { title: 
     await Promise.all(jobs)
     if (!live()) return
     setBusy(null)
-    setTab((cur) => cur)
   }
   useEffect(() => { if (example) search('curcumin') // the example runs by itself
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -114,7 +113,11 @@ export function NutritionInput({ title, example, onClose, onCreated }: { title: 
   }
   const count = (s: Source) => (s === 'gwas' ? (trait ? trait.r.genes.length : traits ? `${traits.length} traits` : null) : ok(s)?.genes.length ?? (results[s] ? '—' : null))
   const anything = Object.keys(results).length > 0 || traits !== null
-  const cur = shownResult(tab)
+  // 'All sources' needs two sources with genes: otherwise show the first source that has some.
+  const shownTab: Source | 'all' = tab === 'all' && !combined
+    ? (SOURCES.map((s) => s.id).find((s) => s !== 'gwas' && sources.has(s) && ok(s)?.genes.length) ?? (sources.has('gwas') && traits?.length ? 'gwas' : SOURCES.find((s) => sources.has(s.id))?.id ?? 'all'))
+    : tab
+  const cur = shownResult(shownTab)
   const errOf = (s: Source) => { const r = results[s]; return r && 'error' in r ? r.error : null }
 
   return (
@@ -147,26 +150,26 @@ export function NutritionInput({ title, example, onClose, onCreated }: { title: 
         {anything && !busy && (
           <>
             <nav className="view-tabs" aria-label="Sources found">
-              {combined && <span className={`view-tab${tab === 'all' ? ' active' : ''}`}><button onClick={() => setTab('all')}>All sources ({combined.genes.length})</button></span>}
+              {combined && <span className={`view-tab${shownTab === 'all' ? ' active' : ''}`}><button onClick={() => setTab('all')}>All sources ({combined.genes.length})</button></span>}
               {SOURCES.filter((s) => sources.has(s.id)).map((s) => (
-                <span key={s.id} className={`view-tab${tab === s.id ? ' active' : ''}`}><button onClick={() => setTab(s.id)}>{s.label}{count(s.id) != null ? ` (${count(s.id)})` : ''}</button></span>
+                <span key={s.id} className={`view-tab${shownTab === s.id ? ' active' : ''}`}><button onClick={() => setTab(s.id)}>{s.label}{count(s.id) != null ? ` (${count(s.id)})` : ''}</button></span>
               ))}
             </nav>
-            {tab !== 'all' && tab !== 'gwas' && errOf(tab) && <Note kind="info">{errOf(tab)}</Note>}
-            {DIRECTED.includes(tab as Source) && ok(tab as Source) && (
+            {shownTab !== 'all' && shownTab !== 'gwas' && errOf(shownTab) && <Note kind="info">{errOf(shownTab)}</Note>}
+            {DIRECTED.includes(shownTab as Source) && ok(shownTab as Source) && (
               <div className="row wrap small">
-                {ok(tab as Source)!.matched && <span className="muted">Matched as <strong>{ok(tab as Source)!.matched}</strong>.</span>}
+                {ok(shownTab as Source)!.matched && <span className="muted">Matched as <strong>{ok(shownTab as Source)!.matched}</strong>.</span>}
                 <Segmented label="Effect on expression" value={dir} onChange={setDir}
                   options={[{ value: 'any', label: 'Any interaction' }, { value: 'up', label: 'Raises expression' }, { value: 'down', label: 'Lowers expression' }]} />
               </div>
             )}
-            {tab === 'geo' && ok('geo')?.studies && (
+            {shownTab === 'geo' && ok('geo')?.studies && (
               <details className="small"><summary>{ok('geo')!.studies!.length} GEO {ok('geo')!.studies!.length === 1 ? 'study' : 'studies'} used</summary>
                 <ul>{ok('geo')!.studies!.map((x) => <li key={x.gse}><a href={`https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=${encodeURIComponent(x.gse.split(',')[0])}`} target="_blank" rel="noopener noreferrer">{x.gse}</a> {x.title}</li>)}</ul>
               </details>
             )}
-            {tab === 'uniprot' && ok('uniprot') && <p className="small muted">ChEBI entry: <strong>{ok('uniprot')!.term}</strong> ({ok('uniprot')!.chebi}).</p>}
-            {tab === 'gwas' && (
+            {shownTab === 'uniprot' && ok('uniprot') && <p className="small muted">ChEBI entry: <strong>{ok('uniprot')!.term}</strong> ({ok('uniprot')!.chebi}).</p>}
+            {shownTab === 'gwas' && (
               <div className="stack-sm">
                 {traits && !traits.length && <Note kind="info">No diet or nutrient trait matches “{searched}”. Try “… intake”, “… level” or “… consumption”.</Note>}
                 {traits && traits.length > 0 && (

@@ -2,10 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import { useConfig, useCreateList, useListLimits, useStartRuns, useWorkspace } from '../api/hooks'
+import { useConfig, useCreateList, useDeleteList, useListLimits, useStartRuns, useWorkspace } from '../api/hooks'
 import type { AnalyteList, Run, ToolConfig } from '../api/types'
 import { ErrorNote, Field, Modal, Note } from '../components/ui'
 import { ToolLogo } from '../components/ToolLogo'
+import { plural } from '../lib/format'
 import { splitByScore } from '../lib/updown'
 
 const GO = [
@@ -179,6 +180,18 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
   )
 }
 
+/** Why the two lists of a split do not fit in the workspace, or null. */
+export function splitNoRoom(listCount: number, maxLists: number): string | null {
+  return maxLists > 0 && listCount + 2 > maxLists
+    ? `This saves 2 lists, but the workspace has ${listCount} of at most ${maxLists}. Delete ${plural(listCount + 2 - maxLists, 'list')} first.` : null
+}
+
+/** Saves the up list, then the down list. If the down list fails, the up list is deleted again, so no half pair is left. */
+export async function saveSplitPair<T extends { id: string }>(mk: (dir: 'up' | 'down') => Promise<T>, remove: (id: string) => Promise<unknown>) {
+  const up = await mk('up')
+  try { await mk('down') } catch (e) { await remove(up.id).catch(() => undefined); throw e }
+}
+
 /**
  * Up & down from a ranked list (IDs with signed scores, such as log2 fold changes): positive
  * scores form the up list and negative ones the down list, saved as a linked pair like the
@@ -186,6 +199,9 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
  */
 export function SplitUpDown({ list, lists, onPair }: { list: AnalyteList; lists: AnalyteList[]; onPair: (pairId: string) => void }) {
   const create = useCreateList()
+  const del = useDeleteList()
+  const maxLists = useConfig().data?.limits.maxLists ?? 0
+  const noRoom = splitNoRoom(lists.length, maxLists)
   const full = useQuery({
     queryKey: ['list-scores', list.id],
     queryFn: () => api<AnalyteList & { ids: string[]; scores?: number[] }>(`/lists/${encodeURIComponent(list.id)}`),
@@ -208,8 +224,7 @@ export function SplitUpDown({ list, lists, onPair }: { list: AnalyteList; lists:
       const cutoffs = { score: minAbs, top: Math.min(maxPer ?? maxIds, maxIds) }
       const mk = (dir: 'up' | 'down', ids: string[]) => create.mutateAsync({ name: `${list.name} ${dir}`, ids, organismTaxId: list.organismTaxId, idFormat: list.idFormat,
         uniqueName: true, meta: { method: 'ranked-split', direction: dir, pairId, cutoffs, sourceListId: list.id } })
-      await mk('up', split.up)
-      await mk('down', split.down)
+      await saveSplitPair((dir) => mk(dir, split[dir]), (id) => del.mutateAsync(id))
       onPair(pairId)
     } catch { /* shown below */ } finally { setBusy(false) }
   }
@@ -243,8 +258,9 @@ export function SplitUpDown({ list, lists, onPair }: { list: AnalyteList; lists:
           </p>
           {capped && <p className="muted small">A list holds at most {maxIds.toLocaleString()} genes; only the strongest are kept. Raise the score cut-off to choose them yourself.</p>}
           {unsigned && <Note kind="warning">All scores have the same sign. Up &amp; down needs signed scores, such as log2 fold changes or sign(log2FC) × −log10 p.</Note>}
+          {noRoom && <Note kind="warning">{noRoom}</Note>}
           <div className="row end">
-            <button type="button" className="btn btn-primary btn-sm" disabled={busy || !split.up.length || !split.down.length} onClick={() => save()}>
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy || !!noRoom || !split.up.length || !split.down.length} onClick={() => save()}>
               {busy ? 'Saving…' : 'Save as up & down lists and continue →'}
             </button>
           </div>

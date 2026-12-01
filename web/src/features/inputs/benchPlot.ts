@@ -155,9 +155,13 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
       textposition: 'inside', insidetextanchor: 'middle',
       textfont: { color: bw ? (DARK.has(BW_FILLS[i % BW_FILLS.length]) ? '#ffffff' : ink) : '#ffffff', size: o.font - 1 },
     }))
-    const yr = [num(o.yMin), num(o.yMax)]
-    return { data, layout: { ...page, barmode: 'stack', xaxis: { ...axisStyle, ...xTicks, title: { text: o.xTitle, font: tfont('xTitle', o.font) } },
-      yaxis: { ...axisStyle, ...yTicks, title: { text: yTitle, font: tfont('yTitle', o.font) }, type: o.logY ? 'log' : 'linear', ...(yr[0] != null && yr[1] != null ? { range: o.logY ? yr.map((v) => Math.log10(v!)) : yr } : { rangemode: 'tozero' }) },
+    // One bound set: the other stays automatic. Log axis: Plotly takes the range in log10 units.
+    const yr = [num(o.yMin), num(o.yMax)].map((v) => (v == null ? null : o.logY ? Math.log10(Math.max(v, 1e-12)) : v))
+    const yRange = yr[0] != null && yr[1] != null ? { range: yr }
+      : yr[0] != null ? { range: yr, autorange: 'max', rangemode: 'tozero' } : yr[1] != null ? { range: yr, autorange: 'min', rangemode: 'tozero' } : { rangemode: 'tozero' }
+    // A category axis: group names such as 0, 24, 48 (hours) are names, not positions on a number line.
+    return { data, layout: { ...page, barmode: 'stack', xaxis: { ...axisStyle, ...xTicks, type: 'category', categoryorder: 'array', categoryarray: groups, title: { text: o.xTitle, font: tfont('xTitle', o.font) } },
+      yaxis: { ...axisStyle, ...yTicks, title: { text: yTitle, font: tfont('yTitle', o.font) }, type: o.logY ? 'log' : 'linear', ...yRange },
       legend, showlegend, margin: { l: 70, r: 10, t: topM, b: 80 } }, broken: null as [number, number] | null }
   }
 
@@ -315,14 +319,16 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
   const xEdge = (k - 1) / 2 * step + 0.8 * step
   const xaxis = { ...axisStyle, ...xTicks, anchor: 'y', range: one ? [-xEdge, xEdge] : [-0.6, ts.length - 0.4], title: { text: o.xTitle || (one && res.logScale && ts[0].target !== 'value' ? ts[0].target : ''), font: tfont('xTitle', o.font) },
     ...(one ? { tickvals: groups.map((_, gi) => pos(0, gi)), ticktext: groups } : { tickvals: ts.map((_, i) => i), ticktext: ts.map((t) => t.target) }) }
-  const yr = [num(o.yMin), num(o.yMax)]
-  const userRange = yr[0] != null && yr[1] != null && yr[1]! > yr[0]! ? (o.logY ? yr.map((v) => Math.log10(Math.max(v!, 1e-12))) : yr) : null
+  const yr = [num(o.yMin), num(o.yMax)].map((v) => (v == null ? null : o.logY ? Math.log10(Math.max(v, 1e-12)) : v))
   const pad = (ymax - ymin) * 0.04
   const autoRange = o.logY ? [ymin - pad, ymax + pad] : [ymin < 0 ? ymin - pad : 0, ymax + pad]
+  // Each bound on its own: an empty one stays automatic.
+  const lo = yr[0] ?? autoRange[0], hi = yr[1] ?? autoRange[1]
+  const userRange = (yr[0] != null || yr[1] != null) && hi > lo ? [lo, hi] : null
   const mode = o.kind === 'box' ? { boxmode: 'overlay' } : o.kind === 'violin' ? { violinmode: 'overlay' } : { barmode: 'overlay', bargap: 0 }
   const layout = broken
     ? { ...page, ...mode, xaxis, yaxis: { ...axisStyle, ...yTicks, domain: [0, low], range: [autoRange[0], broken[0]] },
-        yaxis2: { ...axisStyle, ...yTicks, domain: [high, 1], range: [broken[1], userRange?.[1] ?? upTop], anchor: 'x' },
+        yaxis2: { ...axisStyle, ...yTicks, domain: [high, 1], range: [broken[1], userRange && yr[1] != null ? userRange[1] : upTop], anchor: 'x' },
         annotations, shapes, legend, showlegend, margin: { l: 75, r: 10, t: topM, b: 80 } }
     : { ...page, ...mode, xaxis, yaxis: { ...axisStyle, ...yTicks, title: { text: yTitleXY, font: tfont('yTitle', o.font) }, type: o.logY ? 'log' : 'linear', range: userRange ?? autoRange },
         annotations, shapes, legend, showlegend, margin: { l: 70, r: 10, t: topM, b: 80 } }

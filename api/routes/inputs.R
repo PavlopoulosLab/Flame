@@ -498,13 +498,15 @@ function(req, res) {
 }
 
 #* Bench Data, "which test?": GraphPad Prism's normality tests per group (and row), equal-SD
-#* checks, QQ-plot points and a recommended test. Body: { text, fileName?, layout?, groups?, log?, matched? }
+#* checks, QQ-plot points and a recommended test. Body: { text, fileName?, layout?, groups?, log?, matched?,
+#* helper?: none|qpcr|western, refs? (qPCR), loading? (western) }: the helper's values are checked, as analysed.
 #* @post /bench/normality
 #* @serializer flamejson
 function(req, res) {
   b <- body_of(req)
   .fetch_here(res, bench_normality(.text_arg(b), as.character(b$fileName %||% ""), as.character(b$layout %||% "auto"),
-                                   sampleGroups = b$groups, log = isTRUE(b$log), matched = isTRUE(b$matched)))
+                                   sampleGroups = b$groups, log = isTRUE(b$log), matched = isTRUE(b$matched),
+                                   helper = as.character(b$helper %||% "none"), refs = b$refs, loading = b$loading))
 }
 
 #* Bench data: a small pasted table (column or grouped layout) analysed with a sensible default test,

@@ -195,7 +195,7 @@ clean_result_links <- function(results) {
 
 #' Execute one ORA run and return plain data (safe to call in a worker process)
 #'
-#' @return list(status, results, conversionTable, backgroundConversionTable,
+#' @return list(status, results, conversionTable, inputIds, backgroundConversionTable,
 #'   backgroundSize, noHitAnalytes, details, messages)
 execute_ora_run <- function(toolId, lst, params, backgroundList = NULL) {
   messages <- character(0)
@@ -241,6 +241,7 @@ execute_ora_run <- function(toolId, lst, params, backgroundList = NULL) {
     results = results,
     parameters = session$getParameters(),
     conversionTable = session$getConversionTable(),
+    inputIds = as.character(unlist(lst$ids)),  # the IDs this run analysed, for Run details
     backgroundConversionTable = session$getBackgroundConversionTable(),
     backgroundSize = session$getBackgroundSize(),
     noHitAnalytes = tryCatch(session$getNoHitAnalytes(), error = function(e) character(0)),

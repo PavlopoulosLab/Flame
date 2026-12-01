@@ -14,6 +14,9 @@ const UCSC_DB: Record<number, string> = {
   9606: 'hg38', 10090: 'mm39', 10116: 'rn7', 7955: 'danRer11', 7227: 'dm6', 6239: 'ce11', 4932: 'sacCer3', 559292: 'sacCer3',
   9031: 'galGal6', 9913: 'bosTau9', 9823: 'susScr11', 9615: 'canFam6', 9544: 'rheMac10', 9598: 'panTro6', 8364: 'xenTro10',
 }
+// UCSC assemblies whose coordinates differ from Ensembl's (galGal6 is GRCg6a, Ensembl has GRCg7b; canFam6 is
+// Dog10K_Boxer_Tasha, Ensembl has ROS_Cfam_1.0). Gene links search by symbol and are fine; region links are not.
+const UCSC_NOT_ENSEMBL = new Set([9031, 9615])
 const SPECIES_TAXID: Record<string, number> = Object.fromEntries(Object.entries(ENSEMBL_SPECIES).map(([t, s]) => [s.toLowerCase(), Number(t)]))
 
 export const taxidOfSpecies = (species?: string) => (species ? SPECIES_TAXID[species.toLowerCase()] : undefined)
@@ -56,7 +59,7 @@ export function regionLinks(chr: string, pos: number, taxid = 9606, flank = 50):
   const a = Math.max(1, Math.round(pos - flank)), b = Math.round(pos + flank)
   const out: OutLink[] = []
   const sp = ENSEMBL_SPECIES[taxid]
-  const ucsc = UCSC_DB[taxid]
+  const ucsc = UCSC_NOT_ENSEMBL.has(taxid) ? undefined : UCSC_DB[taxid]
   if (sp) out.push({ label: 'Ensembl genome browser', url: `https://www.ensembl.org/${sp}/Location/View?r=${enc(c)}:${a}-${b}`, group: 'Genome browsers' })
   if (ucsc) out.push({ label: 'UCSC Genome Browser', url: `https://genome.ucsc.edu/cgi-bin/hgTracks?db=${ucsc}&position=chr${enc(c === 'MT' ? 'M' : c)}:${a}-${b}`, group: 'Genome browsers' })
   if (taxid === 9606) out.push({ label: 'NCBI Genome Data Viewer', url: `https://www.ncbi.nlm.nih.gov/genome/gdv/browser/genome/?id=GCF_000001405.40&chr=${enc(c)}&from=${a}&to=${b}`, group: 'Genome browsers' })

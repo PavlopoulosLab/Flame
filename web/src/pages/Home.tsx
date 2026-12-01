@@ -24,7 +24,7 @@ const EXAMPLES = [
     text: 'A 200-gene human list run through g:Profiler and STRING, ready to explore and compare.',
   },
   { kind: 'upload', title: 'Gene list', text: '200 genes, a new random draw each time, from the 500 most changed by dexamethasone in airway cells (Himes et al. 2014).' },
-  { kind: 'volcano', title: 'Volcano plot', text: 'Dexamethasone vs untreated airway cells: pick up- and down-regulated genes (Himes et al. 2014).' },
+  { kind: 'volcano', title: 'Volcano plot', text: 'Liver tumour vs normal liver (TCGA LIHC): pick up- and down-regulated genes. A dexamethasone airway example is in the dialog too.' },
   { kind: 'reduction', title: 'UMAP / 2D plot', text: 'A real UMAP of genes from 2,638 blood cells (10x PBMC 3k): lasso the B-cell or monocyte island.' },
   { kind: 'expression', title: 'Expression matrix', text: 'Airway RNA-seq counts (8 samples): co-expression clusters, a gene map, or dex vs untreated.' },
   { kind: 'variants', title: 'Variant analysis', text: 'Annotate SNPs and VCF variants: consequence, impact, gnomAD frequency, ClinVar and traits.' },

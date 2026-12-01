@@ -83,22 +83,31 @@ type P = Props & { title: string }
 function useExample(kind: string, enabled: boolean | undefined, apply: (text: string, fileName?: string) => void) {
   const [loading, setLoading] = useState(false)
   const [source, setSource] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
   const load = () => {
-    setLoading(true)
+    setLoading(true); setError(null)
     api<{ text: string; fileName?: string; source?: string }>(`/inputs/examples/${kind}`)
       .then((ex) => { apply(ex.text, ex.fileName); setSource(ex.source ?? null) })
+      .catch(setError)   // shown by ExampleSource, so a failed example does not just vanish
       .finally(() => setLoading(false))
   }
   useEffect(() => {
     if (enabled) load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  return { load, loading, source }
+  return { load, loading, source, error }
 }
 
-/** Where the loaded example data come from. */
-function ExampleSource({ text, loading = false }: { text: string | null; loading?: boolean }) {
+/** Like Field, for buttons or several checkboxes: a <label> around them would pass a click on the caption to the first one. */
+// eslint-disable-next-line react-refresh/only-export-components -- exported for its test
+export function FieldGroup({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
+  return <div className="field" role="group" aria-label={label}><span className="field-label">{label}</span>{children}{hint && <span className="field-hint">{hint}</span>}</div>
+}
+
+/** Where the loaded example data come from, or why the example could not be loaded. */
+function ExampleSource({ text, loading = false, error = null }: { text: string | null; loading?: boolean; error?: unknown }) {
   if (loading) return <BusyBar label="Loading the example" expect={6} />
+  if (error) return <ErrorNote error={error} />
   return text ? <p className="example-source"><strong>Example data:</strong> {text}</p> : null
 }
 
@@ -192,6 +201,7 @@ function UploadPaste({ example, onClose, onCreated, title }: P) {
   useEffect(() => {
     if (!text.trim()) {
       setParsed(null)
+      setErr(null)   // an emptied box no longer shows the size error
       return
     }
     // Larger than the server accepts: say so here, with what to do, instead of sending it.
@@ -231,7 +241,7 @@ function UploadPaste({ example, onClose, onCreated, title }: P) {
           {parsed.invalid ? ` · ${parsed.invalid} skipped (e.g. ${[parsed.invalidExamples ?? []].flat().slice(0, 3).join(', ')})` : ''}
         </Note>
       )}
-      <ExampleSource text={exampleKind === 'ranked' ? rankedEx.source : ex.source} loading={ex.loading || rankedEx.loading} />
+      <ExampleSource text={exampleKind === 'ranked' ? rankedEx.source : ex.source} loading={ex.loading || rankedEx.loading} error={exampleKind === 'ranked' ? rankedEx.error : ex.error} />
         <ErrorNote error={err} />
       <SaveList ids={parsed?.ids ?? []} scores={ranked ? parsed?.scores : undefined} defaultName={ranked ? 'My ranked genes' : 'My genes'} organism={organism} setOrganism={setOrganism}
         idFormat={idFormat} setIdFormat={setIdFormat} meta={{ method: 'upload' }} onCreated={onCreated} />
@@ -264,7 +274,7 @@ function Snps({ example, onClose, onCreated, title }: P) {
       <textarea className="input mono" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="rs1130233" aria-label="SNP IDs" />
       <div className="row end"><button className="btn btn-secondary" disabled={!text.trim() || busy} onClick={map}>{busy ? 'Mapping…' : 'Map to genes'}</button></div>
       {busy && <BusyBar label="Mapping SNPs to genes with g:SNPense" expect={10} />}
-      <ExampleSource text={ex.source} loading={ex.loading} />
+      <ExampleSource text={ex.source} loading={ex.loading} error={ex.error} />
         <ErrorNote error={err} />
       {res && (
         <>
@@ -272,8 +282,8 @@ function Snps({ example, onClose, onCreated, title }: P) {
           <SimpleTable rows={res.rows} max={200} />
           <SaveList ids={res.genes[fmt] ?? []} defaultName="Genes from SNPs" organism={9606} idFormat={fmt}
             showOrganism={false} showFormat={false} meta={{ method: 'snps' }} onCreated={onCreated}
-            extra={<Field label="Save genes as"><Segmented label="Output ID type" value={fmt} onChange={setFmt}
-              options={[{ value: 'USERINPUT', label: 'Gene symbols' }, { value: 'ENSG', label: 'Ensembl IDs' }]} /></Field>} />
+            extra={<FieldGroup label="Save genes as"><Segmented label="Output ID type" value={fmt} onChange={setFmt}
+              options={[{ value: 'USERINPUT', label: 'Gene symbols' }, { value: 'ENSG', label: 'Ensembl IDs' }]} /></FieldGroup>} />
         </>
       )}
     </Modal>
@@ -308,6 +318,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
   const [text, setText] = useState('')
   const [organism, setOrganism] = useState(9606)
   const [rows, setRows] = useState<ExtractRow[] | null>(null)
+  const [foundOrg, setFoundOrg] = useState(9606)   // the organism the shown IDs were found for
   const [hits, setHits] = useState<ExtractHit[]>([])
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [sort, setSort] = useState<{ key: HitSortKey; dir: 1 | -1 }>({ key: 'order', dir: 1 })
@@ -317,10 +328,12 @@ function TextMining({ example, onClose, onCreated, title }: P) {
   const extract = () => {
     setBusy(true)
     setErr(null)
-    api<{ rows: ExtractRow[] }>('/inputs/textmining/extract', { body: { text, organismTaxId: organism } })
+    const org = organism
+    api<{ rows: ExtractRow[]; organismTaxId?: number }>('/inputs/textmining/extract', { body: { text, organismTaxId: org } })
       .then((r) => {
         const g = groupById(r.rows)
         setRows(r.rows)
+        setFoundOrg(r.organismTaxId ?? org)
         setHits(g)
         setChosen(new Set(g.filter((h) => h.preselect).map((h) => h.id)))
       })
@@ -348,7 +361,8 @@ function TextMining({ example, onClose, onCreated, title }: P) {
       {mode === 'pdf' && <PdfAnnotate onCreated={onCreated} />}
       {mode === 'text' && (<>
       <div className="row between">
-        <OrganismPicker value={organism} onChange={(t) => setOrganism(t)} label="Organism of the text" />
+        {/* The IDs found are for this organism: a new organism drops them, so they cannot be saved under the wrong one. */}
+        <OrganismPicker value={organism} onChange={(t) => { if (t !== organism) { setRows(null); setHits([]); setChosen(new Set()) } setOrganism(t) }} label="Organism of the text" />
         <button className="btn btn-ghost btn-sm" onClick={ex.load}>Load example</button>
       </div>
       <textarea className="input" rows={7} value={text} maxLength={500000} onChange={(e) => setText(e.target.value)} placeholder="Paste an abstract or any text…" aria-label="Text" />
@@ -357,7 +371,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
         <button className="btn btn-secondary" disabled={text.trim().length < 3 || busy} onClick={extract}>{busy ? 'Finding genes…' : 'Find genes'}</button>
       </div>
       {busy && <BusyBar label="Finding gene and protein names with the EXTRACT tagger" expect={12} />}
-      <ExampleSource text={ex.source} loading={ex.loading} />
+      <ExampleSource text={ex.source} loading={ex.loading} error={ex.error} />
         <ErrorNote error={err} />
       {rows && (
         <div className="two-col-tight">
@@ -396,7 +410,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
           </div>
         </div>
       )}
-      {rows && <SaveList ids={ids} defaultName="Genes from text" organism={organism} idFormat="USERINPUT" showOrganism={false}
+      {rows && <SaveList ids={ids} defaultName="Genes from text" organism={foundOrg} idFormat="USERINPUT" showOrganism={false}
         showFormat={false} meta={{ method: 'textmining' }} onCreated={onCreated} />}
       </>)}
     </Modal>
@@ -502,6 +516,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
   const selV = usePlainSelection(sel, NO_SET) // none while an image is exported without highlighting
   const [organism, setOrganism] = useState(9606)
   const [idFormat, setIdFormat] = useState('USERINPUT')
+  const { maxIds } = useListLimits()
   const [err, setErr] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   // Volcano: two examples. The default (liver tumour vs normal) has distinct up- and down-regulated
@@ -517,7 +532,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
     setErr(null)
     api<Prepared>('/inputs/table/prepare', { body: { text, fileName, kind } })
       .then((r) => { setPrep(r); setMapping(r.defaults); setPoints(null); setSel(new Set()) })
-      .catch((e) => { setPrep(null); setErr(e) })
+      .catch((e) => { setPrep(null); setPoints(null); setSel(new Set()); setErr(e) })   // no plot or selection from the previous table
   }, [text, fileName, kind])
 
   const draw = () => {
@@ -604,8 +619,8 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
           <div className="row between">
             <span className="muted small">Step 1 · Provide the table</span>
             <span className="row">
-              <button className="btn btn-ghost btn-sm" onClick={() => { setReplacing(false); ex.load() }}>{isVolcano ? 'Load example: liver tumour vs normal' : 'Load example'}</button>
-              {isVolcano && <button className="btn btn-ghost btn-sm" onClick={() => { setReplacing(false); exAirway.load() }}>Example: dexamethasone (airway)</button>}
+              <button className="btn btn-ghost btn-sm" onClick={() => { setReplacing(false); setExKind('main'); ex.load() }}>{isVolcano ? 'Load example: liver tumour vs normal' : 'Load example'}</button>
+              {isVolcano && <button className="btn btn-ghost btn-sm" onClick={() => { setReplacing(false); setExKind('airway'); exAirway.load() }}>Example: dexamethasone (airway)</button>}
               {prep && <button className="btn btn-ghost btn-sm" onClick={() => setReplacing(false)}>Keep current table</button>}
             </span>
           </div>
@@ -616,7 +631,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
           </details>
         </>
       )}
-      <ExampleSource text={exKind === 'airway' ? exAirway.source : ex.source} loading={ex.loading || exAirway.loading} />
+      <ExampleSource text={exKind === 'airway' ? exAirway.source : ex.source} loading={ex.loading || exAirway.loading} error={exKind === 'airway' ? exAirway.error : ex.error} />
         <ErrorNote error={err} />
       {prep && (
         <>
@@ -681,7 +696,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
                 { type: 'line', yref: 'paper', y0: 0, y1: 1, x0: -lfc, x1: -lfc, line: { color: '#dc2626', dash: 'dot', width: 1 } },
               ] : [] }}
             onSelect={(ids, add) => setSel((s) => new Set(add ? [...s, ...ids] : ids))} />
-          <p className="muted small">Plotted {points.plotted.toLocaleString()} of {points.total.toLocaleString()} rows · {plural(selectedIds.length, 'gene')} selected{selectedIds.length > 3000 ? ' (a list holds at most 3,000 IDs)' : ''}</p>
+          <p className="muted small">Plotted {points.plotted.toLocaleString()} of {points.total.toLocaleString()} rows · {plural(selectedIds.length, 'gene')} selected{selectedIds.length > maxIds ? ` (a list holds at most ${maxIds.toLocaleString()} IDs)` : ''}</p>
           <SelectedGenes isVolcano={isVolcano} colorLabel={mapping.color || undefined}
             points={[...sel].map((pid) => byId.get(pid)).filter((x): x is VolcanoPoint | ReductionPoint => !!x)}
             onRemove={(geneId) => setSel((cur) => new Set([...cur].filter((pid) => byId.get(pid)?.id !== geneId)))}
@@ -884,9 +899,12 @@ const UPSET_MODES: { value: UpsetMode; label: string; help: string }[] = [
 /** The two newest compatible lists to pre-select while fewer than two are picked; null once the user has changed the ticks. */
 export function upsetAutoPick(lists: Pick<AnalyteList, 'id' | 'organismTaxId' | 'idFormat' | 'analyteType'>[], nPicked: number, touched: boolean): string[] | null {
   if (touched || nPicked >= 2 || lists.length < 2) return null
-  const base = lists[0]
-  const same = lists.filter((l) => l.organismTaxId === base.organismTaxId && l.idFormat === base.idFormat && l.analyteType === base.analyteType)
-  return same.length >= 2 ? same.slice(0, 2).map((l) => l.id) : null
+  // The newest list may have no partner (e.g. the only mouse list): then try the next one.
+  for (const base of lists) {
+    const same = lists.filter((l) => l.organismTaxId === base.organismTaxId && l.idFormat === base.idFormat && l.analyteType === base.analyteType)
+    if (same.length >= 2) return same.slice(0, 2).map((l) => l.id)
+  }
+  return null
 }
 
 /**
@@ -897,7 +915,7 @@ export function upsetAutoPick(lists: Pick<AnalyteList, 'id' | 'organismTaxId' | 
 function Upset({ lists, onClose, onCreated, title, initialListIds }: P) {
   const [picked, setPicked] = useState<string[]>(() => {
     const init = (initialListIds ?? []).filter((id) => lists.some((l) => l.id === id)).slice(0, 6)
-    return init.length >= 2 ? init : lists.slice(0, 2).map((l) => l.id)
+    return init.length >= 2 ? init : upsetAutoPick(lists, 0, false) ?? []   // never two lists the server would refuse
   })
   const [mode, setMode] = useState<UpsetMode>('distinct')
   const [res, setRes] = useState<UpsetResult | null>(null)
@@ -977,9 +995,9 @@ function Upset({ lists, onClose, onCreated, title, initialListIds }: P) {
               </li>
             ))}
           </ul>
-          <Field label="Each bar shows" hint={UPSET_MODES.find((m) => m.value === mode)?.help}>
+          <FieldGroup label="Each bar shows" hint={UPSET_MODES.find((m) => m.value === mode)?.help}>
             <Segmented label="What each bar shows" value={mode} onChange={(m) => { pending.current = null; setOpNote(null); setMode(m) }} options={UPSET_MODES.map(({ value, label }) => ({ value, label }))} />
-          </Field>
+          </FieldGroup>
           {res && (
             <div className="stack-sm" data-no-export="">
               <span className="field-label">Set operations on all {nSets} lists</span>
@@ -1013,7 +1031,7 @@ function Upset({ lists, onClose, onCreated, title, initialListIds }: P) {
                   {combos.map((c) => {
                     const on = selShown.includes(c.id)
                     return (
-                      <button key={c.id} type="button" aria-pressed={on} className={`upset-col${on ? ' active' : ''}`} onClick={() => toggle(c.id)}
+                      <button key={c.id} type="button" aria-pressed={on} aria-label={`${c.label}: ${plural(c.count, 'ID')}`} className={`upset-col${on ? ' active' : ''}`} onClick={() => toggle(c.id)}
                         title={`${c.label}: ${plural(c.count, 'ID')} — click to ${on ? 'remove from' : 'add to'} the selection`}>
                         <span className="upset-col-count">{c.count}</span>
                         <span className="upset-col-bar"><span style={{ height: `${(c.count / max) * 100}%` }} /></span>
@@ -1211,7 +1229,7 @@ function ExpressionInput({ example, onClose, onCreated, title, onOpenVolcano, in
         {(!ov || replacing) && view !== 'survival' && (
           <div className="row wrap">
             <FileDrop accept=".txt,.csv,.tsv,.tab" maxBytes={20 * 1024 * 1024} onText={(t, n) => { setText(t); setFileName(n); setReplacing(false) }} />
-            <button className="btn btn-ghost btn-sm" onClick={() => { setReplacing(false); ex.load() }} disabled={ex.loading}>{ex.loading ? 'Loading…' : 'Load example'}</button>
+            <button className="btn btn-ghost btn-sm" onClick={() => { setReplacing(false); setSurvEx({ loading: false, source: null }); ex.load() }} disabled={ex.loading}>{ex.loading ? 'Loading…' : 'Load example'}</button>
             <button className="btn btn-ghost btn-sm" onClick={loadSurvivalExample} disabled={survEx.loading}>{survEx.loading ? 'Loading…' : 'Survival example'}</button>
             {!ov && <button className="btn btn-secondary btn-sm" onClick={() => setView('survival')} title="Kaplan–Meier curves and Cox models: an expression table and a survival table, each in its own box">Survival analysis (two tables)</button>}
             <a className="btn btn-ghost btn-sm" href={`${API_BASE}/inputs/examples/expression/file`}>Example file</a>
@@ -1224,7 +1242,8 @@ function ExpressionInput({ example, onClose, onCreated, title, onOpenVolcano, in
             placeholder={'gene\tcontrol_1\tcontrol_2\ttreated_1\ttreated_2\nTP53\t812\t790\t1530\t1610'}
             onApply={(t) => { setText(t); setEditing(false); setReplacing(false) }} />
         )}
-        <ExampleSource text={survEx.source ?? ex.source} loading={ex.loading || survEx.loading} />
+        {/* The example clicked last wins: a loaded survival example hides an older expression-example error. Survival errors go to ErrorNote. */}
+        <ExampleSource text={survEx.source ?? ex.source} loading={ex.loading || survEx.loading} error={survEx.source ? null : ex.error} />
         <ErrorNote error={err} />
         {busy && <BusyBar label="Analysing the matrix: clustering genes and computing the gene map" expect={12} />}
         {ov && (
@@ -1300,7 +1319,7 @@ function ExpressionInput({ example, onClose, onCreated, title, onOpenVolcano, in
               onBoxplots={(g) => { setBox((b) => ({ ...(b ?? initialBoxSetup(ov.samples, groups)), genes: g })); setView('boxplots') }} />}
             {view === 'boxplots' && <BoxplotsView text={text} fileName={fileName} log={log} samples={ov.samples}
               setup={box ?? initialBoxSetup(ov.samples, groups)} setSetup={(f) => setBox((b) => f(b ?? initialBoxSetup(ov.samples, groups)))} />}
-            {view === 'activity' && <PathwayActivity text={text} fileName={fileName} log={log} organism={organism} />}
+            {view === 'activity' && <PathwayActivity text={text} fileName={fileName} log={log} organism={organism} setOrganism={setOrganism} />}
             {(view === 'clusters' || view === 'map') && (
               <>
                 <SelectedGenes isVolcano={false} colorLabel="Cluster"
@@ -1514,14 +1533,14 @@ function CorrelationView({ text, fileName, log, groups, organism, setOrganism, i
     return [cols.join('\t'), ...t.map((r) => cols.map((c) => tsvCell((r as Record<string, unknown>)[c] ?? '')).join('\t'))].join('\n')
   }
   const methodBoxes = (
-    <Field label="Methods">
+    <FieldGroup label="Methods">
       <div className="row">
         {CORR_METHODS.map((m) => (
           <label key={m} className="row"><input type="checkbox" checked={methods.includes(m)}
             onChange={(e) => setMethods((cur) => (e.target.checked ? CORR_METHODS.filter((x) => x === m || cur.includes(x)) : cur.filter((x) => x !== m)))} /> {CORR_LABEL[m].split(' ')[0]}</label>
         ))}
       </div>
-    </Field>
+    </FieldGroup>
   )
   const partnerRow = partner ? byGene.get(partner) : undefined
 
@@ -1771,10 +1790,12 @@ function BoxplotsView({ text, fileName, log, samples, setup, setSetup }: {
   }
   const key = JSON.stringify([genes, groupNames, members, test, log])
   useEffect(() => {
-    if (!genes.length || dupNames) { setVals(null); return }
+    if (!genes.length || dupNames) { setVals(null); setBusy(false); return }
     setBusy(true); setErr(null)
+    let stale = false   // a reply for genes or groups that have since changed is dropped
     const body = { text, fileName, log, genes, test, groups: Object.fromEntries(groupNames.map((n, i) => [n, members[i]]).filter(([, m]) => (m as string[]).length)) }
-    api<GeneValues>('/inputs/expression/genes', { body }).then(setVals).catch((e) => { setVals(null); setErr(e) }).finally(() => setBusy(false))
+    api<GeneValues>('/inputs/expression/genes', { body }).then((v) => { if (!stale) setVals(v) }).catch((e) => { if (!stale) { setVals(null); setErr(e) } }).finally(() => { if (!stale) setBusy(false) })
+    return () => { stale = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, text, fileName])
 
@@ -1809,10 +1830,10 @@ function BoxplotsView({ text, fileName, log, samples, setup, setSetup }: {
           <GeneSuggest id="box-genes" ids={ids} value={draft} />
         </Field>
         <button className="btn btn-secondary align-end" disabled={!draft.trim()} onClick={() => addGenes(draft)}>Add</button>
-        <Field label="Groups">
+        <FieldGroup label="Groups">
           <Segmented label="Number of groups" value={String(nGroups)} onChange={(v) => setSetup((s) => ({ ...s, nGroups: Number(v) as 2 | 3, assign: Number(v) === 2 ? Object.fromEntries(Object.entries(s.assign).map(([k, g]) => [k, g === 2 ? -1 : g])) : s.assign }))}
             options={[{ value: '2', label: '2 groups' }, { value: '3', label: '3 groups' }]} />
-        </Field>
+        </FieldGroup>
         <Field label="Test">
           <select className="input" value={test} onChange={(e) => setSetup((s) => ({ ...s, test: e.target.value as BoxSetup['test'] }))}>
             <option value="parametric">{nGroups === 3 ? 'Welch ANOVA + Welch t-tests' : 'Welch t-test'}</option>
@@ -1885,9 +1906,15 @@ function BoxplotsView({ text, fileName, log, samples, setup, setSetup }: {
 }
 
 interface ActivityResult { method: string; citation: string; samples: string[]; pathways: string[]; scores: number[][]; totalPathways: number }
+/** Heatmap row labels cut to `max` characters. Names that cut to the same text get zero-width spaces, so Plotly keeps a row for each. */
+// eslint-disable-next-line react-refresh/only-export-components -- tiny pure helper, exported for its test
+export function shortRowLabels(names: string[], max = 48): string[] {
+  const seen = new Map<string, number>()
+  return names.map((p) => { const s = p.length > max ? `${p.slice(0, max - 1)}…` : p; const k = seen.get(s) ?? 0; seen.set(s, k + 1); return s + '\u200b'.repeat(k) })
+}
 
 /** Per-sample pathway scores (ssGSEA, combined z-score or PROGENy) as an interactive heatmap. */
-function PathwayActivity({ text, fileName, log, organism }: { text: string; fileName: string; log: boolean | null; organism: number }) {
+function PathwayActivity({ text, fileName, log, organism, setOrganism }: { text: string; fileName: string; log: boolean | null; organism: number; setOrganism: (t: number) => void }) {
   const [method, setMethod] = useState<'ssgsea' | 'zscore' | 'progeny'>('ssgsea')
   const [source, setSource] = useState('HALLMARK')
   const [res, setRes] = useState<ActivityResult | null>(null)
@@ -1914,6 +1941,8 @@ function PathwayActivity({ text, fileName, log, organism }: { text: string; file
     <div className="stack-sm">
       <p className="muted small">Scores each pathway in each sample, so you can see which programmes are on or off per sample or group — no comparison needed.</p>
       <div className="row wrap">
+        {/* The gene sets and the PROGENy model depend on the organism, so it is shown and can be changed here. */}
+        <OrganismPicker value={organism} onChange={(t) => setOrganism(t)} />
         <Field label="Method">
           <select className="input" value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
             <option value="ssgsea">ssGSEA (rank-based)</option><option value="zscore">Combined z-score</option><option value="progeny">PROGENy (14 signalling pathways)</option>
@@ -1928,6 +1957,7 @@ function PathwayActivity({ text, fileName, log, organism }: { text: string; file
         )}
         <button className="btn btn-primary align-end" disabled={busy} onClick={run}>{busy ? 'Scoring…' : res ? 'Score again' : 'Score pathways'}</button>
       </div>
+      {method === 'progeny' && organism !== 9606 && organism !== 10090 && <p className="muted small">PROGENy has models for human and mouse only. Other organisms are scored with the human model.</p>}
       <ErrorNote error={err} />
       {busy && <Spinner label={method === 'progeny' ? 'Scoring 14 pathways' : 'Scoring gene sets in every sample'} />}
       {res && (
@@ -1942,7 +1972,7 @@ function PathwayActivity({ text, fileName, log, organism }: { text: string; file
             <button className="btn btn-ghost btn-sm" onClick={() => saveText(tsv, `flame_pathway_activity_${res.method}.tsv`, 'text/tab-separated-values')}>TSV</button>
           </div>
           <Plot colorKey="flame_pathway_activity" height={Math.max(320, res.pathways.length * 16 + 120)} data={[{
-            type: 'heatmap', x: res.samples, y: res.pathways.map((p) => (p.length > 48 ? `${p.slice(0, 47)}…` : p)), z,
+            type: 'heatmap', x: res.samples, y: shortRowLabels(res.pathways), z,
             customdata: res.pathways.map((p) => res.samples.map(() => p)) as never, colorscale: 'RdBu', reversescale: true, zmid: 0,
             hovertemplate: '%{customdata}<br>%{x}: %{z}<extra></extra>', colorbar: { title: { text: scale ? 'z-score' : 'score' } },
           } as never]} layout={{ yaxis: { autorange: 'reversed', automargin: true }, margin: { l: 10, r: 10, t: 10, b: 100 } }}
@@ -1973,15 +2003,16 @@ function MirnaInput({ example, onClose, onCreated, title }: P) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
   const pm = usePaletteMode()
-  const ex = useExample('mirna', example, (t) => setText(t))
-  const run = () => {
+  const seq = useRef(0)   // only the latest search may set the results
+  const run = (t = text) => {
+    const id = ++seq.current
     setBusy(true); setErr(null)
-    api<MirnaResult>('/inputs/mirna/targets', { body: { text, organismTaxId: organism } })
-      .then((r) => { setRes(r); setOnly(null); setMinMirnas(r.mirnas.filter((m) => m.targets).length > 2 ? 2 : 1) })
-      .catch(setErr).finally(() => setBusy(false))
+    api<MirnaResult>('/inputs/mirna/targets', { body: { text: t, organismTaxId: organism } })
+      .then((r) => { if (id === seq.current) { setRes(r); setOnly(null); setMinMirnas(r.mirnas.filter((m) => m.targets).length > 2 ? 2 : 1) } })
+      .catch((e) => { if (id === seq.current) setErr(e) }).finally(() => { if (id === seq.current) setBusy(false) })
   }
-  useEffect(() => { if (example && text) run() // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text])
+  // Opened as an example: search once when the example text arrives, not again on every edit.
+  const ex = useExample('mirna', example, (t) => { setText(t); if (example) run(t) })
   const chosen = res ? res.genes.filter((g) => (only ? g.mirnas.includes(only) : g.count >= minMirnas)) : []
   const maxCount = res ? Math.max(1, ...res.genes.map((g) => g.count)) : 1
   return (
@@ -2000,11 +2031,11 @@ function MirnaInput({ example, onClose, onCreated, title }: P) {
           </div>
           <div className="stack-sm">
             <OrganismPicker value={organism} onChange={setOrganism} />
-            <button className="btn btn-primary" disabled={!text.trim() || busy} onClick={run}>{busy ? 'Finding targets…' : 'Find target genes'}</button>
+            <button className="btn btn-primary" disabled={!text.trim() || busy} onClick={() => run()}>{busy ? 'Finding targets…' : 'Find target genes'}</button>
             <p className="muted small">Targets are miRDB v6 predictions with MirTarget score &gt; 80 (MSigDB C3 MIR:MIRDB). For organisms other than human, MSigDB maps the human predictions through orthologs.</p>
           </div>
         </div>
-        <ExampleSource text={ex.source} loading={ex.loading} />
+        <ExampleSource text={ex.source} loading={ex.loading} error={ex.error} />
         <ErrorNote error={err} />
         {busy && <BusyBar label="Finding the genes these microRNAs target (miRDB)" expect={25}
           hint="The first search for an organism downloads the miRDB target sets, so it takes longer; later searches are quick." />}
