@@ -405,8 +405,8 @@ def main():
     p.add_argument("file", help="gene list (drugs: up-regulated genes; metabolites: names, KEGG or ChEBI IDs)")
     p.add_argument("--down", help="drugs: down-regulated genes")
     p.add_argument("--kind", default="chemical", choices=["chemical", "crispr"], help="drugs: compound or CRISPR signatures")
-    p.add_argument("--score", type=int, default=700, help="modules: minimum STRING score")
-    p.add_argument("--sources", default="GO:BP,KEGG,REAC", help="robustness: MSigDB collections")
+    p.add_argument("--score", type=int, default=700, choices=[150, 400, 700, 900], help="modules: minimum STRING score (150, 400, 700 or 900)")
+    p.add_argument("--sources", default="GO:BP,REAC", help="robustness: MSigDB collections (KEGG is not available)")
     p.set_defaults(func=cmd_analysis)
 
     p = sub.add_parser("fetch", parents=[common], help="gene lists from a disease, PubMed, GEO or dbSNP")

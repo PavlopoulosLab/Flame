@@ -529,7 +529,7 @@ function Ppi({ list, onDone }: { list: AnalyteList; onDone: () => void }) {
             <NetworkOptions style={ppiStyle.style} onChange={ppiStyle.setStyle} onReset={ppiStyle.reset} handle={net} />
             <span className="toolbar-spacer" />
             <button className="btn btn-secondary btn-sm" disabled={!!modTask && mod.data?.status === 'running'} title="Split the network into modules (Louvain) and run enrichment on each"
-              onClick={() => { setModPick(null); startTask(bodies.modules).then((r) => setModTask(r.id)) }}>
+              onClick={() => { setModPick(null); setErr(null); startTask(bodies.modules).then((r) => setModTask(r.id)).catch(setErr) }}>
               {modules ? 'Recompute modules' : 'Find modules'}
             </button>
           </div>
