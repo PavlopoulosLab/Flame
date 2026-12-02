@@ -7,7 +7,7 @@ function(req, res) {
   api_handle(res, {
     ws <- require_workspace(req)
     rows <- db_query("SELECT id, ws, seq, display, tool, paradigm, list_id, list_name, bg_list_name, taxid,
-                             params_json, status, error, result_count, messages_json, created, finished
+                             params_json, status, error, result_count, messages_json, created, finished, name
                       FROM runs WHERE ws = ? ORDER BY seq", list(ws))
     lapply(seq_len(nrow(rows)), function(i) run_row_to_obj(rows[i, ]))
   })
@@ -190,6 +190,19 @@ function(req, res, id) {
   api_handle(res, { ws <- require_workspace(req); run_row_to_obj(get_run_row(ws, id)) })
 }
 
+#* Rename a run. Body: { name } (an empty name goes back to the automatic title, e.g. "g:Profiler (3)").
+#* @patch /<id>
+#* @serializer flamejson
+function(req, res, id) {
+  api_handle(res, {
+    ws <- require_workspace(req)
+    get_run_row(ws, id)
+    name <- rename_value(body_of(req), "run name")
+    db_exec("UPDATE runs SET name = ? WHERE ws = ? AND id = ?", list(name %||% NA_character_, ws, id))
+    run_row_to_obj(get_run_row(ws, id))
+  })
+}
+
 #* Remove a run (cancels it if still running)
 #* @delete /<id>
 #* @serializer flamejson
@@ -345,7 +358,7 @@ function(req, res, id) {
     .needs_revigo_view(out$results, b$filters, r$taxid)
     payload <- tryCatch(norma_payload_for_view(out$results, view, b$filters %||% list(), .view_top(b$top),
                                                b$sortBy %||% "-log10Pvalue", b$settings %||% list(),
-                                               name = paste(r$tool, r$list_name), taxid = r$taxid),
+                                               name = custom_name(r) %||% paste(r$tool, r$list_name), taxid = r$taxid),
                         error = function(e) api_abort(422, conditionMessage(e)))
     fetch_async(res, quote(list(url = norma_export(payload))), list(payload = payload))
   })

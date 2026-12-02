@@ -78,6 +78,23 @@ export function useRenameList() {
   })
 }
 
+/** What can be renamed in place: an enrichment run, an analysis or a variant annotation. */
+export type RenameKind = 'run' | 'analysis' | 'variants'
+const RENAME_PATH: Record<RenameKind, string> = { run: 'runs', analysis: 'analyses', variants: 'variants' }
+/** Queries that show these titles, refreshed after a rename (comparisons label runs by their titles). */
+const RENAME_QUERIES = ['workspace', 'tasks', 'task', 'variant-analyses', 'variants', 'variant', 'compare', 'compare-all', 'compare-stats', 'session-status']
+
+/** Give a run or analysis your own title. An empty name goes back to the automatic title (runs and analyses). */
+export function useRenameItem() {
+  const qc = useQueryClient()
+  return useMutation({
+    // `ws`: the workspace the item belongs to, so an undo still reaches it after the user has switched workspace.
+    mutationFn: ({ kind, id, name, ws }: { kind: RenameKind; id: string; name: string; ws?: string | null }) =>
+      api<unknown>(`/${RENAME_PATH[kind]}/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name }, ...(ws ? { workspace: ws } : {}) }),
+    onSuccess: () => Promise.all(RENAME_QUERIES.map((k) => qc.invalidateQueries({ queryKey: [k] }))),
+  })
+}
+
 /** Replace a list's contents (text: one ID per line, or "ID score" pairs for a ranked list). */
 /** Query caches of results for a list's contents (key: [name, workspace, listId, ...]). */
 export const LIST_CONTENT_CACHES = ['gene-annotation', 'list-annotations', 'list-ids']

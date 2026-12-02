@@ -32,6 +32,39 @@ canonical_kegg_ids <- function(results) {
   results
 }
 
+#' A run's label in a comparison: the unique label set when the comparison was built (compare_unique_labels),
+#' else the user's own title, else the tool and its run number.
+compare_run_label <- function(m) m$label %||% m$runLabel %||% paste0(m$toolName, " (", m$displayNumber %||% 1, ")")
+
+#' Labels of the runs of a comparison, one per run and all different (they key columns, groups and nodes).
+#' A run is labelled by its own title, or by its tool and number ("g:Profiler (3)", unique in a workspace).
+#' A title that another run of the comparison also has (ignoring case), or that is the same as another run's
+#' automatic label, gets its automatic label added: "Up genes · g:Profiler (3)".
+#' Run labels for Arena3D nodes and NORMA groups: kept to letters, digits and ()_.- (as before), never empty
+#' (a title in another script falls back to "Tool (n)") and all different.
+compare_export_labels <- function(runs) {
+  clean <- function(x) trimws(substr(gsub("[^A-Za-z0-9 ()_.-]", "", as.character(x %||% "")[1]), 1, 60))
+  lab <- vapply(runs, function(r) {
+    l <- clean(r$label)
+    if (nzchar(l)) l else clean(paste0(r$tool, " (", r$displayNumber %||% 1, ")"))
+  }, "")
+  make.unique(lab, sep = " ")
+}
+
+compare_unique_labels <- function(meta) {
+  if (!length(meta)) return(character(0))
+  auto <- vapply(meta, function(m) paste0(m$toolName, " (", m$displayNumber %||% 1, ")"), "")
+  own <- vapply(meta, function(m) {
+    x <- trimws(as.character(m$runLabel %||% "")[1])
+    if (is.na(x) || !nzchar(x)) NA_character_ else x
+  }, "")
+  lab <- ifelse(is.na(own), auto, own)
+  key <- tolower(lab)
+  clash <- !is.na(own) & (duplicated(key) | duplicated(key, fromLast = TRUE))
+  lab[clash] <- paste0(own[clash], " \u00b7 ", auto[clash])
+  stats::setNames(lab, names(meta))
+}
+
 .rebuild_session <- function(run) {
   run$results <- canonical_kegg_ids(run$results)
   input <- UnrankedAnalyteList$new(
@@ -45,7 +78,8 @@ canonical_kegg_ids <- function(results) {
     displayNumber = as.integer(run$displayNumber %||% 1L),
     toolName = run$tool, organism = as.integer(run$organism),
     input = input, paradigm = run$paradigm %||% ParadigmId$ORA,
-    parameters = run$params %||% list()
+    # The user's own title of the run travels with the parameters, for the labels of the comparison.
+    parameters = c(run$params %||% list(), if (length(run$label) && nzchar(run$label[1])) list(runLabel = as.character(run$label[1])))
   )
   s$setResultsFromWorker(
     results = run$results %||% data.frame(),
@@ -238,7 +272,7 @@ cmp_overview_chart <- function(cs, data, activeRunIds) {
     m <- meta[[ri]]; col <- mat[, ri]
     list(runId = activeRunIds[ri], tool = m$toolName, paradigm = m$paradigm %||% "ORA",
          configGroup = rank[ri], inputList = m$listName %||% "Unknown",
-         runLabel = paste0(m$toolName, " (", m$displayNumber %||% 1, ")"),
+         runLabel = compare_run_label(m),
          opacity = if (size[ri] <= 1) 1 else 1 - (rank[ri] - 1) * 0.7 / max(size[ri] - 1, 1),
          termsFound = sum(col), exclusiveTerms = sum(col & agreement == 1L),
          consensusBlocker = if (M <= 1) 0L else sum(!col & agreement == (M - 1L)))
@@ -283,7 +317,7 @@ comparison_runs_meta <- function(cs) {
   lapply(names(meta), function(id) {
     m <- meta[[id]]
     list(id = id, tool = m$toolName, displayNumber = m$displayNumber,
-         label = paste0(m$toolName, " (", m$displayNumber %||% 1, ")"),
+         label = compare_run_label(m), custom = length(m$runLabel) > 0 && nzchar(m$runLabel[1]),
          paradigm = m$paradigm, organism = m$organism, listName = m$listName,
          datasources = as.list(m$datasources), threshold = m$threshold, metric = m$metric,
          inputSize = m$inputSize, mappedSize = m$mappedSize)
@@ -491,7 +525,7 @@ comparison_statistics <- function(cs, filters = list(), catMax = 100L) {
   found <- !is.na(P)
   L <- -log10(P)
   size <- suppressWarnings(as.numeric(as.character(data$`Term Size`)))
-  label <- function(r) paste0(meta[[r]]$toolName, " (", meta[[r]]$displayNumber %||% 1, ")")
+  label <- function(r) compare_run_label(meta[[r]])
 
   runs <- lapply(active, function(r) {
     f <- found[, r]

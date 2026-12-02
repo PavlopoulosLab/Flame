@@ -15,6 +15,7 @@ import { forgetListContents, QuickActionModal, type QuickAction } from '../featu
 import { formatNum, plural } from '../lib/format'
 import { JobsWindow, ProgressBar, type JobProgress } from '../components/Progress'
 import { ToolLogo } from '../components/ToolLogo'
+import { RenameTitle } from '../components/RenameTitle'
 import { ConceptIcon, IconLabel } from '../components/Icons'
 import { AnalysesPanel } from '../features/analyses/Analyses'
 import { AnalysisHistory } from '../features/history/History'
@@ -713,7 +714,7 @@ function RunCard({ run, selected, onToggle, onOpen, onRemove }: { run: Run; sele
         <label className="run-check" title={canSelect ? 'Select to compare' : 'Only finished runs with results can be compared'}>
           <input type="checkbox" checked={selected} disabled={!canSelect} onChange={onToggle} aria-label={`Select ${run.title} for comparison`} />
         </label>
-        <h3 className="run-title"><ToolLogo tool={run.toolKey} size={20} /> {run.title}</h3>
+        <RenameTitle kind="run" id={run.id} title={run.title} name={run.name} autoTitle={run.autoTitle} heading="h3" headingClassName="run-title" icon={<ToolLogo tool={run.toolKey} size={20} />} />
         <button className="icon-btn" aria-label={`Remove ${run.title}`} title="Remove (you can undo)" onClick={onRemove}>×</button>
       </header>
       <p className="muted small">{run.listName} · {run.organismName.replace(/ \[NCBI.*$/, '')}</p>
@@ -824,7 +825,7 @@ function VariantsPanel({ ws }: { ws: string }) {
       <div className="run-grid">
         {items.map((a) => (
           <article key={a.id} className={`run-card sec-card${a.status === 'error' ? ' error' : ''}`}>
-            <header className="run-card-head"><h3 className="run-title"><ConceptIcon name="variants" size={20} /> {a.name}</h3></header>
+            <header className="run-card-head"><RenameTitle kind="variants" id={a.id} title={a.name} name={a.name} heading="h3" headingClassName="run-title" icon={<ConceptIcon name="variants" size={20} />} /></header>
             <p className="muted small">{plural(a.inputCount, 'variant')} · {new Date(a.created * 1000).toLocaleString()}</p>
             <div className="run-card-foot">
               {(a.status === 'queued' || a.status === 'running') && <ProgressBar progress={a.progress} status={a.status} />}

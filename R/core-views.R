@@ -403,10 +403,12 @@ norma_payload_for_comparison <- function(cs, filters = list(), top = 30L, sortBy
   if (!length(edges)) stop("The terms shown do not share genes, so there is no network to send. Show more terms or another category.")
   inNet <- unique(c(vapply(edges, function(e) e$source, ""), vapply(edges, function(e) e$target, "")))
   groups <- list()
-  for (r in runs) {
+  runNames <- compare_export_labels(runs)
+  for (k in seq_along(runs)) {
+    r <- runs[[k]]
     members <- lab[vapply(terms, function(t) r$id %in% unlist(t$runIds), TRUE)]
     members <- intersect(members, inNet)
-    if (length(members)) groups[[substr(gsub("[^A-Za-z0-9 ()_.-]", "", r$label), 1, 60)]] <- as.list(members)
+    if (length(members)) groups[[runNames[k]]] <- as.list(members)
   }
   expression <- list()
   for (i in seq_len(n)) if (lab[i] %in% inNet) expression[[lab[i]]] <- round(-log10(max(terms[[i]]$combPvalue %||% 1, 1e-300)), 3)

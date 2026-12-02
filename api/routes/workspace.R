@@ -24,7 +24,7 @@ function(req, res) {
     w <- db_query("SELECT created, last_seen, email FROM workspaces WHERE id = ?", list(ws))
     lists <- db_query("SELECT * FROM lists WHERE ws = ? ORDER BY created DESC", list(ws))
     runs <- db_query("SELECT id, ws, seq, display, tool, paradigm, list_id, list_name, bg_list_name, taxid,
-                             params_json, status, error, result_count, messages_json, created, finished
+                             params_json, status, error, result_count, messages_json, created, finished, name
                       FROM runs WHERE ws = ? ORDER BY seq", list(ws))
     sources <- db_query("SELECT id, name, term_count, created FROM sources WHERE ws = ? ORDER BY created", list(ws))
     list(
@@ -146,7 +146,9 @@ function(req, res, parts = "", runIds = "", listIds = "", variantIds = "", snaps
       }) else list(),
       analyses = if (n(ans)) lapply(seq_len(nrow(ans)), function(i) {
         a <- ans[i, ]
-        list(type = a$type, label = a$label, created = a$created, meta = from_json(a$meta_json) %||% list(),
+        # `label` is the title shown (the user's own, if any), so older versions of Flame load it too.
+        list(type = a$type, label = custom_name(a) %||% a$label, autoLabel = a$label, name = custom_name(a),
+             created = a$created, meta = from_json(a$meta_json) %||% list(),
              result = jsonlite::fromJSON(a$result_json, simplifyVector = FALSE))
       }) else list()
     ))
@@ -233,8 +235,9 @@ function(req, res, mode = "add", parts = "") {
         json <- .task_json(a$result)
         if (!fits(paste("Analysis", substr(as.character(a$label %||% "?"), 1, 60)), nchar(json, type = "bytes"),
                   count("SELECT COUNT(*) AS n FROM analyses WHERE ws = ?"), FLAME_LIMITS$maxAnalyses, "analyses")) next
-        db_exec("INSERT INTO analyses (id, ws, type, label, status, result_json, meta_json, created, finished) VALUES (?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
-                list(new_object_id(), ws, type, .import_label(a$label, type, 200), json,
+        nm <- .import_label(a$name, "", FLAME_LIMITS$maxNameChars)
+        db_exec("INSERT INTO analyses (id, ws, type, label, name, status, result_json, meta_json, created, finished) VALUES (?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?)",
+                list(new_object_id(), ws, type, .import_label(a$autoLabel %||% a$label, type, 200), if (nzchar(nm)) nm else NA_character_, json,
                      .task_json(if (is.list(a$meta)) a$meta else list()), now_s(), now_s()))
         added$analyses <<- added$analyses + 1L
       }

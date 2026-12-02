@@ -209,7 +209,7 @@ submit_task <- function(ws, type, fn, args, label = type, listId = NULL, meta = 
 #' One analysis: status, progress and (withResult) its result; NULL if unknown.
 task_state <- function(ws, id, withResult = TRUE) {
   .task_collect(ws, id)
-  r <- db_query(paste0("SELECT id, type, label, list_id, status, error, run_id, meta_json, created, finished",
+  r <- db_query(paste0("SELECT id, type, label, name, list_id, status, error, run_id, meta_json, created, finished",
                        if (withResult) ", result_json" else "", " FROM analyses WHERE ws = ? AND id = ?"), list(ws, id))
   if (!nrow(r)) return(NULL)
   # A row still "running" without a worker handle was interrupted by a restart.
@@ -219,7 +219,7 @@ task_state <- function(ws, id, withResult = TRUE) {
     r$status <- "error"; r$error <- msg
   }
   t <- .flame_tasks[[id]]
-  list(id = r$id, type = r$type, label = r$label, status = r$status, error = if (is.na(r$error)) NULL else r$error,
+  list(id = r$id, type = r$type, label = custom_name(r) %||% r$label, autoLabel = r$label, name = custom_name(r), status = r$status, error = if (is.na(r$error)) NULL else r$error,
        listId = if (is.na(r$list_id)) NULL else r$list_id, runId = if (is.na(r$run_id)) NULL else r$run_id,
        started = r$created, finished = if (is.na(r$finished)) NULL else r$finished,
        meta = from_json(r$meta_json) %||% list(),

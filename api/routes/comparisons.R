@@ -9,7 +9,7 @@
   stamps <- vapply(runIds, function(id) {
     r <- get_run_row(ws, id)
     if (!identical(r$status, "complete")) api_abort(409, sprintf("Run %s has not finished.", id))
-    as.character(r$finished)
+    paste(r$finished, custom_name(r) %||% "")   # a renamed run gets its new label
   }, character(1))
   key <- paste(ws, paste(runIds, stamps, collapse = "|"))
   cs <- .cmp_cache[[key]]

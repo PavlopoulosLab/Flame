@@ -12,7 +12,8 @@
   out <- run_output_from_json(st$result)
   if (!is.null(out$results)) out$results <- clean_result_links(out$results)
   runId <- import_completed_run(ws, list(tool = "KEGG compounds", toolKey = "metabolites", paradigm = "ORA",
-                                         listName = st$meta$name %||% "Metabolites", organismTaxId = st$meta$taxid %||% 9606L), out)
+                                         listName = st$meta$name %||% "Metabolites", organismTaxId = st$meta$taxid %||% 9606L,
+                                         name = st$name), out)   # a title given while it ran goes to the run
   db_exec("UPDATE analyses SET run_id = ? WHERE ws = ? AND id = ?", list(runId, ws, st$id))
   st$runId <- runId
   st
@@ -130,6 +131,22 @@ function(req, res, id) {
     if (is.null(st)) api_abort(404, "Analysis not found.")
     st <- .finish_metabolites(ws, st)
     if (!is.null(st$runId)) st$result <- NULL
+    st
+  })
+}
+
+#* Rename an analysis. Body: { name } (an empty name goes back to the automatic label).
+#* @patch /<id>
+#* @serializer flamejson
+function(req, res, id) {
+  api_handle(res, {
+    ws <- require_workspace(req)
+    if (is.null(task_state(ws, id, withResult = FALSE))) api_abort(404, "Analysis not found.")
+    name <- rename_value(body_of(req), "analysis name")
+    db_exec("UPDATE analyses SET name = ? WHERE ws = ? AND id = ?", list(name %||% NA_character_, ws, id))
+    # A metabolite analysis that became a run: the run, which is what is opened, compared and saved, takes the title.
+    st <- task_state(ws, id, withResult = FALSE)
+    if (!is.null(st$runId)) db_exec("UPDATE runs SET name = ? WHERE ws = ? AND id = ?", list(name %||% NA_character_, ws, st$runId))
     st
   })
 }

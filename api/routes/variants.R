@@ -118,6 +118,22 @@ function(req, res, id) {
   })
 }
 
+#* Rename a variant analysis. Body: { name }
+#* @patch /<id>
+#* @serializer flamejson
+function(req, res, id) {
+  api_handle(res, {
+    ws <- require_workspace(req)
+    r <- db_query("SELECT * FROM variant_analyses WHERE ws = ? AND id = ?", list(ws, id))
+    if (!nrow(r)) api_abort(404, "Variant analysis not found.")
+    b <- body_of(req)
+    name <- clean_name(b$name, "analysis name")
+    db_exec("UPDATE variant_analyses SET name = ? WHERE ws = ? AND id = ?", list(name, ws, id))
+    r$name <- name
+    .va_row(r[1, ], ws)
+  })
+}
+
 #* Delete a variant analysis
 #* @delete /<id>
 #* @serializer flamejson

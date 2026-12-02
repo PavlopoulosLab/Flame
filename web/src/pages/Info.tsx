@@ -232,7 +232,7 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
   ] },
   { title: 'Enrichment runs', rows: [
     ['GET / POST', '/api/v1/runs', 'List runs (with status) or start runs. Body: listId, tools[], datasources[], sourceIds[], threshold, paradigm = ORA | GSEA, perTool{}.'],
-    ['GET / DELETE', '/api/v1/runs/{id}', 'One run; /details gives parameters, ID mapping and unmapped IDs.'],
+    ['GET / PATCH / DELETE', '/api/v1/runs/{id}', 'One run; PATCH {name} gives it your own title (empty: back to the automatic one); /details gives parameters, ID mapping and unmapped IDs.'],
     ['POST', '/api/v1/runs/{id}/view', 'Result data for any view: table, dotplot, barchart, scatter, heatmap-*, network-* (filters, top, sortBy, settings).'],
     ['GET', '/api/v1/runs/{id}/gene-scores', 'Score and position in the run\'s own list of each gene in its terms (genes mapped back to the list\'s IDs).'],
     ['POST', '/api/v1/runs/{id}/pathway-links', 'For one term: KEGG map with the genes coloured, Reactome with genes flagged, ontology pages, searches.'],
@@ -251,6 +251,7 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
     ['POST', '/api/v1/analyses', 'Start a background analysis; returns its id. type = tf | kinase (listId; ChEA3 / KEA3, human; kinase takes method = kea3 (default) | x2k) · drugs (upListId, downListId, kind = chemical | crispr; LINCS L1000) · modules (listId, score; STRING + Louvain + g:Profiler) · robustness (listId, sources[]) · metabolites (text, name, organismTaxId; KEGG).'],
     ['GET', '/api/v1/analyses', 'Analyses of the workspace with status and progress (stored with the workspace and its session files).'],
     ['DELETE', '/api/v1/analyses/{id}', 'Remove an analysis (stops it if still running).'],
+    ['PATCH', '/api/v1/analyses/{id}', 'Give an analysis your own title: {name} (empty: back to the automatic label).'],
     ['GET', '/api/v1/analyses/{id}', 'Status, progress and result. A finished metabolite analysis becomes an ordinary run (runId).'],
     ['POST', '/api/v1/analyses/{id}/arena3d', 'X2K kinase results: open the network in Arena3D, with transcription factors, connecting proteins, kinases and your genes as layers.'],
     ['POST', '/api/v1/analyses/{id}/norma', 'X2K kinase results: open the network in NORMA, grouped by kind (in Flame\'s colours), by kinase substrates and by transcription factor targets.'],
@@ -258,7 +259,7 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
   { title: 'Variants and GWAS', rows: [
     ['GET', '/api/v1/variants/species', 'Organisms with variant annotation.'],
     ['GET / POST', '/api/v1/variants', 'List or start analyses (rsIDs, VCF lines, chr:pos:ref:alt, HGVS or GWAS summary statistics).'],
-    ['GET / DELETE', '/api/v1/variants/{id}', 'Status and report: consequences, impact, gnomAD, ClinVar, genes, traits.'],
+    ['GET / PATCH / DELETE', '/api/v1/variants/{id}', 'Status and report: consequences, impact, gnomAD, ClinVar, genes, traits. PATCH {name} renames it.'],
     ['POST', '/api/v1/variants/{id}/arena3d', 'Variants → genes → traits in Arena3D.'],
     ['GET', '/api/v1/variants/examples/{variants|gwas}[/file]', 'Example inputs.'],
   ] },

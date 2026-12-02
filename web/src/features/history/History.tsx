@@ -5,6 +5,7 @@ import type { Run } from '../../api/types'
 import { plural } from '../../lib/format'
 import { activeJobsDelay } from '../../lib/poll'
 import { TASK_INFO, taskTool, useTasks, type TaskSummary } from '../analyses/tasks'
+import { RenameTitle } from '../../components/RenameTitle'
 
 /** A variant annotation, as GET /variants lists it. */
 export interface VariantSummary { id: string; name: string; status: string; inputCount: number; created: number; error?: string }
@@ -13,7 +14,10 @@ export type HistoryKind = 'run' | 'analysis' | 'variants'
 export interface HistoryItem {
   key: string; kind: HistoryKind; id: string; title: string; detail: string
   status: 'queued' | 'running' | 'complete' | 'error'; time: number
+  /** The user's own title, and the automatic one it replaces (runs and analyses). */
+  name?: string | null; autoTitle?: string
 }
+const RENAME_KIND = { run: 'run', analysis: 'analysis', variants: 'variants' } as const
 
 const statusOf = (s: string): HistoryItem['status'] => (s === 'queued' || s === 'running' || s === 'error' ? s : 'complete')
 
@@ -22,14 +26,16 @@ export function historyItems(runs: readonly Run[], tasks: readonly TaskSummary[]
   const items: HistoryItem[] = [
     ...runs.map((r) => ({
       key: `run:${r.id}`, kind: 'run' as const, id: r.id, title: r.title || r.tool, status: statusOf(r.status), time: r.created,
+      name: r.name ?? null, autoTitle: r.autoTitle,
       detail: `${r.paradigm === 'GSEA' ? 'GSEA' : 'Enrichment'} · ${r.listName}${r.status === 'complete' && r.resultCount != null ? ` · ${plural(r.resultCount, 'term')}` : ''}`,
     })),
     ...tasks.map((t) => ({
       key: `analysis:${t.id}`, kind: 'analysis' as const, id: t.id, title: t.label, status: statusOf(t.status), time: t.started,
+      name: t.name ?? null, autoTitle: t.autoLabel,
       detail: `${TASK_INFO[t.type]?.title ?? t.type} · ${taskTool(t) ?? ''}`,
     })),
     ...variants.map((v) => ({
-      key: `variants:${v.id}`, kind: 'variants' as const, id: v.id, title: v.name, status: statusOf(v.status), time: v.created,
+      key: `variants:${v.id}`, kind: 'variants' as const, id: v.id, title: v.name, status: statusOf(v.status), time: v.created, name: v.name,
       detail: `Variant annotation · ${plural(v.inputCount, 'variant')}`,
     })),
   ]
@@ -72,15 +78,17 @@ export function AnalysisHistory({ ws, runs, onOpen }: {
       {!items.length ? <p className="muted small">Enrichment runs and analyses you start appear here, newest first.</p> : (
         <ul className="history-list">
           {shown.map((h) => (
-            <li key={h.key}>
-              <button type="button" className={`history-item history-${h.status}`} onClick={() => onOpen(h)}
-                title={h.status === 'complete' ? 'Open the result' : h.status === 'error' ? 'Failed: open to see why' : 'Still running: open to follow it'}>
-                <span className={`history-dot history-dot-${h.status}`} aria-label={h.status} />
-                <span className="history-text">
-                  <span className="history-title">{h.title}</span>
-                  <span className="history-detail muted small">{h.detail} · {h.status === 'complete' ? whenText(h.time) : h.status === 'error' ? 'failed' : h.status}</span>
-                </span>
-              </button>
+            <li key={h.key} className="history-row">
+              <RenameTitle kind={RENAME_KIND[h.kind]} id={h.id} title={h.title} name={h.name} autoTitle={h.autoTitle} compact>
+                <button type="button" className={`history-item history-${h.status}`} onClick={() => onOpen(h)}
+                  title={h.status === 'complete' ? 'Open the result' : h.status === 'error' ? 'Failed: open to see why' : 'Still running: open to follow it'}>
+                  <span className={`history-dot history-dot-${h.status}`} aria-label={h.status} />
+                  <span className="history-text">
+                    <span className="history-title">{h.title}</span>
+                    <span className="history-detail muted small">{h.detail} · {h.status === 'complete' ? whenText(h.time) : h.status === 'error' ? 'failed' : h.status}</span>
+                  </span>
+                </button>
+              </RenameTitle>
             </li>
           ))}
         </ul>

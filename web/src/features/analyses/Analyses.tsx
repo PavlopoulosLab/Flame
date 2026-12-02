@@ -18,6 +18,7 @@ import {
   type RegulatorResult, type RobustnessResult, type TaskType,
 } from './tasks'
 import { usePlainSelection } from '../../lib/imageExport'
+import { RenameTitle } from '../../components/RenameTitle'
 const NO_IDS: string[] = []
 
 type Tile = TaskType | 'ppi'
@@ -74,7 +75,7 @@ export function AnalysesPanel({ lists, onPpi, onAddList, open, setOpen, onExampl
         <div className="run-grid">
           {items.map((t) => (
             <article key={t.id} className={`run-card sec-card${t.status === 'error' ? ' error' : ''}`}>
-              <header className="run-card-head"><h3 className="run-title"><ConceptIcon name={TASK_INFO[t.type]?.icon ?? 'run'} size={20} /> {t.label}</h3>
+              <header className="run-card-head"><RenameTitle kind="analysis" id={t.id} title={t.label} name={t.name} autoTitle={t.autoLabel} heading="h3" headingClassName="run-title" icon={<ConceptIcon name={TASK_INFO[t.type]?.icon ?? 'run'} size={20} />} />
                 <button className="icon-btn" aria-label={`Remove ${t.label}`} title="Remove this analysis"
                   onClick={() => api(`/analyses/${t.id}`, { method: 'DELETE' }).then(() => tasks.refetch())}>×</button></header>
               <p className="muted small">{TASK_INFO[t.type]?.title} · {taskTool(t)} · {new Date(t.started * 1000).toLocaleTimeString()}</p>

@@ -16,6 +16,7 @@ import { usePlainSelection } from '../lib/imageExport'
 import { ProgressBar, type JobProgress } from '../components/Progress'
 import { saveXlsx, sheetsByCategory, type Sheet } from '../lib/xlsx'
 import { activeJobsDelay } from '../lib/poll'
+import { RenameTitle } from '../components/RenameTitle'
 
 interface Analysis { id: string; name: string; organismTaxId: number; status: string; error?: string; inputCount: number; created: number; finished?: number; progress?: JobProgress | null }
 interface VariantRow {
@@ -205,7 +206,7 @@ function Report({ id }: { id: string }) {
   return (
     <div className="stack">
       <div className="row between wrap">
-        <h2>{a.name}</h2>
+        <RenameTitle kind="variants" id={id} title={a.name} name={a.name} heading="h2" />
         <span className="row wrap">
           <span className="muted small">{r.mode === 'gwas' ? 'GWAS summary statistics' : 'Variant list'} · annotated {r.annotatedCount} of {r.inputCount}{r.skipped ? ` · ${r.skipped} lines not recognised` : ''}</span>
           <OpenExternalButton path={`/variants/${encodeURIComponent(id)}/arena3d`} body={{}} label="Arena3D" caption="variants · genes · traits in 3D" icon={<Arena3DIcon />}

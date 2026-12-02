@@ -98,6 +98,7 @@ CombinationSession <- R6::R6Class(
           sessionId = id,
           toolName = s$toolName,
           displayNumber = s$displayNumber,
+          runLabel = params$runLabel,
           paradigm = s$paradigm,
           organism = organismName,
           datasources = params$datasources,
@@ -122,6 +123,9 @@ CombinationSession <- R6::R6Class(
         meta
       })
       names(private$.runMetadata) <- names(sessions)
+      # One label per run, all different: they name the run columns, groups and nodes of the comparison.
+      labels <- compare_unique_labels(private$.runMetadata)
+      for (id in names(labels)) private$.runMetadata[[id]]$label <- labels[[id]]
 
       # Store the IDs we were asked to compare
       private$.sessionIds <- sessionIds
@@ -487,7 +491,10 @@ CombinationSession <- R6::R6Class(
       termToolMatching <- combined %>%
         dplyr::distinct(Term_ID_noLinks, Tool, .keep_all = TRUE) %>%
         dplyr::group_by(Term_ID_noLinks) %>%
-        dplyr::summarise(Tools = toString(Tool), .groups = "drop")
+        dplyr::summarise(Tools = toString(Tool), nRuns = dplyr::n(), .groups = "drop")
+      # How many runs found each term (counted here: a run's own title may contain commas).
+      runsPerTerm <- stats::setNames(termToolMatching$nRuns, termToolMatching$Term_ID_noLinks)
+      termToolMatching$nRuns <- NULL
 
       # Join and calculate Fisher stats
       combined <- plyr::join(termToolMatching, combined, type = "left",
@@ -525,9 +532,7 @@ CombinationSession <- R6::R6Class(
                            "Hit_Summary", "FoldEnrichment")
 
       # Calculate rank (number of tools)
-      combined$Rank <- lengths(
-        regmatches(combined$Tools, gregexpr(",", combined$Tools))
-      ) + 1
+      combined$Rank <- as.numeric(unname(runsPerTerm[combined$Term_ID_noLinks]))
 
       if (isTRUE(getOption("flame.debug.comparison", FALSE))) {
         cat("[COMPARISON] computeCombinedResults: ", nrow(combined), " terms, ",
@@ -545,6 +550,8 @@ CombinationSession <- R6::R6Class(
     #' @param sessionId Full session ID (e.g., "functional_gProfiler_5")
     #' @return Display name (e.g., "gProfiler (1)")
     sessionIdToDisplayName = function(sessionId) {
+      label <- private$.runMetadata[[sessionId]]$label   # the run's own title, made unique
+      if (length(label) && nzchar(label)) return(label)
       enrichSession <- private$.enrichmentRegistry$get(sessionId)
       if (!is.null(enrichSession)) {
         paste0(enrichSession$toolName, " (", enrichSession$displayNumber, ")")

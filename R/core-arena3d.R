@@ -149,9 +149,8 @@ arena3d_payload_for_comparison <- function(cs, filters = list(), top = 30L, sort
   withGenes <- isTRUE(layers$genes)
   if (!withTools && !withGenes) stop("Include the Tools layer or the Genes layer: the term layers need something to link to.")
   x <- comparison_terms_by_source(cs, filters, layers$sources, top, sortBy)
-  runLabel <- function(r) substr(gsub("[^A-Za-z0-9 ()_.-]", "", r$label), 1, 60)
   runIds <- vapply(x$runs, `[[`, "", "id")
-  labels <- stats::setNames(vapply(x$runs, runLabel, ""), runIds)
+  labels <- stats::setNames(compare_export_labels(x$runs), runIds)
   edges <- list(); nodes <- list()
   if (withTools) nodes[[1]] <- data.frame(name = unname(labels), layer = "Tools", color = "#f97316", size = 2, url = NA,
                                           description = vapply(x$runs, function(r) paste(r$tool, "-", r$listName), ""), stringsAsFactors = FALSE)

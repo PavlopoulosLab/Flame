@@ -932,3 +932,23 @@ html, body { overflow-x: clip; }
 /* Test and Plot: clear section headings, the second one set off by a rule. */
 .bench-section-title { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.2; }
 .bench-section-plot { margin-top: 18px; padding-top: 18px; border-top: 2px solid var(--border-color); }
+
+/* ===== Renaming runs and analyses in place ===== */
+.rename-title { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.rename-btn { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; opacity: 0.45; }
+.rename-title:hover .rename-btn, .rename-btn:focus-visible { opacity: 1; }
+.rename-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.9rem; font-weight: 400; min-width: 0; flex: 1; }
+.rename-form .input { flex: 1 1 180px; min-width: 0; }
+.rename-form.compact { width: 100%; padding: 4px 0; }
+.rename-form.compact .input { flex-basis: 100%; }
+.rename-error { flex-basis: 100%; }
+.history-row .rename-title { display: flex; align-items: flex-start; width: 100%; }
+.history-row .rename-title .history-item { flex: 1; min-width: 0; }
+.history-row .rename-btn { margin-top: 4px; opacity: 0; }
+.history-row:hover .rename-btn, .history-row .rename-btn:focus-visible { opacity: 1; }
+@media (hover: none) { .rename-btn, .history-row .rename-btn { opacity: 1; } }
+.rename-head { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.rename-head .tool-logo, .rename-head svg { flex: none; }
+.rename-text { min-width: 0; overflow-wrap: anywhere; }
+.rename-btn { flex: none; }
+.run-title { min-width: 0; }

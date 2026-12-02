@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS runs (
   messages_json TEXT NOT NULL DEFAULT '[]',
   created       REAL NOT NULL,
   finished      REAL,
+  name          TEXT,                     -- the user's own title (NULL: the automatic one)
   PRIMARY KEY (ws, id)
 );
 CREATE INDEX IF NOT EXISTS runs_ws ON runs(ws);
@@ -86,6 +87,7 @@ CREATE TABLE IF NOT EXISTS analyses (
   meta_json   TEXT NOT NULL DEFAULT '{}',
   created     REAL NOT NULL,
   finished    REAL,
+  name        TEXT,                       -- the user's own title (NULL: the automatic label)
   PRIMARY KEY (ws, id)
 );
 CREATE INDEX IF NOT EXISTS analyses_ws ON analyses(ws);

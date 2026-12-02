@@ -6,7 +6,8 @@ import { activeJobsDelay } from '../../lib/poll'
 export type TaskType = 'tf' | 'kinase' | 'drugs' | 'modules' | 'robustness' | 'metabolites'
 
 export interface TaskSummary {
-  id: string; type: TaskType; label: string; status: 'running' | 'complete' | 'error'; error?: string | null
+  /** label: the title shown, the user's own (name) or the automatic one (autoLabel). */
+  id: string; type: TaskType; label: string; autoLabel?: string; name?: string | null; status: 'running' | 'complete' | 'error'; error?: string | null
   progress?: JobProgress | null; started: number; runId?: string | null; listId?: string
   /** Settings it was started with (e.g. { method: 'x2k' } for kinases through X2K). */
   meta?: { method?: string } & Record<string, unknown>

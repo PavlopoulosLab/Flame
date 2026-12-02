@@ -94,7 +94,10 @@ export interface Run {
   toolKey: string
   displayNumber: number
   paradigm: string
+  /** The title shown: the user's own (name) or the automatic one (autoTitle). */
   title: string
+  autoTitle?: string
+  name?: string | null
   listId: string
   listName: string
   backgroundList: string | null
@@ -273,7 +276,10 @@ export interface ComparisonRunMeta {
   id: string
   tool: string
   displayNumber: number
+  /** The run's own title (made unique in the comparison), or "Tool (n)". */
   label: string
+  /** True when the label is the user's own title. */
+  custom?: boolean
   paradigm: string
   organism: string
   listName: string

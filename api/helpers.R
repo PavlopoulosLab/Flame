@@ -104,6 +104,8 @@ db <- function() {
     wsFields <- DBI::dbListFields(con, "workspaces")
     if (!"last_export" %in% wsFields) DBI::dbExecute(con, "ALTER TABLE workspaces ADD COLUMN last_export REAL")
     if (!"export_fingerprint" %in% wsFields) DBI::dbExecute(con, "ALTER TABLE workspaces ADD COLUMN export_fingerprint TEXT")
+    for (tbl in c("runs", "analyses"))   # the user's own titles
+      if (!"name" %in% DBI::dbListFields(con, tbl)) DBI::dbExecute(con, paste("ALTER TABLE", tbl, "ADD COLUMN name TEXT"))
     .flame_db$con <- con
   }
   con
@@ -199,11 +201,11 @@ workspace_fingerprint <- function(ws) {
   parts <- c(
     with(db_query("SELECT id, name, ids_json, COALESCE(scores_json, '') AS sc FROM lists WHERE ws = ? ORDER BY id", list(ws)),
          paste("L", id, name, ids_json, sc)),
-    with(db_query("SELECT id, status, created, finished, list_name, params_json FROM runs WHERE ws = ? ORDER BY id", list(ws)),
-         paste("R", id, status, created, finished, list_name, params_json)),
+    with(db_query("SELECT id, status, created, finished, list_name, params_json, COALESCE(name, '') AS nm FROM runs WHERE ws = ? ORDER BY id", list(ws)),
+         paste("R", id, status, created, finished, list_name, params_json, nm)),
     with(db_query("SELECT id, name FROM sources WHERE ws = ? ORDER BY id", list(ws)), paste("S", id, name)),
     with(db_query("SELECT id, name, status, created FROM variant_analyses WHERE ws = ? ORDER BY id", list(ws)), paste("V", id, name, status, created)),
-    with(db_query("SELECT id, label, status, created FROM analyses WHERE ws = ? ORDER BY id", list(ws)), paste("A", id, label, status, created))
+    with(db_query("SELECT id, label, status, created, COALESCE(name, '') AS nm FROM analyses WHERE ws = ? ORDER BY id", list(ws)), paste("A", id, label, status, created, nm))
   )
   substr(sodium::bin2hex(sodium::sha256(charToRaw(enc2utf8(paste(parts, collapse = "\n"))))), 1, 16)
 }
@@ -384,12 +386,29 @@ create_list <- function(ws, name, ids, taxid = 9606L, analyte = "GENE",
   p
 }
 
+#' A run's automatic title, e.g. "g:Profiler (3)" or "clusterProfiler GSEA (2)".
+run_auto_title <- function(r) paste0(r$tool, if (identical(r$paradigm, "GSEA")) " GSEA" else "", " (", r$display, ")")
+
+#' The user's own title of a run or analysis (the `name` column), or NULL when there is none.
+custom_name <- function(r) {
+  x <- r[["name"]]
+  if (is.null(x) || !length(x) || is.na(x[1]) || !nzchar(x[1])) NULL else as.character(x[1])
+}
+
+#' A new title from a request body: NULL (back to the automatic one) for a missing or blank name.
+rename_value <- function(b, field = "name") {
+  if (!"name" %in% names(b)) api_abort(400, "Send a name (an empty name goes back to the automatic one).")
+  x <- if (is.null(b$name)) "" else trimws(gsub("[[:cntrl:]]", "", as.character(b$name)[1]))
+  if (is.na(x) || !nzchar(x)) NULL else clean_name(x, field)
+}
+
 run_row_to_obj <- function(r) {
   org <- ORGANISMS[ORGANISMS$taxid == r$taxid, , drop = FALSE]
+  auto <- run_auto_title(r)
   list(
     id = r$id, tool = r$tool, toolKey = getWorkspaceToolKeyById(r$tool) %||% tolower(r$tool),
     displayNumber = r$display, paradigm = r$paradigm,
-    title = paste0(r$tool, if (identical(r$paradigm, "GSEA")) " GSEA" else "", " (", r$display, ")"),
+    title = custom_name(r) %||% auto, autoTitle = auto, name = custom_name(r),
     listId = r$list_id, listName = r$list_name, backgroundList = if (is.na(r$bg_list_name)) NULL else r$bg_list_name,
     organismTaxId = r$taxid,
     organismName = if (nrow(org) > 0) as.character(org$print_name[1]) else as.character(r$taxid),
@@ -436,7 +455,7 @@ forget_run_cache <- function(ws, runId = NULL) {
 run_record <- function(ws, runId) {
   r <- get_run_row(ws, runId)
   out <- run_output(ws, runId)
-  list(id = r$id, tool = r$tool, displayNumber = r$display, organism = r$taxid,
+  list(id = r$id, tool = r$tool, displayNumber = r$display, organism = r$taxid, label = custom_name(r),
        paradigm = r$paradigm, listName = r$list_name, analyteType = "GENE",
        inputIds = out$conversionTable$input %||% character(0),
        params = out$parameters %||% from_json(r$params_json),
@@ -550,14 +569,17 @@ import_completed_run <- function(ws, r, out, listMap = NULL) {
   lst <- listMap[[paste0("id:", as.character(r$listId %||% "")[1])]] %||% listMap[[paste0("name:", as.character(r$listName %||% "")[1])]]
   bg <- if (is.null(r$backgroundList)) NA else as.character(r$backgroundList)[1]
   if (!is.na(bg)) bg <- listMap[[paste0("name:", bg)]]$name %||% bg
+  # The user's own title, if the file has one (cleaned and cut to length, never rejected).
+  nm <- trimws(gsub("[[:cntrl:]]", "", as.character(r$name %||% "")[1]))
+  nm <- if (is.na(nm) || !nzchar(nm)) NA_character_ else substr(nm, 1, FLAME_LIMITS$maxNameChars)
   db_exec("INSERT INTO runs (id, ws, seq, display, tool, paradigm, list_id, list_name, bg_list_name, taxid, params_json,
-           status, result_count, result_blob, messages_json, created, finished)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?, ?)",
+           status, result_count, result_blob, messages_json, created, finished, name)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?, ?, ?)",
           list(ids$id, ws, ids$seq, ids$display, toolId, as.character(r$paradigm %||% "ORA")[1],
                if (is.null(lst)) NA_character_ else lst$id,
                lst$name %||% substr(as.character(r$listName %||% "imported")[1], 1, 80), bg,
                taxid, to_json(out$parameters %||% list()), as.integer(out$resultCount),
-               list(serialize(out, NULL)), to_json(as.list(out$messages)), now_s(), now_s()))
+               list(serialize(out, NULL)), to_json(as.list(out$messages)), now_s(), now_s(), nm))
   ids$id
 }
 

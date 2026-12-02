@@ -25,6 +25,7 @@ import { PaletteSelect } from '../components/PaletteSelect'
 import { PaletteScope, usePaletteKey, usePaletteMode } from '../lib/palette'
 import { ColorPicker } from '../components/ChartTextControls'
 import { formatNum, formatP, isHttpUrl, plural, slug, splitGenes, toCsv, toHtmlTable } from '../lib/format'
+import { RenameTitle } from '../components/RenameTitle'
 
 const LAYOUT_LABELS: Record<string, string> = {
   force: 'Force-directed (igraph)', graphopt: 'GraphOpt', kk: 'Kamada–Kawai', mds: 'Multidimensional scaling', tree: 'Tree',
@@ -438,7 +439,8 @@ function ResultsPageBody() {
       <header className="results-head">
         <BackToWorkspace ws={ws} />
         <div>
-          <h1 className="run-title"><ToolLogo tool={run.toolKey} size={28} /> {run.title} <span className="muted">· {run.listName}</span></h1>
+          <RenameTitle kind="run" id={run.id} title={run.title} name={run.name} autoTitle={run.autoTitle} heading="h1" headingClassName="run-title"
+            icon={<ToolLogo tool={run.toolKey} size={28} />} suffix={<span className="muted">· {run.listName}</span>} />
           <p className="muted small">{gsea ? 'Gene set enrichment (GSEA) · ' : ''}{run.organismName.replace(/ \[NCBI.*$/, '')} · {run.resultCount} significant terms · {run.params.metric} &lt; {run.params.threshold}</p>
         </div>
         <span className="page-actions" role="toolbar" aria-label="View actions">

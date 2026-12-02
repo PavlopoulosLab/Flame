@@ -35,11 +35,11 @@ const BAR_COLOR: Record<string, string> = { flame: '#7c3aed', cb: '#31446b', gra
 /** The panels to draw: the per-source ones, else one panel with every term (none if the server sent no terms). */
 export const topPanels = (data: ComparisonData): TopTermsPanel[] => (data.panels?.length ? data.panels : [{ source: null, terms: data.terms ?? [] }])
 
-/** Column label: the tool name, with the run number only when a tool appears more than once. */
+/** Column label: the run's own title if it has one, else the tool name, with the run number only when a tool appears more than once. */
 export function runLabeller(runs: ComparisonRunMeta[]) {
   const n = new Map<string, number>()
   runs.forEach((r) => n.set(r.tool, (n.get(r.tool) ?? 0) + 1))
-  return (r: ComparisonRunMeta) => ((n.get(r.tool) ?? 0) > 1 ? r.label : r.tool)
+  return (r: ComparisonRunMeta) => (r.custom || (n.get(r.tool) ?? 0) > 1 ? r.label : r.tool)
 }
 
 const pct = (x: number) => `${Number((100 * x).toPrecision(x >= 0.1 ? 3 : 2))}%`
