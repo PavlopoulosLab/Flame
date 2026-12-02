@@ -137,7 +137,7 @@ function About() {
   return (
     <article className="doc">
       <h1>About Flame</h1>
-      {formatUpdated(UPDATED) && <p className="doc-updated muted small">Last updated: <time dateTime={UPDATED}>{formatUpdated(UPDATED)}</time></p>}
+      {formatUpdated(UPDATED) && <p className="doc-updated muted small">Last update: <time dateTime={UPDATED}>{formatUpdated(UPDATED)}</time></p>}
       <p>Flame integrates functional and literature enrichment from several established services, lets you build and combine gene lists from many kinds of input, and helps you interpret and compare the results with interactive visualizations.</p>
       <h2>Team</h2>
       <p>Developed by the Bioinformatics and Integrative Biology Lab (Pavlopoulos Lab), Biomedical Sciences Research Center "Alexander Fleming", Greece.</p>
@@ -252,6 +252,8 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
     ['GET', '/api/v1/analyses', 'Analyses of the workspace with status and progress (stored with the workspace and its session files).'],
     ['DELETE', '/api/v1/analyses/{id}', 'Remove an analysis (stops it if still running).'],
     ['GET', '/api/v1/analyses/{id}', 'Status, progress and result. A finished metabolite analysis becomes an ordinary run (runId).'],
+    ['POST', '/api/v1/analyses/{id}/arena3d', 'X2K kinase results: open the network in Arena3D, with transcription factors, connecting proteins, kinases and your genes as layers.'],
+    ['POST', '/api/v1/analyses/{id}/norma', 'X2K kinase results: open the network in NORMA, grouped by kind (in Flame\'s colours), by kinase substrates and by transcription factor targets.'],
   ] },
   { title: 'Variants and GWAS', rows: [
     ['GET', '/api/v1/variants/species', 'Organisms with variant annotation.'],

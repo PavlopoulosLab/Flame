@@ -429,3 +429,56 @@ norma_export <- function(payload) {
   if (!is.character(out$url) || !grepl("^https://", out$url)) stop("NORMA returned an unexpected answer.")
   out$url
 }
+
+#' The X2K network in NORMA: the interactions (and each transcription factor's targets in the list, as directed
+#' "regulates" links), with the main grouping by kind (transcription factors, connecting proteins, kinases, genes
+#' of your list) in the same colours as Flame's viewer, two more groupings (each kinase with its substrates, each
+#' factor with its targets), node details (kind, P-value, rank) and -log10 P as node values.
+norma_payload_for_x2k <- function(r, name = "X2K network", withTargets = TRUE) {
+  p <- .x2k_parts(r)
+  lab <- function(ids) unname(p$label[ids])
+  ppi <- "Protein interaction (Genes2Networks)"; reg <- "Regulates (ChEA)"
+  edges <- lapply(seq_len(nrow(p$edges)), function(i) list(source = lab(p$edges$from[i]), target = lab(p$edges$to[i]), type = ppi))
+  if (withTargets && nrow(p$targets))
+    edges <- c(edges, lapply(seq_len(nrow(p$targets)), function(i) list(source = lab(p$targets$tf[i]), target = p$targets$gene[i], type = reg, directed = TRUE)))
+  key <- vapply(edges, function(e) paste(e$type, paste(sort(c(e$source, e$target)), collapse = "\r")), "")
+  edges <- edges[!duplicated(key) & vapply(edges, function(e) e$source != e$target, TRUE)]
+  inNet <- unique(c(vapply(edges, `[[`, "", "source"), vapply(edges, `[[`, "", "target")))
+  desc <- c(tf = "Transcription factors whose targets are enriched in your list (ChEA)",
+            other = "Proteins that connect the transcription factors (Genes2Networks)",
+            kinase = "Kinases whose substrates are enriched in the network (KEA)",
+            gene = "Genes of your list targeted by these transcription factors (ChEA)")
+  groups <- list()
+  for (t in c("tf", "other", "kinase")) {
+    m <- intersect(unique(lab(p$id[p$type == t])), inNet)
+    if (length(m)) groups[[length(groups) + 1]] <- list(name = X2K_LAYERS[[t]], members = as.list(m), color = X2K_COLORS[[t]], description = desc[[t]])
+  }
+  genes <- if (withTargets && nrow(p$targets)) intersect(setdiff(unique(p$targets$gene), lab(p$id)), inNet) else character(0)
+  if (length(genes)) groups[[length(groups) + 1]] <- list(name = X2K_LAYERS[["gene"]], members = as.list(genes), color = X2K_COLORS[["gene"]], description = desc[["gene"]])
+  subs <- Filter(Negate(is.null), lapply(p$id[p$type == "kinase"], function(kid) {
+    k <- p$kinases[[p$label[[kid]]]]
+    m <- intersect(unique(c(p$label[[kid]], as.character(unlist(k$overlap)))), inNet)
+    if (is.null(k) || length(m) < 2) return(NULL)
+    list(name = substr(paste("Substrates of", p$label[[kid]]), 1, 60), members = as.list(m),
+         description = sprintf("%s (rank %d, P = %s) and its substrates in the network (KEA)", p$label[[kid]], as.integer(k$rank), format(signif(k$score, 3))))
+  }))
+  tgt <- if (withTargets && nrow(p$targets)) Filter(Negate(is.null), lapply(unique(p$targets$tf), function(tf) {
+    m <- intersect(unique(c(p$label[[tf]], p$targets$gene[p$targets$tf == tf])), inNet)
+    if (length(m) < 2) NULL else list(name = substr(paste("Targets of", p$label[[tf]]), 1, 60), members = as.list(m), description = paste0(p$label[[tf]], " (", tf, ") and its targets in your list (ChEA)"))
+  })) else list()
+  annotations <- Filter(function(a) length(a$groups) > 0, list(list(name = "Kinase substrates", groups = subs), list(name = "Transcription factor targets", groups = tgt)))
+  # Node details: kind, P-value and rank, shown when a node is clicked and searchable.
+  nodes <- lapply(inNet, function(n) {
+    i <- names(p$label)[match(n, p$label)]
+    if (is.na(i)) return(list(id = n, Kind = "Gene of your list"))
+    out <- list(id = n, Kind = c(tf = "Transcription factor", other = "Connecting protein", kinase = "Kinase")[[p$type[[i]]]], Details = .x2k_describe(p, i))
+    k <- p$kinases[[n]]
+    if (p$type[[i]] == "kinase" && !is.null(k)) { out$`P-value` <- signif(k$score, 3); out$Rank <- as.integer(k$rank) }
+    out
+  })
+  expression <- list()
+  for (kid in p$id[p$type == "kinase"]) { k <- p$kinases[[p$label[[kid]]]]; if (!is.null(k) && is.finite(k$score)) expression[[p$label[[kid]]]] <- round(-log10(max(k$score, 1e-300)), 3) }
+  for (t in p$tfs) { l <- p$label[[as.character(t$source)]]; if (is.finite(t$pvalue %||% NA)) expression[[l]] <- round(-log10(max(t$pvalue, 1e-300)), 3) }
+  list(name = substr(name, 1, 80), edges = edges, nodes = nodes, groups = groups, annotations = annotations, expression = expression,
+       settings = list(layout = "fr", showGroupHulls = TRUE, nodeFillSelect = "groups", edgeDirection = "data"))
+}

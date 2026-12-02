@@ -1,11 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { API_BASE, api, getWorkspaceId, saveText } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
-import { NetworkGraph, Plot } from '../../components/charts'
+import { NetworkGraph, Plot, type NetworkHandle } from '../../components/charts'
+import { Arena3DIcon, NormaIcon } from '../../components/ExternalIcons'
+import { LayoutSelect, NetworkOptions } from '../../components/NetworkOptions'
+import { useNetworkStyle } from '../../lib/networkStyle'
 import { ConceptIcon } from '../../components/Icons'
 import { ProgressBar } from '../../components/Progress'
-import { CopyButton, EmptyState, ErrorNote, Field, GeneCardsLink, GeneChips, GeneList, Modal, Note, OrganismPicker, Segmented } from '../../components/ui'
+import { CopyButton, EmptyState, ErrorNote, Field, GeneCardsLink, GeneChips, GeneList, Modal, Note, OpenExternalButton, OrganismPicker, Segmented } from '../../components/ui'
 import { formatP, plural, toCsv } from '../../lib/format'
 import { categorical, PaletteScope, usePaletteKey, usePaletteMode } from '../../lib/palette'
 import { SaveDerived } from '../utilities/QuickActions'
@@ -224,7 +227,7 @@ export function TaskResultModal({ id, lists, onClose }: { id: string; lists: Ana
           <Note kind="success">The metabolite enrichment is ready and was added to your enrichment runs.</Note>
           <button className="btn btn-primary" onClick={() => navigate(`/w/${getWorkspaceId()}/runs/${st.runId}`)}>Open results →</button>
         </div>
-      ) : st.type === 'tf' || st.type === 'kinase' ? <RegulatorsView r={st.result as RegulatorResult} onDone={onClose} />
+      ) : st.type === 'tf' || st.type === 'kinase' ? <RegulatorsView r={st.result as RegulatorResult} onDone={onClose} taskId={id} />
         : st.type === 'drugs' ? <DrugsView r={st.result as DrugResult} />
         : st.type === 'modules' ? <ModulesView r={st.result as ModulesResult} taxid={taxid ?? 9606} onDone={onClose} />
         : st.type === 'robustness' ? <RobustnessView r={st.result as RobustnessResult} />
@@ -233,7 +236,7 @@ export function TaskResultModal({ id, lists, onClose }: { id: string; lists: Ana
   )
 }
 
-function RegulatorsView({ r, onDone }: { r: RegulatorResult; onDone: () => void }) {
+function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () => void; taskId?: string }) {
   const [sel, setSel] = useState<string[]>([])
   const selV = usePlainSelection(sel, NO_IDS) // none while an image is exported without highlighting
   const [limit, setLimit] = useState(25)
@@ -299,29 +302,57 @@ function RegulatorsView({ r, onDone }: { r: RegulatorResult; onDone: () => void 
           </tr>
         ))}</tbody>
       </table></div>
-      {x2k && <X2KDetails r={r} />}
+      {x2k && <X2KDetails r={r} taskId={taskId} />}
       <p className="muted small">{r.citation}</p>
     </div>
   )
 }
 
 /** X2K's first two steps: the transcription factors of the list and the network that links them to the kinases. */
-function X2KDetails({ r }: { r: RegulatorResult }) {
+function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
   const [picked, setPicked] = useState<string[]>([])
-  const TYPE_COLOR: Record<string, string> = { tf: '#2563eb', kinase: '#e11d48', other: '#a1a1aa' }
+  const [withGenes, setWithGenes] = useState(true)
+  const net = useRef<NetworkHandle | null>(null)
+  const x2kStyle = useNetworkStyle('x2k', { engine: 'forceAtlas2Based', labelSize: 12 })
+  // The same colours as in NORMA and Arena3D: one per kind of protein.
+  const TYPE_COLOR: Record<string, string> = { tf: '#2563eb', kinase: '#e11d48', other: '#a1a1aa', gene: '#f97316' }
+  // Levels of the hierarchical layout, in X2K's order: kinases act through connecting proteins on the factors, which target your genes.
+  const LEVEL: Record<string, number> = { kinase: 0, other: 1, tf: 2, gene: 3 }
+  const X2K_ROW = 16
   const graph = useMemo(() => {
     const net = r.network ?? { nodes: [], edges: [] }
     // One node per protein and one edge per pair, also for results saved before the server merged them.
     const seen = new Set<string>(), pairs = new Set<string>()
     const nodes = net.nodes.filter((n) => !seen.has(n.id) && !!seen.add(n.id))
     const edges = net.edges.filter((e) => { const k = [e.from, e.to].sort().join('\r'); return e.from !== e.to && seen.has(e.from) && seen.has(e.to) && !pairs.has(k) && !!pairs.add(k) })
-    return {
-      nodes: nodes.map((n) => ({ id: n.id, label: n.label, color: TYPE_COLOR[n.type] ?? TYPE_COLOR.other, shape: 'dot', size: n.type === 'other' ? 8 : 13,
-        title: `${n.label} · ${n.type === 'tf' ? 'transcription factor' : n.type === 'kinase' ? 'kinase' : 'connecting protein'}` })),
-      edges: edges.map((e, i) => ({ id: i, from: e.from, to: e.to, color: '#d4d4d8', width: 1 })),
+    const gNodes = nodes.map((n) => ({ id: n.id, label: n.label, color: TYPE_COLOR[n.type] ?? TYPE_COLOR.other, shape: 'dot', size: n.type === 'other' ? 8 : 13, level: LEVEL[n.type] ?? 1,
+      title: `${n.label} · ${n.type === 'tf' ? 'transcription factor' : n.type === 'kinase' ? 'kinase' : 'connecting protein'}` }))
+    const gEdges = edges.map((e, i) => ({ id: `e${i}`, from: e.from, to: e.to, color: '#d4d4d8', width: 1 }))
+    // The genes of the list that the factors drawn here target (ChEA), linked to their factor.
+    if (withGenes) {
+      const byLabel = new Map(nodes.map((n) => [n.label, n.id]))
+      const added = new Set<string>()
+      for (const t of r.tfs ?? []) {
+        if (!seen.has(t.source)) continue
+        for (const g of t.targets) {
+          const id = byLabel.get(g) ?? `gene:${g}`
+          if (id === t.source) continue
+          if (!byLabel.has(g) && !added.has(g)) { added.add(g); gNodes.push({ id, label: g, color: TYPE_COLOR.gene, shape: 'dot', size: 7, level: LEVEL.gene, title: `${g} · gene of your list (target of a transcription factor)` }) }
+          gEdges.push({ id: `t${gEdges.length}`, from: t.source, to: id, color: '#fdba74', width: 1 })
+        }
+      }
     }
+    // In the hierarchical layout a kind with many proteins wraps over several rows, so the picture stays readable.
+    const kindLevel = gNodes.map((n) => n.level)
+    let row = 0
+    for (const lv of [0, 1, 2, 3]) {
+      const same = gNodes.filter((_, i) => kindLevel[i] === lv)
+      same.forEach((n, i) => { n.level = row + Math.floor(i / X2K_ROW) })
+      row += Math.ceil(same.length / X2K_ROW)
+    }
+    return { nodes: gNodes, edges: gEdges }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [r])
+  }, [r, withGenes])
   return (
     <div className="stack">
       {graph.nodes.length > 0 && (
@@ -329,9 +360,26 @@ function X2KDetails({ r }: { r: RegulatorResult }) {
           <p className="muted small">
             <span style={{ color: TYPE_COLOR.tf }}>●</span> transcription factors of your list ·{' '}
             <span style={{ color: TYPE_COLOR.other }}>●</span> proteins that connect them ·{' '}
-            <span style={{ color: TYPE_COLOR.kinase }}>●</span> kinases. {plural(graph.nodes.length, 'protein')}, {plural(graph.edges.length, 'interaction')}.
+            <span style={{ color: TYPE_COLOR.kinase }}>●</span> kinases
+            {withGenes && <> · <span style={{ color: TYPE_COLOR.gene }}>●</span> genes of your list they target</>}. {plural(graph.nodes.length, 'node')}, {plural(graph.edges.length, 'link')}.
           </p>
-          <NetworkGraph nodes={graph.nodes} edges={graph.edges} height={420} selected={picked} onSelect={(ids) => setPicked(ids)} exportName="flame_x2k_network" title="X2K network" />
+          <div className="toolbar">
+            <label>Layout <LayoutSelect style={x2kStyle.style} onChange={x2kStyle.setStyle} /></label>
+            <NetworkOptions style={x2kStyle.style} onChange={x2kStyle.setStyle} onReset={x2kStyle.reset} handle={net} />
+            <label className="check small" title="Add the genes of your list that the transcription factors target (ChEA), here and in the exports">
+              <input type="checkbox" checked={withGenes} onChange={(e) => setWithGenes(e.target.checked)} /> Your genes</label>
+            <span className="toolbar-spacer" />
+            {taskId && <>
+              <OpenExternalButton path={`/analyses/${encodeURIComponent(taskId)}/norma`} label="NORMA" caption="groups in these colours" icon={<NormaIcon />}
+                title="Open in NORMA: grouped by kind in these colours, with groupings by kinase substrates and by transcription factor targets"
+                body={{ targets: withGenes }} />
+              <OpenExternalButton path={`/analyses/${encodeURIComponent(taskId)}/arena3d`} label="Arena3D" caption="one layer per kind" icon={<Arena3DIcon />}
+                title="Open in Arena3D: transcription factors, connecting proteins, kinases and your genes as 3D layers"
+                body={{ targets: withGenes }} />
+            </>}
+          </div>
+          <NetworkGraph nodes={graph.nodes} edges={graph.edges} height={460} selected={picked} onSelect={(ids) => setPicked(ids)} handleRef={net} style={x2kStyle.style}
+            exportName="flame_x2k_network" title="X2K network" />
         </div>
       )}
       {!!r.tfs?.length && (

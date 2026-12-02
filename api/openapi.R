@@ -144,6 +144,8 @@ BODIES <- list(
                                             example = list(listId = "<list id>", targetTaxId = 10090, mappingMode = "best")),
   "POST /api/v1/utilities/ppi" = .obj(list(listId = STR(), networkType = STR("functional | physical"), networkEdges = STR("evidence | confidence"), score = .STRING_SCORE),
                                       "listId", example = list(listId = "<list id>", networkType = "functional", score = 700)),
+  "POST /api/v1/analyses/{id}/arena3d" = .obj(list(targets = BOOL("Include the layer of genes of your list that the transcription factors target (default true).")), character(0)),
+  "POST /api/v1/analyses/{id}/norma" = .obj(list(targets = BOOL("Include the genes of your list that the transcription factors target (default true).")), character(0)),
   "POST /api/v1/utilities/ppi/arena3d" = .obj(list(listId = STR(), networkType = STR(), networkEdges = STR(), score = .STRING_SCORE), "listId"),
   "POST /api/v1/legacy" = .obj(list(organism = TAXID), description = "Named gene lists, Flame v2 style: { \"list A\": [genes], \"list B\": [genes], \"organism\": 9606 }.",
                                example = list(`List A` = list("TP53", "MDM2", "CDKN1A"), organism = 9606)),

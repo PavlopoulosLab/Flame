@@ -240,3 +240,60 @@ arena3d_payload_for_ppi <- function(net) {
                                                                     format(ARENA3D_MAX_EDGES, big.mark = ","), format(omitted, big.mark = ","))))
   body
 }
+
+# ---- X2K (eXpression2Kinases) network -----------------------------------------
+# The X2K result (x2k_result) as typed parts: transcription factors, connecting proteins and kinases of the
+# network, the genes of the list each factor targets (ChEA), and the interactions (Genes2Networks).
+X2K_LAYERS <- c(tf = "Transcription factors", other = "Connecting proteins", kinase = "Kinases", gene = "Your genes")
+X2K_COLORS <- c(tf = "#2563eb", other = "#a1a1aa", kinase = "#e11d48", gene = "#f97316")
+
+.x2k_parts <- function(r) {
+  net <- r$network %||% list(nodes = list(), edges = list())
+  if (!length(net$edges)) stop("This X2K result has no network to send.")
+  nodes <- net$nodes
+  id <- vapply(nodes, function(n) as.character(n$id), "")
+  label <- stats::setNames(vapply(nodes, function(n) as.character(n$label %||% n$id), ""), id)
+  type <- stats::setNames(vapply(nodes, function(n) { t <- as.character(n$type %||% "other"); if (t %in% c("tf", "kinase")) t else "other" }, ""), id)
+  kin <- stats::setNames(r$regulators %||% list(), vapply(r$regulators %||% list(), function(k) as.character(k$name), ""))
+  tfs <- Filter(function(t) as.character(t$source) %in% id, r$tfs %||% list())          # the factors drawn in the network
+  edges <- do.call(rbind, lapply(net$edges, function(e) data.frame(from = as.character(e$from), to = as.character(e$to), stringsAsFactors = FALSE)))
+  edges <- edges[edges$from %in% id & edges$to %in% id & edges$from != edges$to, , drop = FALSE]
+  targets <- do.call(rbind, c(list(data.frame(tf = character(0), gene = character(0), stringsAsFactors = FALSE)),
+    lapply(tfs, function(t) { g <- unique(as.character(unlist(t$targets))); if (length(g)) data.frame(tf = as.character(t$source), gene = g, stringsAsFactors = FALSE) })))
+  list(id = id, label = label, type = type, kinases = kin, tfs = tfs, edges = edges, targets = targets)
+}
+
+.x2k_describe <- function(p, i) {
+  t <- p$type[[i]]
+  if (t == "kinase" && !is.null(k <- p$kinases[[p$label[[i]]]] %||% p$kinases[[i]]))
+    return(sprintf("Kinase · rank %d · P = %s · %d substrates in the network (KEA)", as.integer(k$rank), format(signif(k$score, 3)), length(unlist(k$overlap))))
+  if (t == "tf") {
+    tf <- Filter(function(x) identical(as.character(x$source), i), p$tfs)
+    if (length(tf)) return(sprintf("Transcription factor (%s) · P = %s · %d target genes in your list (ChEA)", tf[[1]]$source, format(signif(tf[[1]]$pvalue, 3)), length(unlist(tf[[1]]$targets))))
+    return("Transcription factor (ChEA)")
+  }
+  if (t == "kinase") return("Kinase (KEA)")
+  "Protein connecting the transcription factors (Genes2Networks)"
+}
+
+#' The X2K network in Arena3D: one layer each for transcription factors, connecting proteins and kinases, plus
+#' a layer with the genes of the list that the factors target.
+arena3d_payload_for_x2k <- function(r, withTargets = TRUE) {
+  p <- .x2k_parts(r)
+  lay <- function(i) unname(X2K_LAYERS[p$type[i]])
+  e1 <- data.frame(source = unname(p$label[p$edges$from]), target = unname(p$label[p$edges$to]), source_layer = lay(p$edges$from),
+                   target_layer = lay(p$edges$to), channel = "protein interaction (Genes2Networks)", stringsAsFactors = FALSE)
+  e2 <- if (withTargets && nrow(p$targets)) data.frame(source = unname(p$label[p$targets$tf]), target = p$targets$gene, source_layer = X2K_LAYERS[["tf"]],
+                                                       target_layer = X2K_LAYERS[["gene"]], channel = "regulates (ChEA)", stringsAsFactors = FALSE)
+  edges <- rbind(e1, e2)
+  edges <- edges[!duplicated(paste(pmin(edges$source, edges$target), pmax(edges$source, edges$target), edges$source_layer, edges$target_layer, edges$channel)), , drop = FALSE]
+  score <- function(i) { k <- p$kinases[[p$label[[i]]]]; if (!is.null(k) && is.finite(k$score)) min(3, 0.8 + -log10(max(k$score, 1e-300)) / 4) else if (p$type[[i]] == "other") 0.8 else 1.4 }
+  nodes <- rbind(
+    data.frame(name = unname(p$label), layer = unname(X2K_LAYERS[p$type]), color = unname(X2K_COLORS[p$type]), size = vapply(p$id, score, 0),
+               url = paste0("https://www.genecards.org/cgi-bin/carddisp.pl?gene=", utils::URLencode(unname(p$label), reserved = TRUE)),
+               description = vapply(p$id, function(i) .x2k_describe(p, i), ""), stringsAsFactors = FALSE),
+    if (!is.null(e2)) data.frame(name = unique(p$targets$gene), layer = X2K_LAYERS[["gene"]], color = X2K_COLORS[["gene"]], size = 1,
+                                 url = paste0("https://www.genecards.org/cgi-bin/carddisp.pl?gene=", utils::URLencode(unique(p$targets$gene), reserved = TRUE)),
+                                 description = "Gene of your list targeted by a transcription factor (ChEA)", stringsAsFactors = FALSE))
+  arena3d_body(edges, nodes)
+}

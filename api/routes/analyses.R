@@ -146,3 +146,42 @@ function(req, res, id) {
     list(ok = TRUE)
   })
 }
+
+# The stored X2K result of an analysis, or a 4xx error.
+.x2k_of <- function(ws, id) {
+  st <- task_state(ws, id)
+  if (is.null(st)) api_abort(404, "Analysis not found.")
+  if (!identical(st$status, "complete")) api_abort(409, "The analysis has not finished.")
+  r <- st$result
+  if (!identical(st$type, "kinase") || !identical(r$method, "x2k")) api_abort(400, "Only X2K kinase results have a network to export.")
+  list(r = r, label = st$label)
+}
+
+#* Open an X2K network in Arena3D: transcription factors, connecting proteins, kinases and your genes as layers.
+#* Body: { targets?: true } (false leaves out the layer of genes of your list).
+#* @post /<id>/arena3d
+#* @serializer flamejson
+function(req, res, id) {
+  api_handle(res, {
+    ws <- require_workspace(req)
+    b <- body_of(req)
+    x <- .x2k_of(ws, id)
+    body <- tryCatch(arena3d_payload_for_x2k(x$r, withTargets = !isFALSE(b$targets)), error = function(e) api_abort(422, conditionMessage(e)))
+    fetch_async(res, quote(arena3d_open(body)), list(body = body))
+  })
+}
+
+#* Open an X2K network in NORMA, grouped by kind (with Flame's colours), by kinase substrates and by factor targets.
+#* Body: { targets?: true }.
+#* @post /<id>/norma
+#* @serializer flamejson
+function(req, res, id) {
+  api_handle(res, {
+    ws <- require_workspace(req)
+    b <- body_of(req)
+    x <- .x2k_of(ws, id)
+    payload <- tryCatch(norma_payload_for_x2k(x$r, name = x$label %||% "X2K network", withTargets = !isFALSE(b$targets)),
+                        error = function(e) api_abort(422, conditionMessage(e)))
+    fetch_async(res, quote(list(url = norma_export(payload))), list(payload = payload))
+  })
+}

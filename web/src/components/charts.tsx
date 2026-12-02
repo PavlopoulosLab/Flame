@@ -372,6 +372,8 @@ export interface GraphNode {
   x?: number
   y?: number
   size?: number
+  /** Level in the hierarchical layout (0 at the top); used only by that layout. */
+  level?: number
 }
 export interface GraphEdge {
   id: string | number
@@ -405,6 +407,7 @@ function graphData(nodes: GraphNode[], edges: GraphEdge[], style: NetworkStyle, 
     }
     if (style.sizeBy === 'degree') out.value = degree.get(nd.id) ?? 0
     else if (nd.size) out.size = nd.size
+    if (style.engine === 'hierarchical' && nd.level !== undefined) out.level = nd.level
     if (p) { out.x = p.x; out.y = p.y } else if (useCoords && nd.x !== undefined && nd.y !== undefined && style.engine !== 'hierarchical') { out.x = nd.x; out.y = nd.y }
     return out
   })
