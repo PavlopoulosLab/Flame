@@ -27,8 +27,8 @@ reverse proxy needed to get started.
   pathway activity per sample, survival analysis with Kaplan–Meier curves and a univariate Cox model per gene with
   optional strata); map SNPs
   to genes; find genes, chemicals, diseases and seven other entity types in text or in **PDF documents** (EXTRACT;
-  the PDFs stay in the browser, several open in tabs, and an annotated PDF can be downloaded); microRNAs → miRDB
-  targets; **TCGA** tumours through cBioPortal (most mutated, amplified or deleted genes, genes co-expressed with a
+  the PDFs stay in the browser, several open in tabs, and an annotated PDF can be downloaded); microRNAs → their
+  experimentally supported targets (TarBase v9 + miRTarBase, via the miREvidence API) or miRDB predicted targets; **TCGA** tumours through cBioPortal (most mutated, amplified or deleted genes, genes co-expressed with a
   gene, genes that differ between two groups of tumours, genes higher or lower in tumours than in adjacent normal
   tissue for 16 cancer types, or your own MAF file); **nutrients and foods** (ChEMBL
   targets, UniProt proteins through ChEBI, GWAS Catalog diet and nutrient traits; CTD when it accepts automated
@@ -131,6 +131,8 @@ Set any of these with `-e VAR=value` on `docker run`, or under `environment:` in
 | `FLAME_TRUST_PROXY` | unset | Set to `1` behind a reverse proxy (nginx, Caddy). Otherwise all users share one rate limit and one limit on new workspaces. Then publish the port on 127.0.0.1 only. |
 | `FLAME_RATE_LIMIT` | `600` | API requests per minute per client address (0 = no limit, e.g. for local testing) |
 | `FLAME_NCBI_API_KEY` | – | NCBI E-utilities key for the PubMed and ClinVar inputs (10 instead of 3 requests per second; recommended for public servers) |
+| `FLAME_MIREVIDENCE_TOKEN` | – | Token for the miREvidence API: experimentally supported microRNA targets (TarBase v9 + miRTarBase) in *From microRNAs*. Without it, the predicted miRDB targets are used |
+| `FLAME_MAX_MIRNAS` | `2000` | microRNAs per search in *From microRNAs* |
 
 ## Deployment
 

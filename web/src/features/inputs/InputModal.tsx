@@ -2007,13 +2007,27 @@ function PathwayActivity({ text, fileName, log, organism, setOrganism }: { text:
 }
 
 // ---------------------------------------------------------------------------
-// microRNAs -> predicted target genes (miRDB via MSigDB)
+// microRNAs -> target genes: experimentally supported (miREvidence: TarBase v9 + miRTarBase) or predicted (miRDB)
 // ---------------------------------------------------------------------------
 interface MirnaResult {
-  organismTaxId: number; orthology: boolean; source: string; totalTargets: number; minMirnas: number
-  mirnas: { input: string; matched: string[]; targets: number }[]; unmatched: string[]
-  genes: { gene: string; mirnas: string[]; count: number }[]
+  organismTaxId: number; orthology: boolean; source: string; sourceId?: 'mirevidence' | 'mirdb'; evidence?: MirnaEvidence
+  /** miREvidence could not be used (down, token, organism): why, when the miRDB predictions are shown instead. */
+  fallback?: string
+  /** Interactions miREvidence failed to serve (server errors on single rows), left out. */
+  skipped?: number
+  totalTargets: number; minMirnas: number
+  mirnas: { input: string; matched: string[]; targets: number }[]; unmatched: string[]; noTargets?: string[]
+  genes: { gene: string; mirnas: string[]; count: number; score?: number }[]
 }
+type MirnaSourceId = 'mirevidence' | 'mirdb'
+type MirnaEvidence = 'all' | 'strong' | 'direct'
+interface MirnaSources { sources: { id: MirnaSourceId; label: string; available: boolean; note?: string | null }[]; default: MirnaSourceId; maxMirnas: number }
+const MIRNA_EVIDENCE: { value: MirnaEvidence; label: string; hint: string }[] = [
+  { value: 'strong', label: 'Strong: reporter assay, western blot, qPCR', hint: 'Interactions shown with gene-specific assays (or a strong functional miRTarBase record).' },
+  { value: 'direct', label: 'Direct binding: reporter assay or CLIP', hint: 'Interactions where the method shows the microRNA binding the target.' },
+  { value: 'all', label: 'All experimental evidence', hint: 'Every supported interaction, including high-throughput screens (CLIP, microarrays): many more targets.' },
+]
+const MIRNA_SOURCE_NAME: Record<MirnaSourceId, string> = { mirevidence: 'miREvidence', mirdb: 'miRDB' }
 
 function MirnaInput({ example, onClose, onCreated, title }: P) {
   const [text, setText] = useState('')
@@ -2023,12 +2037,18 @@ function MirnaInput({ example, onClose, onCreated, title }: P) {
   const [only, setOnly] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
+  // The sources this server offers: experimentally supported (miREvidence, when it has the token) and predicted (miRDB).
+  const [sources, setSources] = useState<MirnaSources | null>(null)
+  const [source, setSource] = useState<MirnaSourceId | null>(null)
+  const [evidence, setEvidence] = useState<MirnaEvidence>('strong')
+  useEffect(() => { api<MirnaSources>('/inputs/mirna/sources').then(setSources).catch(() => {}) }, [])
+  const src: MirnaSourceId | null = source ?? sources?.default ?? null
   const pm = usePaletteMode()
   const seq = useRef(0)   // only the latest search may set the results
-  const run = (t = text) => {
+  const run = (t = text, s = src, ev = evidence) => {
     const id = ++seq.current
     setBusy(true); setErr(null)
-    api<MirnaResult>('/inputs/mirna/targets', { body: { text: t, organismTaxId: organism } })
+    api<MirnaResult>('/inputs/mirna/targets', { body: { text: t, organismTaxId: organism, ...(s ? { source: s } : {}), ...(s === 'mirevidence' ? { evidence: ev } : {}) } })
       .then((r) => { if (id === seq.current) { setRes(r); setOnly(null); setMinMirnas(r.mirnas.filter((m) => m.targets).length > 2 ? 2 : 1) } })
       .catch((e) => { if (id === seq.current) setErr(e) }).finally(() => { if (id === seq.current) setBusy(false) })
   }
@@ -2036,13 +2056,17 @@ function MirnaInput({ example, onClose, onCreated, title }: P) {
   const ex = useExample('mirna', example, (t) => { setText(t); if (example) run(t) })
   const chosen = res ? res.genes.filter((g) => (only ? g.mirnas.includes(only) : g.count >= minMirnas)) : []
   const maxCount = res ? Math.max(1, ...res.genes.map((g) => g.count)) : 1
+  const resName = res ? MIRNA_SOURCE_NAME[res.sourceId ?? 'mirdb'] : ''
+  const validated = res?.sourceId === 'mirevidence'
+  // A new source or evidence level searches again when there are results already.
+  const pick = (s: MirnaSourceId, ev: MirnaEvidence) => { setSource(s); setEvidence(ev); if (res && text.trim()) run(text, s, ev) }
   return (
     <Modal title={title} size="xl" onClose={onClose}
-      subtitle="Start from microRNAs — for example those changed in your experiment — and analyse the genes they are predicted to regulate.">
+      subtitle="Start from microRNAs — for example those changed in your experiment — and analyse the genes they regulate.">
       <div className="stack">
         <div className="two-col-tight">
           <div className="stack-sm">
-            <Field label="microRNAs" hint="miRBase names, one per line: hsa-miR-21-5p, hsa-let-7a-5p… A name without -5p/-3p (miR-21) uses both arms.">
+            <Field label="microRNAs" hint={`miRBase names, one per line (up to ${(sources?.maxMirnas ?? 2000).toLocaleString()}): hsa-miR-21-5p, hsa-let-7a-5p… A name without -5p/-3p (miR-21) uses both arms; without a species prefix (miR-21-5p) it is read for the organism chosen.`}>
               <textarea className="input mono" rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder={'hsa-miR-21-5p\nhsa-miR-155-5p\nhsa-let-7a-5p'} />
             </Field>
             <div className="row wrap">
@@ -2052,17 +2076,39 @@ function MirnaInput({ example, onClose, onCreated, title }: P) {
           </div>
           <div className="stack-sm">
             <OrganismPicker value={organism} onChange={setOrganism} />
+            {sources && (
+              <Field label="Targets">
+                <select className="input input-sm" aria-label="Target source" value={src ?? ''} onChange={(e) => pick(e.target.value as MirnaSourceId, evidence)}>
+                  {sources.sources.map((x) => <option key={x.id} value={x.id} disabled={!x.available}>{x.label}{x.available ? '' : ` — ${x.note ?? 'not available'}`}</option>)}
+                </select>
+              </Field>
+            )}
+            {src === 'mirevidence' && (
+              <Field label="Evidence" hint={MIRNA_EVIDENCE.find((x) => x.value === evidence)?.hint}>
+                <select className="input input-sm" aria-label="Evidence level" value={evidence} onChange={(e) => pick('mirevidence', e.target.value as MirnaEvidence)}>
+                  {MIRNA_EVIDENCE.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+                </select>
+              </Field>
+            )}
             <button className="btn btn-primary" disabled={!text.trim() || busy} onClick={() => run()}>{busy ? 'Finding targets…' : 'Find target genes'}</button>
-            <p className="muted small">Targets are miRDB v6 predictions with MirTarget score &gt; 80 (MSigDB C3 MIR:MIRDB). For organisms other than human, MSigDB maps the human predictions through orthologs.</p>
+            <p className="muted small">{src === 'mirevidence'
+              ? 'Experimentally supported interactions from TarBase v9 and miRTarBase, served by miREvidence, for this organism\'s own microRNAs.'
+              : 'Targets are miRDB v6 predictions with MirTarget score > 80 (MSigDB C3 MIR:MIRDB). For organisms other than human, MSigDB maps the human predictions through orthologs.'}</p>
           </div>
         </div>
         <ExampleSource text={ex.source} loading={ex.loading} error={ex.error} />
         <ErrorNote error={err} />
-        {busy && <BusyBar label="Finding the genes these microRNAs target (miRDB)" expect={25}
-          hint="The first search for an organism downloads the miRDB target sets, so it takes longer; later searches are quick." />}
+        {busy && (src === 'mirevidence'
+          ? <BusyBar label="Finding the genes these microRNAs target (miREvidence)" expect={Math.min(120, 8 + text.split('\n').filter((l) => l.trim()).length / 4)}
+              hint="Each microRNA's interactions are read from miREvidence once and then kept, so searching the same microRNAs again is quick." />
+          : <BusyBar label="Finding the genes these microRNAs target (miRDB)" expect={25}
+              hint="The first search for an organism downloads the miRDB target sets, so it takes longer; later searches are quick." />)}
         {res && (
           <>
-            {res.unmatched.length > 0 && <Note kind="warning">Not found in miRDB: {res.unmatched.join(', ')}. Check the names (e.g. hsa-miR-21-5p).</Note>}
+            {res.fallback && <Note kind="warning">{res.fallback}</Note>}
+            {(res.skipped ?? 0) > 0 && <Note kind="info">{plural(res.skipped!, 'interaction')} could not be read from miREvidence (a server error on those rows) and {res.skipped === 1 ? 'is' : 'are'} left out.</Note>}
+            {res.unmatched.length > 0 && <Note kind="warning">Not found in {resName}: {res.unmatched.join(', ')}. Check the names (e.g. hsa-miR-21-5p).</Note>}
+            {(res.noTargets?.length ?? 0) > 0 && <Note kind="info">No targets with this evidence for {res.noTargets!.join(', ')}. A broader evidence level may find some.</Note>}
             {res.orthology && <Note kind="info">Targets for this organism are human miRDB predictions mapped through orthologs.</Note>}
             <div className="chart-grid">
               <div className="chart-card">
@@ -2094,8 +2140,8 @@ function MirnaInput({ example, onClose, onCreated, title }: P) {
             </div>
             <div className="table-scroll" style={{ maxHeight: 220 }}>
               <table className="table compact">
-                <thead><tr><th>Gene</th><th>microRNAs</th><th>Targeted by</th></tr></thead>
-                <tbody>{chosen.slice(0, 300).map((g) => <tr key={g.gene}><td>{g.gene}</td><td>{g.count}</td><td className="small">{g.mirnas.join(', ')}</td></tr>)}</tbody>
+                <thead><tr><th>Gene</th><th>Number of microRNAs</th>{validated && <th title="miREvidence evidence score of the best-supported interaction (higher: more methods, papers and experiments)">Evidence score</th>}<th>Targeted by</th></tr></thead>
+                <tbody>{chosen.slice(0, 1000).map((g) => <tr key={g.gene}><td>{g.gene}</td><td>{g.count}</td>{validated && <td>{g.score ?? ''}</td>}<td className="small">{g.mirnas.join(', ')}</td></tr>)}</tbody>
               </table>
             </div>
             {chosen.length > 0 && (

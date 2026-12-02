@@ -33,6 +33,8 @@ services:
       # without it every user shares the proxy's address, one rate limit and one limit on new
       # workspaces (FLAME_WORKSPACE_LIMIT per hour, after which new visitors are turned away).
       FLAME_TRUST_PROXY: "${FLAME_TRUST_PROXY:-}"
+      # Experimentally supported microRNA targets (miREvidence API); without it, miRDB predictions are used.
+      FLAME_MIREVIDENCE_TOKEN: "${FLAME_MIREVIDENCE_TOKEN:-}"
       FLAME_FETCH_WORKERS: "${FLAME_FETCH_WORKERS:-2}"
       FLAME_MAX_SESSION_MB: "${FLAME_MAX_SESSION_MB:-25}"
       FLAME_MAX_EXPRESSION_MB: "${FLAME_MAX_EXPRESSION_MB:-20}"
