@@ -34,6 +34,19 @@ VARIANT_SPECIES <- c(
   x
 }
 HUMAN_CHR <- c(as.character(1:22), "X", "Y", "MT")
+# Chromosomes the genome plots can draw: numbered ones, X/Y, Z/W and MT (all Flame
+# species). VEP also maps a variant onto alternative haplotypes and patches
+# (HSCHR6_MHC_COX_CTG1, HG1257_PATCH) or unplaced scaffolds (KI270728.1), one result each.
+.primary_chr <- function(x) !is.na(x) & grepl("^([0-9]{1,2}|X|Y|Z|W|MT)$", x)
+# One annotation per variant: its primary-chromosome mappings when it has any, otherwise
+# its first mapping (kept for the table; the genome plots leave it out and say so).
+.prefer_primary <- function(ann) {
+  if (!nrow(ann) || is.null(ann$chr)) return(ann)
+  key <- if (is.null(ann$input)) ann$id else ifelse(is.na(ann$input), ann$id, ann$input)
+  prim <- .primary_chr(ann$chr)
+  keep <- prim | (!(key %in% key[prim]) & !duplicated(key))
+  ann[keep, , drop = FALSE]
+}
 
 #' Parse variant input. Returns a data frame: input, kind (rsid|region|hgvs),
 #' rsid, chr, pos, ref, alt, pvalue. A header with SNP/rsID and P columns turns
@@ -234,6 +247,8 @@ vep_annotate <- function(df, species = "homo_sapiens") {
   }
   if (length(rows) == 0) return(data.frame())
   out <- do.call(rbind, lapply(rows, function(r) as.data.frame(lapply(r, function(v) if (is.null(v) || length(v) == 0) NA else v), stringsAsFactors = FALSE)))
+  out <- .prefer_primary(out)
+  rownames(out) <- NULL
   out$impact <- factor(out$impact, levels = IMPACT_ORDER)
   out
 }
@@ -377,6 +392,8 @@ variant_result_from_json <- function(x) {
   if (!is.list(x)) stop("bad analysis")
   ann <- .typed_df(x$variants, VARIANT_TEXT_COLUMNS, VARIANT_NUM_COLUMNS, c("id", "consequence", "impact"))
   if (!nrow(ann)) stop("no variants")
+  ann <- .prefer_primary(ann)   # sessions saved before alt-haplotype mappings were dropped
+  rownames(ann) <- NULL
   if (nrow(ann) > VARIANT_MAX) ann <- ann[seq_len(VARIANT_MAX), , drop = FALSE]
   ann$impact <- ifelse(ann$impact %in% IMPACT_ORDER, ann$impact, "MODIFIER")
   ann$pos <- as.integer(ann$pos)

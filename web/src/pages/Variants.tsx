@@ -47,6 +47,24 @@ const chrKey = (c: string): [number, number, string] => {
 }
 export const chrCmp = (a: string, b: string) => { const x = chrKey(a), y = chrKey(b); return x[0] - y[0] || x[1] - y[1] || x[2].localeCompare(y[2]) }
 export const chrOrder = (cs: Iterable<string>) => [...new Set(cs)].sort(chrCmp)
+/** Chromosomes the genome plots draw (as R's .primary_chr): numbered ones, X/Y, Z/W and MT — not
+ *  alternative haplotypes or patches (HSCHR6_MHC_COX_CTG1, HG1257_PATCH) or unplaced scaffolds. */
+export const isPrimaryChr = (c: string | null | undefined) => !!c && /^([0-9]{1,2}|X|Y|Z|W|MT)$/.test(c)
+/** Variants with a position that a genome plot can place, and how many it leaves out. A non-primary
+ *  row of a variant that also has a primary one (analyses saved before the server dropped those) is a
+ *  duplicate mapping, not a left-out variant. */
+export function genomePlaced<T extends { chr: string; pos: number; input?: string; id?: string }>(vs: T[]) {
+  const key = (v: T) => v.input || v.id || ''
+  const placed = vs.filter((v) => v.chr && v.pos)
+  const shown = placed.filter((v) => isPrimaryChr(v.chr))
+  const onPrimary = new Set(shown.map(key))
+  const omitted = new Set(placed.filter((v) => !isPrimaryChr(v.chr) && !onPrimary.has(key(v))).map(key)).size
+  return { shown, total: shown.length + omitted, omitted }
+}
+/** The note under a genome plot when variants were left out of it (shown / total). */
+export const genomeOmittedNote = (shown: number, total: number) => total > shown
+  ? `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} variants: ${(total - shown).toLocaleString('en-US')} ${total - shown === 1 ? 'maps' : 'map'} only to alternative haplotypes, patches or unplaced scaffolds and ${total - shown === 1 ? 'is' : 'are'} left out of this plot (still in the variants table).`
+  : null
 /** The "Traits" sheet of the Excel export; it keeps its headers when no variant has a trait. */
 export const traitsSheet = (phenotypes: Phenotype[]): Sheet => ({
   name: 'Traits', columns: ['Variant', 'Trait', 'Source', 'Risk allele', 'P-value', 'Study'],
@@ -261,7 +279,8 @@ function BarCard({ title, rows, vertical, color = '#f97316', onPick }: { title: 
 /** Manhattan plot for GWAS input: −log10 p by chromosome position, genome-wide line at 5e-8. */
 function Manhattan({ variants, selected, onSelect }: { variants: VariantRow[]; selected?: Set<string>; onSelect: (ids: string[], additive: boolean) => void }) {
   const series = roleColors(usePaletteMode()).series
-  const pts = variants.filter((v) => v.pvalue && v.chr && v.pos)
+  const { shown: pts, total } = genomePlaced(variants.filter((v) => v.pvalue))
+  const omitted = genomeOmittedNote(pts.length, total)
   const chrs = chrOrder(pts.map((p) => p.chr))
   const offsets = new Map<string, number>()
   let acc = 0
@@ -286,7 +305,7 @@ function Manhattan({ variants, selected, onSelect }: { variants: VariantRow[]; s
         yaxis: { title: { text: '−log10 p' } }, margin: { l: 50, r: 10, t: 10, b: 50 },
         shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: -Math.log10(5e-8), y1: -Math.log10(5e-8), line: { color: '#dc2626', dash: 'dot', width: 1 } }],
       }} />
-      <p className="muted small">Red line: genome-wide significance (p = 5×10⁻⁸).</p>
+      <p className="muted small">Red line: genome-wide significance (p = 5×10⁻⁸).{omitted && ` ${omitted}`}</p>
     </div>
   )
 }
@@ -468,8 +487,9 @@ function GenomeCircos({ result, traitFilter, onTrait, selected, onPick }: { resu
   const svgRef = useRef<SVGSVGElement | null>(null)
   const [nTraits, setNTraits] = useState(8)
   const gwas = result.mode === 'gwas'
-  const { sectors, items, links, traits } = useMemo(() => {
-    const vs = result.variants.filter((v) => v.chr && v.pos).sort((a, b) => chrCmp(a.chr, b.chr) || a.pos - b.pos)
+  const { sectors, items, links, traits, omitted } = useMemo(() => {
+    const placed = genomePlaced(result.variants)
+    const vs = placed.shown.sort((a, b) => chrCmp(a.chr, b.chr) || a.pos - b.pos)
     const ids = new Set(vs.map((v) => v.id))
     const chrs = chrOrder(vs.map((v) => v.chr))
     const shade = pm === 'gray' ? ['#525252', '#a3a3a3'] : ['#6366f1', '#a78bfa']
@@ -490,7 +510,7 @@ function GenomeCircos({ result, traitFilter, onTrait, selected, onPick }: { resu
       const pairs = vars.length <= 8 ? vars.flatMap((a, i) => vars.slice(i + 1).map((b) => [a, b])) : vars.slice(1).map((b, i) => [vars[i], b])
       return pairs.map(([a, b]) => ({ source: a, target: b, color, title: `${trait}: ${a} — ${b}` }))
     })
-    return { sectors, items, links, traits: top }
+    return { sectors, items, links, traits: top, omitted: genomeOmittedNote(vs.length, placed.total) }
   }, [result, pm, IMPACT_COLOR, gwas, nTraits, traitFilter])
   return (
     <div className="chart-card">
@@ -503,7 +523,7 @@ function GenomeCircos({ result, traitFilter, onTrait, selected, onPick }: { resu
           )}
         </span>
       </div>
-      <p className="muted small">Chromosomes around the circle with your variants in genomic order (dots coloured by impact). Outer bars: {gwas ? '−log10 p' : 'impact (HIGH tallest)'}. Bundled links join variants associated with the same trait{traitFilter ? '' : '; click a trait to focus on it'}.</p>
+      <p className="muted small">Chromosomes around the circle with your variants in genomic order (dots coloured by impact). Outer bars: {gwas ? '−log10 p' : 'impact (HIGH tallest)'}. Bundled links join variants associated with the same trait{traitFilter ? '' : '; click a trait to focus on it'}.{omitted && ` ${omitted}`}</p>
       {items.length < 2 ? <Note kind="info">Not enough variants with genomic positions.</Note> : (
         <CircosBundle sectors={sectors} items={items} links={links} svgRef={svgRef} exportName="flame_genome_circos" size={680} defaultLabels={items.length <= 60} selected={selected}
           onSelect={(ids, add) => onPick(ids.length === 1 ? ids[0] : `${ids.length} variants on the Circos`, ids, add)}
