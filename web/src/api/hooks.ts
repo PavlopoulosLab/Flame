@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
 import type { AnalyteList, AppConfig, OrganismOption, Run, WorkspaceSummary } from './types'
 import { MAX_LIST_IDS, MAX_RANKED_IDS } from '../lib/updown'
+import { activeJobsDelay } from '../lib/poll'
 
 export function useConfig() {
   return useQuery({
@@ -17,16 +18,13 @@ export function useListLimits() {
   return { maxIds: data?.limits.maxIdsPerList ?? MAX_LIST_IDS, maxRankedIds: data?.limits.maxRankedIds ?? MAX_RANKED_IDS }
 }
 
-/** Workspace summary; polls every 2 s while any run is queued or running. */
+/** Workspace summary; polls while any run is queued or running, less often as runs get older (lib/poll). */
 export function useWorkspace(ws: string | undefined) {
   return useQuery({
     queryKey: ['workspace', ws],
     queryFn: () => api<WorkspaceSummary>('/workspace', { workspace: ws }),
     enabled: !!ws,
-    refetchInterval: (q) => {
-      const runs = q.state.data?.runs ?? []
-      return runs.some((r) => r.status === 'queued' || r.status === 'running') ? 1200 : false
-    },
+    refetchInterval: (q) => activeJobsDelay(`runs:${ws}`, q.state.data?.runs ?? []),
     retry: (count, err) => (err as { status?: number }).status !== 404 && count < 2,
   })
 }

@@ -15,6 +15,7 @@ import { CircosBundle } from '../components/viz'
 import { usePlainSelection } from '../lib/imageExport'
 import { ProgressBar, type JobProgress } from '../components/Progress'
 import { saveXlsx, sheetsByCategory, type Sheet } from '../lib/xlsx'
+import { activeJobsDelay } from '../lib/poll'
 
 interface Analysis { id: string; name: string; organismTaxId: number; status: string; error?: string; inputCount: number; created: number; finished?: number; progress?: JobProgress | null }
 interface VariantRow {
@@ -69,7 +70,7 @@ function VariantsPageBody() {
   const list = useQuery({
     queryKey: ['variants', ws],
     queryFn: () => api<Analysis[]>('/variants'),
-    refetchInterval: (q) => ((q.state.data ?? []).some((a) => a.status === 'queued' || a.status === 'running') ? 3000 : false),
+    refetchInterval: (q) => activeJobsDelay(`variants:${ws}`, q.state.data ?? []),
   })
   const current = analysisId ?? list.data?.[0]?.id
 
@@ -172,7 +173,7 @@ function Report({ id }: { id: string }) {
   const q = useQuery({
     queryKey: ['variant', getWorkspaceId(), id],
     queryFn: () => api<Analysis & { result?: Result }>(`/variants/${id}`),
-    refetchInterval: (qq) => (qq.state.data && ['queued', 'running'].includes(qq.state.data.status) ? 1200 : false),
+    refetchInterval: (qq) => (qq.state.data ? activeJobsDelay(`variant:${getWorkspaceId()}`, [{ id, status: qq.state.data.status }]) : false),
   })
   const [traitFilter, setTraitFilter] = useState<string | null>(null)
   const [varSel, setVarSel] = useState<{ label: string; ids: Set<string> } | null>(null)

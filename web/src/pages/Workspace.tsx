@@ -20,6 +20,7 @@ import { AnalysesPanel } from '../features/analyses/Analyses'
 import { startTask } from '../features/analyses/tasks'
 import { saveXlsx } from '../lib/xlsx'
 import { SessionModal, SessionStatusPill, useSaveShortcut, useSessionStatus, type Tab as SessionTab } from '../features/session/Session'
+import { activeJobsDelay } from '../lib/poll'
 
 type Dialog =
   | { type: 'input'; kind: InputKind; example?: boolean; text?: string; fileName?: string; view?: string; listIds?: string[] }
@@ -802,7 +803,7 @@ function VariantsPanel({ ws }: { ws: string }) {
   const q = useQuery({
     queryKey: ['variant-analyses', ws],
     queryFn: () => api<{ id: string; name: string; status: string; inputCount: number; created: number; error?: string; progress?: JobProgress | null }[]>('/variants'),
-    refetchInterval: (qq) => ((qq.state.data ?? []).some((a) => a.status === 'queued' || a.status === 'running') ? 1500 : false),
+    refetchInterval: (qq) => activeJobsDelay(`variants:${ws}`, qq.state.data ?? []),
   })
   const items = q.data ?? []
   if (!items.length) return null

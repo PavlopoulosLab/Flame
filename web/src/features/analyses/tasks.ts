@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, getWorkspaceId } from '../../api/client'
 import type { JobProgress } from '../../components/Progress'
+import { activeJobsDelay } from '../../lib/poll'
 
 export type TaskType = 'tf' | 'kinase' | 'drugs' | 'modules' | 'robustness' | 'metabolites'
 
@@ -21,14 +22,17 @@ export function useTasks() {
   return useQuery({
     queryKey: ['tasks', ws],
     queryFn: () => api<TaskSummary[]>('/analyses'),
-    refetchInterval: (q) => ((q.state.data ?? []).some((t) => t.status === 'running') ? 1500 : false),
+    refetchInterval: (q) => activeJobsDelay(`tasks:${ws}`, q.state.data ?? []),
   })
 }
 
-/** Poll every 1.2 s while the analysis runs. Stop on a 404 (the analysis was removed), as the modal then shows it.
- *  Other errors (server restarting, network blip) keep polling, so the view recovers on its own. */
-export const taskPollInterval = (s: { status: string; error?: unknown; data?: { status: string } }) =>
-  ((s.error as { status?: number } | null | undefined)?.status === 404 ? false : s.data?.status === 'running' || !s.data ? 1200 : false)
+/** Poll while the analysis runs: every 1.2 s at first, less often as it runs longer (lib/poll; `key` names the
+ *  analysis). Stop on a 404 (the analysis was removed), as the modal then shows it. Other errors (server
+ *  restarting, network blip) keep polling, so the view recovers on its own. */
+export const taskPollInterval = (s: { status: string; error?: unknown; data?: { status: string } }, key?: string) =>
+  ((s.error as { status?: number } | null | undefined)?.status === 404 ? false
+    : !s.data ? 1200
+    : s.data.status === 'running' ? (key ? activeJobsDelay('task', [{ id: key, status: 'running' }]) : 1200) : false)
 
 /** One analysis, polled until it finishes. */
 export function useTask<T>(id: string | null | undefined) {
@@ -45,7 +49,7 @@ export function useTask<T>(id: string | null | undefined) {
       }
       return st
     },
-    refetchInterval: (q) => taskPollInterval(q.state),
+    refetchInterval: (q) => taskPollInterval(q.state, `${ws}:${id}`),
     retry: (n, e) => (e as { status?: number }).status !== 404 && n < 1, // a removed analysis will not come back
   })
 }
