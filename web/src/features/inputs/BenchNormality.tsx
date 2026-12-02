@@ -3,28 +3,10 @@ import { api } from '../../api/client'
 import { Plot } from '../../components/charts'
 import { BusyBar, ErrorNote, Field, Note } from '../../components/ui'
 import type { TestId } from './benchTests'
+import { delimited, download } from './benchReports'
+import { normalityDelimited, normalityMarkdown, normalityTables, normalityText, normalityXlsx, passMark as pass, pPrism, PRISM_TESTS, stars, statTxt, type NormResult } from './normalityReports'
 
-interface NormTest { stat: number | null; p: number | null; status: 'ok' | 'small' | 'invalid' }
-interface GroupNorm {
-  tests: { anderson: NormTest; dagostino: NormTest; shapiro: NormTest; ks: NormTest }
-  group: string; n: number; shapiro: number | null; dagostino: number | null; anderson: number | null; ks: number | null
-  lognormal: number | null; passed: boolean | null; qq: { theoretical: number[]; sample: number[] } | null
-}
-interface NormResult {
-  groups: string[]; log: boolean; warnings: string[]
-  rows: { target: string; groups: GroupNorm[]; equalSD?: { name: string; p: number } | null }[]
-  recommendation: { test: TestId; log: boolean; label: string; why: string[] }
-}
 export interface Recommendation { test: TestId; log: boolean }
-
-/** Prism's layout: 4 decimals, "<0.0001"; the Kolmogorov–Smirnov p-value is only known to be > 0.1 above that. */
-const pPrism = (p: number | null, ks = false) => (p == null || !Number.isFinite(p) ? '' : p < 0.0001 ? '<0.0001' : ks && p > 0.1 ? '>0.1000' : p.toFixed(4))
-const stars = (p: number) => (p < 0.0001 ? '****' : p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : 'ns')
-const PRISM_TESTS: { key: 'anderson' | 'dagostino' | 'shapiro' | 'ks'; name: string; stat: string }[] = [
-  { key: 'anderson', name: 'Anderson-Darling test', stat: 'A2*' }, { key: 'dagostino', name: "D'Agostino & Pearson test", stat: 'K2' },
-  { key: 'shapiro', name: 'Shapiro-Wilk test', stat: 'W' }, { key: 'ks', name: 'Kolmogorov-Smirnov test', stat: 'KS distance' }]
-const statTxt = (t: NormTest, ks: boolean) => t.status === 'invalid' && t.stat == null ? 'Invalid input data' : t.status === 'small' ? 'n too small' : t.stat == null ? '' : t.stat.toFixed(ks ? 3 : 4)
-const pass = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? '' : p >= 0.05 ? ' ✓' : ' ✗')
 
 /**
  * "Which test?": GraphPad Prism's normality tests for every group (and row), the equal-SD check, QQ plots,
@@ -123,6 +105,7 @@ export function BenchNormality({ text, fileName, swap = false, groupsBody, color
               </table>
             </div>
           ))}
+          <NormalityExport res={res} />
           <p className="muted small">"Invalid input data": every value of the group is the same, so no distribution can be fitted (e.g. a control set to 100). The Kolmogorov–Smirnov p-value is shown as &gt;0.1000 above 0.1, as in Prism.</p>
           {qq && (
             <div className="stack-sm">
@@ -137,6 +120,51 @@ export function BenchNormality({ text, fileName, swap = false, groupsBody, color
           )}
         </>
       )}
+    </div>
+  )
+}
+
+
+/** Export the normality tables (as on screen) to Excel, CSV, TSV, text or Markdown, or copy one to paste into Excel or Prism. */
+function NormalityExport({ res }: { res: NormResult }) {
+  const tables = useMemo(() => normalityTables(res), [res])
+  const [pick, setPick] = useState('all')
+  const [copied, setCopied] = useState(false)
+  const which = pick === 'all' || tables.some((t) => t.id === pick) ? pick : 'all'
+  const chosen = which === 'all' ? tables : tables.filter((t) => t.id === which)
+  // File names say which table: flame_normality.xlsx, flame_normality_FKBP5.csv, flame_normality_suggested_test.csv
+  const slug = which === 'all' ? '' : `_${(chosen[0]?.title ?? which).replace(/^Normality(: )?/, '').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || which}`
+  const base = `flame_normality${slug}`
+  const save = (f: 'xlsx' | 'csv' | 'tsv' | 'txt' | 'md') => {
+    if (f === 'xlsx') download(normalityXlsx(chosen), `${base}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    else if (f === 'csv' || f === 'tsv') {
+      const out = normalityDelimited(chosen, f === 'csv' ? ',' : '\t')
+      if (typeof out === 'string') download('\ufeff' + out, `${base}.${f}`, f === 'csv' ? 'text/csv;charset=utf-8' : 'text/tab-separated-values;charset=utf-8')
+      else download(out, `${base}_${f}.zip`, 'application/zip')
+    } else if (f === 'txt') download(normalityText(chosen), `${base}.txt`, 'text/plain;charset=utf-8')
+    else download(normalityMarkdown(chosen), `${base}.md`, 'text/markdown;charset=utf-8')
+  }
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(delimited(chosen[0], '\t')); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* clipboard blocked */ }
+  }
+  return (
+    <div className="row wrap bench-normality-export">
+      <strong className="small">Export</strong>
+      {tables.length > 2 && (
+        <select className="input input-sm" aria-label="Normality table to export" value={which} onChange={(e) => setPick(e.target.value)}>
+          <option value="all">All tables</option>
+          {tables.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+        </select>
+      )}
+      <span className="row wrap" role="group" aria-label="Normality export format">
+        <button type="button" className="btn btn-secondary btn-sm" title="One sheet per table, plus the suggested test" onClick={() => save('xlsx')}>Excel</button>
+        <button type="button" className="btn btn-secondary btn-sm" title={chosen.length > 1 ? 'Comma-separated: a zip with one file per table' : 'Comma-separated'} onClick={() => save('csv')}>CSV</button>
+        <button type="button" className="btn btn-secondary btn-sm" title={chosen.length > 1 ? 'Tab-separated: a zip with one file per table' : 'Tab-separated'} onClick={() => save('tsv')}>TSV</button>
+        <button type="button" className="btn btn-secondary btn-sm" title="Plain text with aligned tables" onClick={() => save('txt')}>TXT</button>
+        <button type="button" className="btn btn-secondary btn-sm" title="Markdown tables (e.g. for an electronic lab notebook)" onClick={() => save('md')}>Markdown</button>
+      </span>
+      <button type="button" className="btn btn-ghost btn-sm" title="Copy the table (tab-separated) to paste into Excel, Prism or a lab notebook" onClick={copy}>{copied ? 'Copied' : 'Copy as table'}</button>
+      {copied && <span className="sr-only" role="status">Copied</span>}
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { useConfig } from '../api/hooks'
 import { CITATION_GROUPS } from '../data/citations'
 import { CopyButton } from '../components/ui'
 import { PUBLICATIONS } from './publications'
+import { formatUpdated, UPDATED } from '../lib/updated'
 
 const bibtex = (p: (typeof PUBLICATIONS)[number]) => `@article{${p.bibtexKey},
   author  = {${p.authors.replace(/\.,/g, '. and').replace(/ ([A-Z])\./g, ', $1.')}},
@@ -136,6 +137,7 @@ function About() {
   return (
     <article className="doc">
       <h1>About Flame</h1>
+      {formatUpdated(UPDATED) && <p className="doc-updated muted small">Last updated: <time dateTime={UPDATED}>{formatUpdated(UPDATED)}</time></p>}
       <p>Flame integrates functional and literature enrichment from several established services, lets you build and combine gene lists from many kinds of input, and helps you interpret and compare the results with interactive visualizations.</p>
       <h2>Team</h2>
       <p>Developed by the Bioinformatics and Integrative Biology Lab (Pavlopoulos Lab), Biomedical Sciences Research Center "Alexander Fleming", Greece.</p>

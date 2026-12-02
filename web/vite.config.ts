@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// "Last updated" on the Help pages: FLAME_UPDATED if given (an ISO date, e.g. from CI), else the date of the
+// "Last updated" on the About page: FLAME_UPDATED if given (an ISO date, e.g. from CI), else the date of the
 // latest Git commit, else the build time (Docker builds have no .git folder, so there it is the image build).
 function lastUpdated(): string {
   if (process.env.FLAME_UPDATED) return process.env.FLAME_UPDATED

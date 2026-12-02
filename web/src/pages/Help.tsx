@@ -3,7 +3,6 @@ import { Link, NavLink, useParams } from 'react-router-dom'
 import { API_BASE } from '../api/client'
 import { useConfig } from '../api/hooks'
 import { CopyButton } from '../components/ui'
-import { formatUpdated, UPDATED } from '../lib/updated'
 
 interface Topic { id: string; title: string; body: ReactNode }
 
@@ -541,7 +540,6 @@ export default function HelpPage() {
       </nav>
       <article className="doc">
         <h1>{current.title}</h1>
-        {formatUpdated(UPDATED) && <p className="doc-updated muted small">Last updated: <time dateTime={UPDATED}>{formatUpdated(UPDATED)}</time></p>}
         {current.body}
       </article>
     </div>

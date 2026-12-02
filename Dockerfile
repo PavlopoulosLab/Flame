@@ -19,7 +19,7 @@ ARG FLAME_BASE_PATH=/
 # ---- Stage 1: build the web app (React + TypeScript) -------------------------
 FROM node:22.12.0-bookworm-slim AS web
 ARG FLAME_BASE_PATH
-# "Last updated" on the Help pages; without it, the time of this build (the image has no Git history).
+# "Last updated" on the About page; without it, the time of this build (the image has no Git history).
 ARG FLAME_UPDATED
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
