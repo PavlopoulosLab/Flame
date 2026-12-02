@@ -1,6 +1,18 @@
 /// <reference types="vitest/config" />
+import { execSync } from 'node:child_process'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+
+// "Last updated" on the Help pages: FLAME_UPDATED if given (an ISO date, e.g. from CI), else the date of the
+// latest Git commit, else the build time (Docker builds have no .git folder, so there it is the image build).
+function lastUpdated(): string {
+  if (process.env.FLAME_UPDATED) return process.env.FLAME_UPDATED
+  try {
+    const d = execSync('git log -1 --format=%cI', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+    if (d) return d
+  } catch { /* not a Git checkout */ }
+  return new Date().toISOString()
+}
 
 // Dev: the plumber API runs on :8000 and is proxied under /api.
 // Prod: plumber serves web/dist and the API from one origin, so no CORS is needed.
@@ -11,6 +23,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   base: process.env.FLAME_BASE_PATH || '/',
   plugins: [react()],
+  define: { __FLAME_UPDATED__: JSON.stringify(lastUpdated()) },
   server: {
     port: 5173,
     strictPort: true,

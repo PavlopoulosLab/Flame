@@ -276,6 +276,7 @@ body.modal-open { overflow: hidden; }
 .doc, .doc-single { max-width: 860px; line-height: 1.7; }
 .doc { display: flex; flex-direction: column; gap: 12px; }
 .doc h1 { font-size: 1.8rem; }
+.doc .doc-updated { margin-top: -8px; }   /* "Last updated" sits right under the page title */
 .doc h2 { font-size: 1.2rem; margin-top: 16px; }
 .doc h3 { font-size: 1rem; margin-top: 8px; }
 .doc ul, .doc ol { padding-left: 1.3em; }
