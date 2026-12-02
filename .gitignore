@@ -29,3 +29,6 @@
 api/data/
 web/dist/
 web/node_modules/
+
+# Server deployment script, kept on the server only
+deploy_flame.sh

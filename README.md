@@ -242,8 +242,6 @@ cached layers unless `install_packages.R` changes.
 ### Deployment
 
 Run the server behind an HTTPS reverse proxy (nginx, Caddy, …) on port 443 and forward to `FLAME_PORT`.
-On a server that runs the Docker image built from this repository, `./deploy_flame.sh` pulls the latest code,
-rebuilds the image and restarts the container (it needs a `.env` next to `docker-compose.yml`).
 The server sets security headers and a strict Content-Security-Policy; the web app loads no third-party
 scripts, fonts or cookies.
 
