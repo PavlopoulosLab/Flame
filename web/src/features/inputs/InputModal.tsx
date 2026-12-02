@@ -5,6 +5,7 @@ import { useConfig, useCreateList, useDeleteList, useListLimits } from '../../ap
 import type { AnalyteList } from '../../api/types'
 import { Plot } from '../../components/charts'
 import { BusyBar, CopyButton, ErrorNote, Field, FileDrop, IdFormatSelect, Modal, ModalPaletteContext, Note, OrganismPicker, Segmented, Spinner } from '../../components/ui'
+import { DbSources } from '../../components/DbLogo'
 import { plural, tsvCell } from '../../lib/format'
 import { categorical, PaletteScope, roleColors, usePaletteKey, usePaletteMode } from '../../lib/palette'
 import { PaletteSelect } from '../../components/PaletteSelect'
@@ -2097,6 +2098,7 @@ function MirnaInput({ example, onClose, onCreated, title }: P) {
               </Field>
             )}
             <button className="btn btn-primary" disabled={!text.trim() || busy} onClick={() => run()}>{busy ? 'Finding targets…' : 'Find target genes'}</button>
+            <DbSources label="Targets from" ids={src === 'mirevidence' ? ['mirevidence', 'tarbase', 'mirtarbase'] : ['mirdb', 'msigdb']} height={20} />
             <p className="muted small">{src === 'mirevidence'
               ? 'Experimentally supported interactions from TarBase v9 and miRTarBase, served by miREvidence, for this organism\'s own microRNAs.'
               : 'Targets are miRDB v6 predictions with MirTarget score > 80 (MSigDB C3 MIR:MIRDB). For organisms other than human, MSigDB maps the human predictions through orthologs.'}</p>

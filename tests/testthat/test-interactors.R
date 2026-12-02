@@ -379,7 +379,7 @@ test_that("several databases: ranked by the number of databases, then seeds, wit
   expect_equal(r$source, "STRING, OmniPath, IntAct")                                 # fixed order
   expect_equal(r$valueLabel, "databases")
   expect_equal(r$term, "Interactors of TP53, MDM2, NOTAGENE")
-  expect_match(r$citation, "STRING: .*OmniPath: Türei D et al\\. \\(2021\\).*IntAct: del Toro N et al\\. \\(2022\\)")
+  expect_match(r$citation, "STRING: .*OmniPath: Türei D et al\\. \\(2026\\).*IntAct: del Toro N et al\\. \\(2022\\)")
   expect_equal(r$seedsMissing, list("NOTAGENE"))
   genes <- vapply(r$genes, `[[`, "", "gene")
   expect_false(anyDuplicated(genes) > 0)

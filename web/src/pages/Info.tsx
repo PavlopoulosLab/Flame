@@ -59,8 +59,9 @@ function Cite() {
   )
 }
 
-interface Related { name: string; url: string; text: string; logo?: string }
+interface Related { name: string; url: string; text: string; logo?: string; /** Background behind a white logo. */ logoBg?: string }
 const R = (logo: string) => `/logos/related/${logo}.png`
+const D = (logo: string) => `/logos/db/${logo}.png`   // full logos of the databases (web/public/logos/README.md)
 const RELATED: { title: string; items: Related[] }[] = [
   { title: 'Enrichment tools in Flame', items: [
     { name: 'g:Profiler', url: 'https://biit.cs.ut.ee/gprofiler/', logo: '/logos/gprofiler-icon.png', text: 'Functional profiling of gene lists; g:Convert, g:Orth and g:SNPense.' },
@@ -76,15 +77,31 @@ const RELATED: { title: string; items: Related[] }[] = [
     { name: 'Gene Ontology', url: 'https://geneontology.org/', logo: R('geneontology'), text: 'Biological processes, functions and components.' },
     { name: 'KEGG', url: 'https://www.kegg.jp/', logo: R('kegg'), text: 'Pathway maps, with your genes coloured.' },
     { name: 'WikiPathways', url: 'https://www.wikipathways.org/', logo: R('wikipathways'), text: 'Community-curated pathways.' },
-    { name: 'MSigDB', url: 'https://www.gsea-msigdb.org/gsea/msigdb/', text: 'Hallmark, curated, regulatory and cell-type gene sets.' },
+    { name: 'MSigDB', url: 'https://www.gsea-msigdb.org/gsea/msigdb/', logo: D('msigdb'), text: 'Hallmark, curated, regulatory and cell-type gene sets.' },
+  ] },
+  { title: 'Interactions and pathways as gene lists', items: [
+    { name: 'STRING', url: 'https://string-db.org/', logo: '/logos/string-icon.png', text: 'Functional and physical partners of your genes, by evidence type.' },
+    { name: 'OmniPath', url: 'https://omnipathdb.org/', logo: D('omnipath'), text: 'Curated signalling with direction and sign: regulators and targets.' },
+    { name: 'IntAct', url: 'https://www.ebi.ac.uk/intact/', logo: D('intact'), text: 'Experimentally detected interactions, with MI-scores.' },
+    { name: 'Reactome', url: 'https://reactome.org/', logo: '/logos/reactome-icon.png', text: 'All genes of a pathway.' },
+    { name: 'NDEx', url: 'https://www.ndexbio.org/', logo: D('ndex'), text: 'Shared networks: NCI-PID, SIGNOR, WikiPathways and more.' },
+    { name: 'QuickGO and GO-CAM', url: 'https://www.ebi.ac.uk/QuickGO/', logo: D('go'), text: 'Genes annotated to a GO term, and curated causal models.' },
   ] },
   { title: 'Regulators, drugs and cell types', items: [
-    { name: 'ChEA3, KEA3 and X2K', url: 'https://maayanlab.cloud/chea3/', logo: R('maayanlab'), text: 'Transcription factor and kinase enrichment, and kinases upstream of a signature (X2K).' },
-    { name: 'LINCS L1000', url: 'https://lincsproject.org/', logo: R('maayanlab'), text: 'Drug and CRISPR perturbation signatures.' },
+    { name: 'ChEA3', url: 'https://maayanlab.cloud/chea3/', logo: D('chea3'), logoBg: '#333333', text: 'Transcription factor enrichment.' },
+    { name: 'KEA3', url: 'https://maayanlab.cloud/kea3/', logo: D('kea3'), text: 'Kinases whose substrates are in your list.' },
+    { name: 'X2K', url: 'https://maayanlab.cloud/X2K/', logo: D('x2k'), text: 'Kinases upstream of the transcription factors of a signature, with their network.' },
+    { name: 'LINCS L1000', url: 'https://lincsproject.org/', logo: D('lincs'), text: 'Drug and CRISPR perturbation signatures.' },
     { name: 'PanglaoDB', url: 'https://panglaodb.se/', logo: R('panglaodb'), text: 'Single-cell marker genes.' },
     { name: 'CellMarker', url: 'http://bio-bigdata.hrbmu.edu.cn/CellMarker/', logo: R('cellmarker'), text: 'Curated cell-type markers.' },
     { name: 'PROGENy', url: 'https://bioconductor.org/packages/progeny/', logo: R('bioconductor'), text: 'Signalling pathway activity from expression.' },
-    { name: 'miRDB', url: 'https://mirdb.org/', text: 'microRNA target predictions.' },
+  ] },
+  { title: 'Compounds and microRNAs', items: [
+    { name: 'ChEMBL', url: 'https://www.ebi.ac.uk/chembl/', logo: D('chembl'), text: 'Protein targets of compounds, with measured activity.' },
+    { name: 'UniProt and ChEBI', url: 'https://www.uniprot.org/', logo: D('uniprot'), text: 'Proteins whose annotations name a compound.' },
+    { name: 'CTD', url: 'https://ctdbase.org/', text: 'Curated chemical–gene interactions.' },
+    { name: 'miREvidence', url: 'https://www.mir-evidence.org/', logo: D('mirevidence'), text: 'Experimentally supported microRNA targets (TarBase v9, miRTarBase).' },
+    { name: 'miRDB', url: 'https://mirdb.org/', logo: D('mirdb'), text: 'microRNA target predictions.' },
   ] },
   { title: 'Diseases and variants', items: [
     { name: 'Open Targets', url: 'https://platform.opentargets.org/', logo: R('opentargets'), text: 'Scored disease–gene associations.' },
@@ -97,13 +114,14 @@ const RELATED: { title: string; items: Related[] }[] = [
     { name: 'gnomAD', url: 'https://gnomad.broadinstitute.org/', logo: R('gnomad'), text: 'Population allele frequencies.' },
   ] },
   { title: 'Literature and expression data', items: [
-    { name: 'PubMed and NCBI Gene', url: 'https://pubmed.ncbi.nlm.nih.gov/', logo: R('ncbi'), text: 'Articles and the genes linked to them.' },
+    { name: 'PubMed and NCBI Gene', url: 'https://pubmed.ncbi.nlm.nih.gov/', logo: D('pubmed'), text: 'Articles and the genes linked to them.' },
     { name: 'GEO', url: 'https://www.ncbi.nlm.nih.gov/geo/', logo: R('ncbi'), text: 'Gene expression datasets.' },
-    { name: 'cBioPortal / TCGA', url: 'https://www.cbioportal.org/', text: 'Cancer genomics: TCGA mutations, copy number and expression.' },
+    { name: 'cBioPortal / TCGA', url: 'https://www.cbioportal.org/', logo: D('cbioportal'), text: 'Cancer genomics: TCGA mutations, copy number and expression.' },
     { name: 'RummaGEO', url: 'https://rummageo.com/', logo: R('rummageo'), text: 'Signatures computed from GEO series.' },
     { name: 'Rummagene', url: 'https://rummagene.com/', logo: R('rummagene'), text: 'Gene sets from PubMed Central papers.' },
     { name: 'GeneSigDB', url: 'https://maayanlab.cloud/Enrichr/', logo: R('genesigdb'), text: 'Published gene signatures (via Enrichr).' },
     { name: 'EXTRACT', url: 'https://extract.jensenlab.org/', text: 'Finds gene names in text.' },
+    { name: 'MyGene.info', url: 'https://mygene.info/', text: 'Gene annotation for the gene tools.' },
     { name: 'REVIGO', url: 'https://revigo.irb.hr/', text: 'Summarizes long lists of GO terms by semantic similarity.' },
   ] },
   { title: 'Network viewers from our lab', items: [
@@ -121,7 +139,7 @@ function RelatedTools() {
           <div className="related-grid">
             {c.items.map((t) => (
               <a key={t.name} className="related-card" href={t.url} target="_blank" rel="noopener noreferrer">
-                {t.logo ? <img src={asset(t.logo)} alt="" width={32} height={32} loading="lazy" />
+                {t.logo ? <img src={asset(t.logo)} alt="" height={32} loading="lazy" className="related-logo" style={t.logoBg ? { background: t.logoBg } : undefined} />
                   : <span className="related-badge" aria-hidden="true">{t.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase()}</span>}
                 <span><strong>{t.name}</strong><span className="muted small">{t.text}</span></span>
               </a>

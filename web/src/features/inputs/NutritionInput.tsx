@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
 import { BusyBar, ErrorNote, Field, Modal, Note, Segmented } from '../../components/ui'
+import { DbLogo } from '../../components/DbLogo'
 import { GenePicker, type FGene, type GeneResult } from './FetchInput'
 
 type Source = 'ctd' | 'chembl' | 'uniprot' | 'geo' | 'lincs' | 'gwas'
@@ -136,7 +137,7 @@ export function NutritionInput({ title, example, onClose, onCreated }: { title: 
           {SOURCES.map((s) => (
             <label key={s.id} className="check small" title={s.what}>
               <input type="checkbox" checked={sources.has(s.id)} onChange={(e) => setSources((cur) => { const n = new Set(cur); if (e.target.checked) n.add(s.id); else n.delete(s.id); return n })} />
-              <strong>{s.label}</strong> <span className="muted">{s.what}</span>
+              <DbLogo id={s.id === 'geo' ? 'rummageo' : s.id} label={s.label} height={18} name="always" /> <span className="muted">{s.what}</span>
             </label>
           ))}
         </div>

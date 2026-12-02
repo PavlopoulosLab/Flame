@@ -7,6 +7,7 @@ import { Arena3DIcon, NormaIcon } from '../../components/ExternalIcons'
 import { LayoutSelect, NetworkOptions } from '../../components/NetworkOptions'
 import { useNetworkStyle } from '../../lib/networkStyle'
 import { ConceptIcon } from '../../components/Icons'
+import { DbLogo, dbKey } from '../../components/DbLogo'
 import { ProgressBar } from '../../components/Progress'
 import { CopyButton, EmptyState, ErrorNote, Field, GeneCardsLink, GeneChips, GeneList, Modal, Note, OpenExternalButton, OrganismPicker, Segmented } from '../../components/ui'
 import { formatP, plural, toCsv } from '../../lib/format'
@@ -56,7 +57,10 @@ export function AnalysesPanel({ lists, onPpi, onAddList, open, setOpen, onExampl
                 <ConceptIcon name={info.icon} size={36} />
                 <strong>{info.title}</strong>
                 <span className="muted small">{info.text}</span>
-                <span className="tile-tool small">{info.tool}</span>
+                {/* Kinases are ranked by KEA3 or X2K: show both tools */}
+                {(t === 'kinase' ? ['KEA3', 'X2K'] : [info.tool]).every((x) => dbKey(x))
+                  ? <span className="tile-tool small has-logo">{(t === 'kinase' ? ['KEA3', 'X2K'] : [info.tool]).map((x) => <DbLogo key={x} id={x} label={x} height={28} />)}</span>
+                  : <span className="tile-tool small">{info.tool}</span>}
               </button>
               <button type="button" className="link-btn small tile-example" disabled={!!exBusy}
                 onClick={async () => { setExBusy(t); try { await onExample(t) } finally { setExBusy(null) } }}>
@@ -359,7 +363,7 @@ function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
       {graph.nodes.length > 0 && (
         <div className="chart-card stack-sm">
           <p className="muted small">
-            <span style={{ color: TYPE_COLOR.tf }}>●</span> transcription factors of your list ·{' '}
+            <span style={{ color: TYPE_COLOR.tf }}>●</span> transcription factors enriched for your list ·{' '}
             <span style={{ color: TYPE_COLOR.other }}>●</span> proteins that connect them ·{' '}
             <span style={{ color: TYPE_COLOR.kinase }}>●</span> kinases
             {withGenes && <> · <span style={{ color: TYPE_COLOR.gene }}>●</span> genes of your list they target</>}. {plural(graph.nodes.length, 'node')}, {plural(graph.edges.length, 'link')}.

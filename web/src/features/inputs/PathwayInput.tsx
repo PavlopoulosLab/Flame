@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
 import { BusyBar, ErrorNote, Field, Modal, Note, OrganismPicker } from '../../components/ui'
+import { DbLogo } from '../../components/DbLogo'
 import { plural } from '../../lib/format'
 import { GenePicker, type GeneResult } from './FetchInput'
 
@@ -159,7 +160,7 @@ export function PathwayInput({ title, example, onClose, onCreated }: {
             {PATHWAY_DBS.map((d) => (
               <label key={d.id} className={`idb-tile${db === d.id ? ' on' : ''}`}>
                 <input type="radio" name="pathway-db" checked={db === d.id} onChange={() => { setDb(d.id); reset() }} />
-                <span><strong>{d.label}</strong><span className="muted small idb-tile-what">{d.what}</span></span>
+                <span><span className="idb-tile-logo"><DbLogo id={d.id} label={d.label} height={30} /></span><span className="muted small idb-tile-what">{d.what}</span></span>
               </label>
             ))}
           </div>
@@ -205,7 +206,7 @@ export function PathwayInput({ title, example, onClose, onCreated }: {
           <div className="stack-sm">
             <div className="fetch-back">
               <button className="btn btn-secondary btn-sm" onClick={() => setView('hits')}>← Back to results</button>
-              <span className="small">GO-CAM models of <strong>{models.term.name}</strong> <span className="muted">({models.term.id})</span></span>
+              <span className="small"><DbLogo id="go" height={18} /> GO-CAM models of <strong>{models.term.name}</strong> <span className="muted">({models.term.id})</span></span>
             </div>
             {models.items.length === 0 ? <p className="muted small">No GO-CAM model uses this term.</p> : (
               <div className="table-scroll fetch-table"><table className="table compact">

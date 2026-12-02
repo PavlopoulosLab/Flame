@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
 import { BusyBar, ErrorNote, Field, Modal, Note, OrganismPicker } from '../../components/ui'
+import { DbLogo } from '../../components/DbLogo'
 import { plural } from '../../lib/format'
 import { saveXlsx } from '../../lib/xlsx'
 import { GenePicker, type FGene, type GeneResult } from './FetchInput'
@@ -210,7 +211,7 @@ export function InteractorsInput({ title, example, lists, onClose, onCreated }: 
               return (
                 <div key={d.id} className={`idb-db${on ? ' on' : ''}${off ? ' off' : ''}`}>
                   <label className="check">
-                    <input type="checkbox" checked={on} onChange={() => set('databases', toggle(s.databases, d.id))} /> <strong>{d.label}</strong>
+                    <input type="checkbox" checked={on} onChange={() => set('databases', toggle(s.databases, d.id))} /> <DbLogo id={d.id} label={d.label} height={30} />
                   </label>
                   <span className="muted small">{d.what}</span>
                   {on && off && <p className="small idb-warn">OmniPath covers human, mouse and rat. It is skipped for this organism.</p>}

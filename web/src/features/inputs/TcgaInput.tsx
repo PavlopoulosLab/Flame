@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
 import { BusyBar, ErrorNote, Field, Modal, Note, Segmented } from '../../components/ui'
+import { DbSources } from '../../components/DbLogo'
 import { GenePicker, type GeneResult } from './FetchInput'
 import { parseMaf } from '../../lib/maf'
 import { requestGate } from './kmExport'
@@ -106,6 +107,7 @@ export function TcgaInput({ title, example, onClose, onCreated }: { title: strin
       subtitle="Genes from The Cancer Genome Atlas (PanCancer Atlas, 32 cancer types) through cBioPortal, or from your own MAF file.">
       <div className="stack">
         <Segmented label="What to get" value={query} options={QUERIES} onChange={setQuery} />
+        {query !== 'maf' && <DbSources label="TCGA PanCancer Atlas data from" ids={['cbioportal']} height={24} />}
         {query !== 'maf' && (
           <Field label="Cancer type">
             <select className="input" value={study} onChange={(e) => setStudy(e.target.value)} disabled={!studies}>

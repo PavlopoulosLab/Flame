@@ -182,9 +182,9 @@ GO_CHILD_RELATIONS <- "is_a,part_of,occurs_in"
 # Lists of up to this many genes open with all genes selected (GenePicker's top N).
 PATHWAY_DEFAULT_ALL <- 2000L
 PATHWAY_CITATIONS <- list(
-  reactome = "Reactome pathway knowledgebase (Milacic M et al. (2024) Nucleic Acids Res 52:D672–D678).",
-  ndex = "Network from the NDEx network repository (Pratt D et al. (2017) Cancer Res 77:e58–e61).",
-  go = paste("Gene Ontology annotations (Gene Ontology Consortium (2023) Genetics 224:iyad031),",
+  reactome = "Reactome pathway knowledgebase (Ragueneau E et al. (2026) Nucleic Acids Res 54:D673–D681).",
+  ndex = "Network from the NDEx network repository (Pillich RT et al. (2021) Curr Protoc 1:e258).",
+  go = paste("Gene Ontology annotations (Gene Ontology Consortium (2026) Nucleic Acids Res 54:D1779–D1792),",
              "read with QuickGO (Binns D et al. (2009) Bioinformatics 25:3045–3046)."),
   gocam = "GO-CAM causal activity model of the Gene Ontology (Thomas PD et al. (2019) Nat Genet 51:1429–1433)."
 )

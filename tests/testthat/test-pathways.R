@@ -139,7 +139,7 @@ test_that("Reactome genes: proteins only, one per gene, sorted, with UniProt not
   expect_false(r$ranked); expect_null(r$valueLabel)
   expect_equal(r$defaultTop, 11L)                                        # the whole pathway is selected
   expect_equal(r$link, "https://reactome.org/content/detail/R-HSA-111458")
-  expect_match(r$citation, "Milacic M et al. \\(2024\\) Nucleic Acids Res 52:D672")
+  expect_match(r$citation, "Ragueneau E et al. \\(2026\\) Nucleic Acids Res 54:D673")
   urls <- vapply(web$calls, `[[`, "", "url")
   expect_true("https://reactome.org/ContentService/data/participants/R-HSA-111458/referenceEntities" %in% urls)
   # Serialises as an array of objects
@@ -193,7 +193,7 @@ test_that("NDEx genes: nodes of the CX2 network ranked by links, with node types
   expect_equal(r$term, "Mitochondrial Control of Apoptosis"); expect_equal(r$source, "NDEx")
   expect_equal(r$organismTaxId, 10090L)                                  # NDEx carries no reliable species
   expect_equal(r$link, paste0("https://www.ndexbio.org/viewer/networks/", uuid))
-  expect_match(r$citation, "Pratt D et al. \\(2017\\) Cancer Res 77:e58")
+  expect_match(r$citation, "Pillich RT et al. \\(2021\\) Curr Protoc 1:e258")
   expect_match(r$note, "^4 nodes that are not genes")
   expect_equal(vapply(web$calls, `[[`, "", "url"),
                c(paste0("https://www.ndexbio.org/v2/network/", uuid, "/summary"), paste0("https://www.ndexbio.org/v3/networks/", uuid)))
@@ -248,7 +248,7 @@ test_that("GO genes: QuickGO annotations counted per gene, with evidence codes a
   expect_equal(r$term, "apoptosome"); expect_equal(r$source, "Gene Ontology")
   expect_true(r$ranked); expect_equal(r$valueLabel, "annotations"); expect_equal(r$organismTaxId, 9606L)
   expect_equal(r$link, "https://www.ebi.ac.uk/QuickGO/term/GO:0043293")
-  expect_match(r$citation, "Genetics 224:iyad031"); expect_match(r$citation, "Binns D et al. \\(2009\\)")
+  expect_match(r$citation, "Consortium \\(2026\\) Nucleic Acids Res 54:D1779"); expect_match(r$citation, "Binns D et al. \\(2009\\)")
   expect_null(r$note)
   dl <- web$calls[[2]]
   expect_equal(dl$url, "https://www.ebi.ac.uk/QuickGO/services/annotation/downloadSearch")

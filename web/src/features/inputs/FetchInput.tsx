@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, getWorkspaceId } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
 import { Plot } from '../../components/charts'
+import { DbLogo, DbSources } from '../../components/DbLogo'
 import { BusyBar, CopyButton, ErrorNote, Field, GeneCardsLink, GeneChips, Modal, Note, OrganismPicker } from '../../components/ui'
 import { formatP, plural } from '../../lib/format'
 import { SaveList } from './InputModal'
@@ -71,6 +72,7 @@ export function FetchInput({ mode, title, example, onClose, onCreated }: {
   return (
     <Modal title={title} subtitle={subtitle} size="xl" onClose={onClose}>
       <div className="stack">
+        {FETCH_SOURCES[mode] && <DbSources ids={FETCH_SOURCES[mode]!} />}
         <div className="row wrap fetch-bar">
           {mode === 'pubmed'
             ? <textarea className="input" rows={2} value={query} placeholder={PLACEHOLDER[mode]} onChange={(e) => setQuery(e.target.value)} />
@@ -90,7 +92,7 @@ export function FetchInput({ mode, title, example, onClose, onCreated }: {
             <div className="row wrap">
               {DISEASE_DBS.map((d) => (
                 <label key={d.id} className="check small" title={d.what}>
-                  <input type="checkbox" checked={dbs.includes(d.id)} onChange={() => setDbs((cur) => (cur.includes(d.id) ? cur.filter((x) => x !== d.id) : [...cur, d.id]))} /> {d.short}
+                  <input type="checkbox" checked={dbs.includes(d.id)} onChange={() => setDbs((cur) => (cur.includes(d.id) ? cur.filter((x) => x !== d.id) : [...cur, d.id]))} /> <DbLogo id={d.id} label={d.short} height={18} name="always" />
                 </label>
               ))}
               <button type="button" className="btn btn-ghost btn-sm" disabled={dbs.length === DISEASE_DBS.length} onClick={() => setDbs(DISEASE_DBS.map((d) => d.id))}>Select all</button>
@@ -117,6 +119,9 @@ export function FetchInput({ mode, title, example, onClose, onCreated }: {
     </Modal>
   )
 }
+
+/** Logos of the resources behind each card (the disease card shows them in its database list). */
+const FETCH_SOURCES: Partial<Record<FetchMode, string[]>> = { pubmed: ['pubmed', 'ncbigene'], geo: ['geo', 'rummageo'], clinvar: ['clinvar'] }
 
 /** The server sends a one-element list as a bare value; always work with an array. */
 const asArray = <T,>(v: T | T[] | null | undefined): T[] => (v == null ? [] : Array.isArray(v) ? v : [v])

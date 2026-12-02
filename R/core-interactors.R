@@ -19,7 +19,7 @@ OMNIPATH_TAXIDS <- c(9606L, 10090L, 10116L)
 INTERACTOR_DATABASES <- c(string = "STRING", omnipath = "OmniPath", intact = "IntAct")
 INTERACTOR_CITATIONS <- c(
   string = "STRING: Szklarczyk D et al. (2025) Nucleic Acids Res 53:D730–D737.",
-  omnipath = "OmniPath: Türei D et al. (2021) Mol Syst Biol 17:e9923.",
+  omnipath = "OmniPath: Türei D et al. (2026) Nucleic Acids Res 54:D652–D660.",
   intact = "IntAct: del Toro N et al. (2022) Nucleic Acids Res 50:D648–D653.")
 INTERACTOR_VALUE_LABELS <- c(string = "STRING score", omnipath = "OmniPath resources", intact = "IntAct MI-score")
 

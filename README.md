@@ -33,14 +33,21 @@ The workspace has four tabs: **Input** (every way to add a gene list), **Enrichm
   targets, UniProt proteins through ChEBI, GWAS Catalog diet and nutrient traits; CTD when it accepts automated
   queries); **Bench Data**: analysis of small lab experiments (qPCR Ct, ELISA, western blot band intensities, viability,
   reporter assays, flow cytometry percentages or any values per group, with an automatic test, Dunnett or Tukey post hoc tests, fold changes with confidence intervals and
-  publication-style figures in colour or black and white, with axis breaks; *Swap the comparison* compares the rows within each group, e.g. NKT subsets within wild-type and knockout mice; normality tests laid out as in Prism; all-pairs comparisons with a Prism-style test-details table; choose which comparisons are drawn on the figure); UpSet set
+  publication-style figures in colour or black and white, with axis breaks; *Swap the comparison* compares the rows within each group, e.g. NKT subsets within wild-type and knockout mice; normality tests laid out as in Prism and exportable (Excel, CSV, TSV, text, Markdown); all-pairs comparisons with a Prism-style test-details table; choose which comparisons are drawn on the figure); UpSet set
   operations (intersection, union, XOR and more, with selectable bars); and **fetch gene lists** from a disease
   (choose among Open Targets, DisGeNET, OMIM, Orphanet, ClinVar, Jensen DISEASES and GWAS Catalog; merge several
-  results), PubMed articles, GEO datasets (RummaGEO) or ClinVar (by gene, condition, rsID or accession); or start
-  from variants or GWAS results and save the affected genes. Every selection is listed before it is saved, and
-  saving returns to the Input tab.
+  results), PubMed articles, GEO datasets (RummaGEO) or ClinVar (by gene, condition, rsID or accession); the
+  **interactors** of your genes in STRING (confidence, network type, evidence types rescored as STRING does, partners
+  per gene), OmniPath (curated signalling with direction and sign: upstream regulators or downstream targets; human,
+  mouse, rat) and IntAct (experimental, MI-score, detection methods), from one database or several merged and ranked by
+  how many report each partner; the genes of a **Reactome pathway, an NDEx network, a Gene Ontology term** (QuickGO;
+  all, manual or experimental evidence, with or without child terms) or a **GO-CAM model**; or start from variants or
+  GWAS results and save the affected genes. Every selection is listed before it is saved, every limit that shortens a
+  result is reported next to it, and saving returns to the Input tab.
 * **Lists**: always in view; click a list to see its contents with gene annotations (symbol, Ensembl ID,
   description), edit it, or tick several lists to compare them (UpSet) or run the same enrichment on all of them.
+  Up to 30 lists per workspace. Below the lists, an **analysis history** shows every enrichment run, analysis and
+  variant annotation, newest first; any of them can be reopened and given its own title (also on its card).
 * **Gene tools**: annotate a list (current symbol, name, gene type, chromosome location, Ensembl and Entrez IDs;
   Excel/TSV export), check and clean it (unrecognised IDs, outdated symbols, duplicates), filter it (by gene type or
   chromosome, drop placeholder names), convert IDs and find orthologs. Annotation uses MyGene.info.
@@ -54,7 +61,8 @@ The workspace has four tabs: **Input** (every way to add a gene list), **Enrichm
   WikiPathways) of both halves of a volcano selection with several tools at once; the results show them in one
   figure (up-regulated terms to the right, terms enriched in both on both sides, down-regulated terms to the left)
   or as two panels.
-* **Beyond term lists**: transcription factors (ChEA3) and kinases (KEA3, or X2K upstream of the transcription factors), drug and CRISPR signatures that mimic or
+* **Beyond term lists**: transcription factors (ChEA3) and kinases (KEA3, or X2K upstream of the transcription factors, with its
+  network of factors, connecting proteins, kinases and target genes: several layouts, and export to NORMA or Arena3D), drug and CRISPR signatures that mimic or
   reverse a response (LINCS L1000), the STRING protein network with module detection and per-module enrichment,
   and robustness checks (bootstrap stability, random-list control, FDR thresholds).
 * **Redundancy reduction**: one representative term per group of similar terms, by shared genes (any source), by GO
@@ -71,12 +79,13 @@ The workspace has four tabs: **Input** (every way to add a gene list), **Enrichm
 * **Variants and GWAS** (an input option): rsIDs, VCF lines, HGVS or GWAS summary statistics annotated with Ensembl
   VEP (consequence, impact, gnomAD frequency, ClinVar) and trait associations; Manhattan and genome Circos plots;
   genes → a list → enrichment.
-* **Networks**: STRING networks as multi-edge evidence networks; open networks, comparisons and variant reports in
-  Arena3D (3D multilayer networks) or NORMA, or directly in STRING.
+* **Networks**: STRING networks as multi-edge evidence networks; open networks, comparisons, X2K networks and variant
+  reports in Arena3D (3D multilayer networks) or NORMA, or directly in STRING.
 * **Display**: light/dark themes; every visualization has its own palette (Flame, colour-blind safe, vivid, pastel,
   grayscale, or your own colours), offered only where there is a chart or network; box and lasso selection on charts; progress bars on
   slow steps; works at phone width.
-* **Workspaces**: private bookmarkable links, session save/load (lists, runs, analyses), automatic expiry.
+* **Workspaces**: private bookmarkable links, an analysis history with titles of your choice, session save/load
+  (lists, runs, analyses, with their titles), automatic expiry.
 * **Programmatic access**: versioned REST API (`/api/v1`) with an OpenAPI 3 document and Swagger UI, and a Python
   command-line client (`web/public/flame_client.py`).
 
@@ -94,6 +103,9 @@ R/                 Flame R package: enrichment strategies and science core (no U
   core-utilities.R     gene tools: annotation (MyGene.info), ID conversion, orthologs, STRING network, custom GMT
   core-regulators.R    transcription factors and kinases (ChEA3, KEA3, X2K)
   core-fetch.R         gene lists from Open Targets, NCBI (PubMed, ClinVar, dbSNP), RummaGEO, GWAS Catalog
+  core-idb.R           shared HTTP helper of the interaction and pathway inputs
+  core-interactors.R   interactors of seed genes (STRING, OmniPath, IntAct) and their merging
+  core-pathways.R      genes of Reactome pathways, NDEx networks, GO terms (QuickGO) and GO-CAM models; pathway links
   core-inputs.R        input parsing (IDs, volcano/2D tables, microRNAs, UpSet) and examples
   core-expression.R    expression matrices: clusters, gene map, two-group test, correlation, boxplots
   core-survival.R      survival tables and a univariate Cox model per gene
@@ -147,7 +159,7 @@ For front-end development with hot reload, run `Rscript api/run.R` and `npm --pr
 | `FLAME_PORT`, `FLAME_HOST` | `8000`, `127.0.0.1` | Listening address (use `0.0.0.0` in containers) |
 | `FLAME_DB` | `api/data/flame.sqlite` | Workspace database |
 | `FLAME_WORKERS` | `4` | Background enrichment workers |
-| `FLAME_FETCH_WORKERS` | `2` | Workers for requests to external services (TCGA, nutrients, diseases, EXTRACT, REVIGO, Arena3D, NORMA); at most four times as many such requests wait at once |
+| `FLAME_FETCH_WORKERS` | `2` | Workers for requests to external services (TCGA, nutrients, diseases, interaction and pathway databases, EXTRACT, REVIGO, Arena3D, NORMA); at most four times as many such requests wait at once |
 | `FLAME_MAX_ACTIVE_JOBS` | `20` | Enrichment runs and analyses a workspace may have queued or running at once; `FLAME_WORKERS` of them run at the same time, the rest wait their turn |
 | `FLAME_RETENTION_DAYS` | `30` | Delete workspaces after this many days without use |
 | `FLAME_CACHE_DIR` | R's user cache dir | Where downloaded KEGG pathways and the KEGG/Reactome name lists are kept |
@@ -230,6 +242,8 @@ cached layers unless `install_packages.R` changes.
 ### Deployment
 
 Run the server behind an HTTPS reverse proxy (nginx, Caddy, …) on port 443 and forward to `FLAME_PORT`.
+On a server that runs the Docker image built from this repository, `./deploy_flame.sh` pulls the latest code,
+rebuilds the image and restarts the container (it needs a `.env` next to `docker-compose.yml`).
 The server sets security headers and a strict Content-Security-Policy; the web app loads no third-party
 scripts, fonts or cookies.
 
