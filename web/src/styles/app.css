@@ -952,3 +952,25 @@ html, body { overflow-x: clip; }
 .rename-text { min-width: 0; overflow-wrap: anywhere; }
 .rename-btn { flex: none; }
 .run-title { min-width: 0; }
+
+/* ===== Interaction and pathway inputs ===== */
+/* PathwayInput: database tiles (radio), hit-table actions */
+.idb-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.idb-tile { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--surface-color); cursor: pointer; }
+.idb-tile:hover { border-color: var(--select-border); }
+.idb-tile.on { border-color: var(--select-border); background: var(--select-bg); }
+.idb-tile input { margin-top: 3px; flex: none; }
+.idb-tile-what { display: block; margin-top: 2px; }
+.idb-check { align-self: flex-end; padding-bottom: 8px; }
+.idb-id { white-space: nowrap; }
+.idb-actions { white-space: nowrap; }
+.idb-actions .btn + .btn { margin-left: 4px; }
+/* InteractorsInput: database tiles (checkboxes) with their settings, interactions table */
+.idb-dbs { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; align-items: start; }
+.idb-db { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--surface-color); }
+.idb-db.on { border-color: var(--select-border); background: var(--select-bg); }
+.idb-db.on.off { border-style: dashed; }
+.idb-settings { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border-color-light); }
+.idb-checks { gap: 2px 12px; }
+.idb-warn { margin: 0; color: var(--danger-color); }
+.idb-interactions > summary { cursor: pointer; }

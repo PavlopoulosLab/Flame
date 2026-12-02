@@ -19,6 +19,8 @@ import { SurvivalPanel, type ClinicalTable } from './SurvivalPanel'
 import { PdfAnnotate } from './PdfAnnotate'
 import { NutritionInput } from './NutritionInput'
 import { BenchInput } from './BenchInput'
+import { InteractorsInput } from './InteractorsInput'
+import { PathwayInput } from './PathwayInput'
 const NO_SET = new Set<string>()
 const NO_BARS: string[] = []
 
@@ -73,6 +75,10 @@ function InputModalBody(props: Props) {
       return <NutritionInput title={title} example={props.example} onClose={props.onClose} onCreated={props.onCreated} />
     case 'tcga':
       return <TcgaInput title={title} example={props.example} onClose={props.onClose} onCreated={props.onCreated} />
+    case 'interactors':
+      return <InteractorsInput title={title} example={props.example} lists={props.lists} onClose={props.onClose} onCreated={props.onCreated} />
+    case 'pathway':
+      return <PathwayInput title={title} example={props.example} lists={props.lists} onClose={props.onClose} onCreated={props.onCreated} />
     case 'variants':
       return null // opens the Variants page instead of a dialog (see Workspace)
   }

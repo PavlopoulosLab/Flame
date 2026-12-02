@@ -1,7 +1,7 @@
 import type { AnalyteList } from '../../api/types'
 import { ConceptIcon } from '../../components/Icons'
 
-export type InputKind = 'upload' | 'snps' | 'textmining' | 'volcano' | 'reduction' | 'upset' | 'expression' | 'mirna' | 'disease' | 'pubmed' | 'geo' | 'clinvar' | 'tcga' | 'nutrition' | 'bench' | 'variants'
+export type InputKind = 'upload' | 'snps' | 'textmining' | 'volcano' | 'reduction' | 'upset' | 'expression' | 'mirna' | 'disease' | 'pubmed' | 'geo' | 'clinvar' | 'tcga' | 'nutrition' | 'bench' | 'variants' | 'interactors' | 'pathway'
 
 export const METHODS: { kind: InputKind; title: string; text: string; needsLists?: number }[] = [
   { kind: 'upload', title: 'Paste or upload IDs', text: 'Gene or protein identifiers, one per line or separated by commas.' },
@@ -10,6 +10,8 @@ export const METHODS: { kind: InputKind; title: string; text: string; needsLists
   { kind: 'expression', title: 'From expression data', text: 'Upload a genes × samples matrix: pick co-expressed clusters, lasso a gene map, or compare two groups of samples.' },
   { kind: 'reduction', title: 'From a 2D plot', text: 'Upload UMAP, t-SNE or PCA coordinates and lasso a cluster.' },
   { kind: 'textmining', title: 'From text', text: 'Find gene and protein names in an abstract or any free text, or annotate a whole PDF (genes, chemicals, diseases, tissues…).' },
+  { kind: 'interactors', title: 'From interactors', text: 'Partners of your genes in STRING, OmniPath (signalling, with direction) or IntAct (experimental), from one database or several combined.' },
+  { kind: 'pathway', title: 'From a pathway or GO term', text: 'All genes of a Reactome pathway, an NDEx network or a Gene Ontology term.' },
   { kind: 'mirna', title: 'From microRNAs', text: 'Paste microRNAs (e.g. hsa-miR-21-5p) and get their target genes: experimentally supported (TarBase, miRTarBase) or predicted (miRDB).' },
   { kind: 'snps', title: 'From SNPs', text: 'Map dbSNP rsIDs (human) to the genes they affect.' },
   { kind: 'disease', title: 'From a disease', text: 'Genes of a disease: Open Targets scores, DisGeNET, OMIM, Orphanet, ClinVar, GWAS Catalog.' },

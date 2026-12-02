@@ -195,6 +195,18 @@ const ICONS: Record<string, ReactNode> = {
     <text x="5" y="19" fontSize="5.5" fontWeight="700" fill={C}>word</text>
     <text x="16" y="15" fontSize="4" fontWeight="700" fill="currentColor" fillOpacity="0.6">x</text>
   </>),
+  interactors: (<>
+    <path d="M12 12L5 6M12 12l7-5M12 12l-7 6M12 12l7 6M12 12V4" stroke="currentColor" strokeOpacity="0.5" strokeWidth="1.2" />
+    {[[5, 6, V], [19, 7, C], [5, 18, C], [19, 18, V], [12, 4, B]].map(([x, y, c], i) => <circle key={i} cx={x as number} cy={y as number} r="1.9" fill={c as string} />)}
+    <circle cx="12" cy="12" r="3.2" fill={O} stroke="#fff" strokeWidth="0.8" />
+  </>),
+  pathway: (<>
+    <rect x="3" y="4" width="6" height="4" rx="1.2" fill={V} fillOpacity="0.8" />
+    <rect x="15" y="4" width="6" height="4" rx="1.2" fill={C} fillOpacity="0.8" />
+    <rect x="9" y="16" width="6" height="4" rx="1.2" fill={O} fillOpacity="0.85" />
+    <path d="M9 6h5M6 8v3.5c0 1.5 1 2.5 2.5 2.5H10.5M18 8v3.5c0 1.5-1 2.5-2.5 2.5h-2" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+    <path d="M12.6 5l1.4 1-1.4 1M11.6 15.2l1 1.2 1-1.2" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+  </>),
   disease: (<>
     <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill={C} fillOpacity="0.15" stroke={C} strokeWidth="1.4" strokeLinejoin="round" />
     <path d="M7.5 11h2.5l1-2 2 4 1-2h2.5" fill="none" stroke={C} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />

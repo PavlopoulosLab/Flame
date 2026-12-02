@@ -228,7 +228,7 @@ export default function WorkspacePage() {
         navigate(`/w/${ws}/variants?example=${kind}`)
         return
       default:
-        if (['upload', 'snps', 'textmining', 'volcano', 'reduction', 'expression', 'mirna', 'disease', 'pubmed', 'geo', 'clinvar', 'tcga', 'nutrition', 'bench'].includes(kind)) setDialog({ type: 'input', kind: kind as InputKind, example: true })
+        if (['upload', 'snps', 'textmining', 'volcano', 'reduction', 'expression', 'mirna', 'disease', 'pubmed', 'geo', 'clinvar', 'tcga', 'nutrition', 'bench', 'interactors', 'pathway'].includes(kind)) setDialog({ type: 'input', kind: kind as InputKind, example: true })
         else if (kind === 'dbsnp') setDialog({ type: 'input', kind: 'clinvar', example: true }) // old example links
         return
     }
@@ -756,6 +756,8 @@ export const WORKSPACE_EXAMPLES: { kind: string; title: string; text: string }[]
   { kind: 'expression', title: 'Expression matrix', text: 'Clusters, gene map, two-group comparison' },
   { kind: 'mirna', title: 'microRNAs', text: 'From miRNAs to their target genes' },
   { kind: 'disease', title: 'Disease genes', text: 'Asthma: Open Targets, DisGeNET, OMIM, GWAS' },
+  { kind: 'interactors', title: 'Interactors', text: 'Partners of TP53 and MDM2 in STRING' },
+  { kind: 'pathway', title: 'Pathway genes', text: 'Genes of a Reactome apoptosis pathway' },
   { kind: 'pubmed', title: 'PubMed genes', text: 'Genes of articles on glucocorticoids in airway muscle' },
   { kind: 'geo', title: 'GEO signature', text: 'GSE52778: dexamethasone vs untreated airway cells' },
   { kind: 'clinvar', title: 'ClinVar variants', text: 'Pathogenic cystic fibrosis variants and their genes' },

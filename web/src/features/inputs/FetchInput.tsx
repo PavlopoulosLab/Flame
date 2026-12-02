@@ -381,7 +381,7 @@ function ClinvarVariants({ data, call }: { data: { searched?: { query: string; t
 }
 
 /** Ranked genes of the fetched source; choose how many and save them as a list. */
-export function GenePicker({ r, mode, onCreated }: { r: GeneResult; mode: FetchMode | 'tcga' | 'maf' | 'survival' | 'nutrition'; onCreated: (l: AnalyteList, opts?: { enrich?: boolean }) => void }) {
+export function GenePicker({ r, mode, onCreated }: { r: GeneResult; mode: FetchMode | 'tcga' | 'maf' | 'survival' | 'nutrition' | 'interactors' | 'pathway'; onCreated: (l: AnalyteList, opts?: { enrich?: boolean }) => void }) {
   const quickSave = useCreateList()
   const value = (g: FGene) => g.value ?? g.sources ?? g.score ?? g.articles ?? g.variants ?? null
   const valueLabel = r.valueLabel ? r.valueLabel : r.genes.some((g) => g.sources != null) ? 'selected results listing the gene' : r.genes.some((g) => g.score != null) ? 'association score' : r.genes.some((g) => g.articles != null) ? 'articles' : r.genes.some((g) => g.variants != null) ? 'variants' : null
@@ -428,7 +428,7 @@ export function GenePicker({ r, mode, onCreated }: { r: GeneResult; mode: FetchM
   const hasFrom = r.genes.some((g) => g.from?.length)
   const toggleGene = (gene: string) => setSel((c) => (c.includes(gene) ? c.filter((x) => x !== gene) : [...c, gene]))
   const minTop = Math.min(5, r.genes.length)
-  const name = { disease: r.disease ?? r.term ?? 'Disease genes', pubmed: 'PubMed genes', geo: r.term ?? 'GEO signature', clinvar: 'ClinVar variant genes', tcga: r.term ?? 'TCGA genes', maf: r.term ?? 'Mutated genes (MAF)', survival: r.term ?? 'Survival genes', nutrition: r.term ?? 'Nutrition genes' }[mode]
+  const name = { disease: r.disease ?? r.term ?? 'Disease genes', pubmed: 'PubMed genes', geo: r.term ?? 'GEO signature', clinvar: 'ClinVar variant genes', tcga: r.term ?? 'TCGA genes', maf: r.term ?? 'Mutated genes (MAF)', survival: r.term ?? 'Survival genes', nutrition: r.term ?? 'Nutrition genes', interactors: r.term ?? 'Interactors', pathway: r.term ?? 'Pathway genes' }[mode]
   const hasNote = r.genes.some((g) => g.note)
   const meta = { method: `fetch-${mode}`, source: r.source ?? mode, query: r.disease ?? r.term ?? '' }
   const scores = withScores && valueLabel ? chosen.map((g) => value(g) ?? 0) : undefined

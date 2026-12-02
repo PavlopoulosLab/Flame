@@ -11,7 +11,7 @@ import { ErrorNote } from '../components/ui'
 const EXAMPLE_GROUPS: { title: string; kinds: string[] }[] = [
   { title: 'Start from a gene list', kinds: ['demo', 'upload', 'gsea', 'upset', 'gmt', 'reactome'] },
   { title: 'Start from data', kinds: ['volcano', 'reduction', 'expression', 'activity', 'mirna', 'textmining'] },
-  { title: 'Start from public resources', kinds: ['disease', 'pubmed', 'geo', 'clinvar', 'snps'] },
+  { title: 'Start from public resources', kinds: ['disease', 'interactors', 'pathway', 'pubmed', 'geo', 'clinvar', 'snps'] },
   { title: 'Compare', kinds: ['compare-tools', 'compare-strategies', 'compare-lists'] },
   { title: 'Regulators, drugs and networks', kinds: ['tf', 'kinase', 'drugs', 'celltypes', 'literature', 'ppi', 'robustness'] },
   { title: 'Variants and GWAS', kinds: ['variants', 'gwas'] },
@@ -30,6 +30,8 @@ const EXAMPLES = [
   { kind: 'variants', title: 'Variant analysis', text: 'Annotate SNPs and VCF variants: consequence, impact, gnomAD frequency, ClinVar and traits.' },
   { kind: 'gwas', title: 'GWAS results', text: 'Alzheimer’s disease loci (Bellenguez et al. 2022): Manhattan plot, genes, traits and GSEA.' },
   { kind: 'mirna', title: 'microRNAs', text: 'The solid-cancer microRNA signature of Volinia et al. 2006 → target genes → enrichment.' },
+  { kind: 'interactors', title: 'Interactors', text: 'Partners of TP53 and MDM2 in STRING. Add OmniPath for signalling direction or IntAct for experimental interactions.' },
+  { kind: 'pathway', title: 'Pathway or GO term', text: 'All genes of a Reactome pathway (apoptosis); NDEx networks and Gene Ontology terms work the same way.' },
   { kind: 'disease', title: 'Genes of a disease', text: 'Asthma genes from Open Targets (scored), DisGeNET, OMIM, Orphanet, ClinVar and the GWAS Catalog.' },
   { kind: 'pubmed', title: 'Genes from PubMed', text: 'Genes linked to the articles of a PubMed search, ranked by how many articles mention them.' },
   { kind: 'geo', title: 'Genes from GEO', text: 'Up- or down-regulated genes of GEO series GSE52778 (Himes et al. 2014), via RummaGEO.' },

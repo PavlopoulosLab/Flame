@@ -401,6 +401,69 @@ function(req, res) {
   })
 }
 
+#* Interactors of seed genes in STRING, OmniPath and IntAct (one database or several merged).
+#* Body: { genes: text or [..] (1-200 seed genes), databases: ["string", "omnipath", "intact"], organismTaxId,
+#*        params: { string: {score, networkType, channels, limit}, omnipath: {datasets, direction, limit}, intact: {minScore, limit} },
+#*        includeSeeds? }
+#* @post /interactors
+#* @serializer flamejson
+function(req, res) {
+  b <- body_of(req)
+  seeds <- idb_seeds(b$genes %||% "")
+  if (!length(seeds)) return(api_handle(res, api_abort(400, "Give at least one gene.")))
+  if (length(seeds) > 200) return(api_handle(res, api_abort(400, sprintf("Give at most 200 seed genes (you gave %d).", length(seeds)))))
+  dbs <- intersect(tolower(as.character(unlist(b$databases %||% "string"))), c("string", "omnipath", "intact"))
+  if (!length(dbs)) return(api_handle(res, api_abort(400, "Choose at least one database: STRING, OmniPath or IntAct.")))
+  taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L)); if (is.na(taxid)) taxid <- 9606L
+  params <- if (is.list(b$params)) b$params else list()
+  includeSeeds <- isTRUE(b$includeSeeds)
+  .fetch(res, interactors_fetch(seeds, dbs, taxid, params, includeSeeds))
+}
+
+# The database named in a request (lower case), or NA when it is not one of `allowed`.
+.pathway_db <- function(x, allowed) {
+  db <- tolower(as.character(x %||% "")[1])
+  if (is.na(db) || !db %in% allowed) NA_character_ else db
+}
+
+#* Search pathways (Reactome), networks (NDEx) or GO terms (QuickGO).
+#* Body: { database: reactome | ndex | go, query, organismTaxId }
+#* @post /pathways/search
+#* @serializer flamejson
+function(req, res) {
+  b <- body_of(req)
+  db <- .pathway_db(b$database, c("reactome", "ndex", "go"))
+  if (is.na(db)) return(api_handle(res, api_abort(400, "Unknown database: choose reactome, ndex or go.")))
+  query <- substr(trimws(as.character(b$query %||% "")[1]), 1, 200)
+  taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L)); if (is.na(taxid)) taxid <- 9606L
+  .fetch(res, pathway_search(db, query, taxid))
+}
+
+#* Genes of a Reactome pathway, an NDEx network, a GO term (QuickGO annotations) or a GO-CAM model.
+#* Body: { database: reactome | ndex | go | gocam, id, organismTaxId, params?: { evidence: all | manual | experimental, children: true } }
+#* @post /pathways/genes
+#* @serializer flamejson
+function(req, res) {
+  b <- body_of(req)
+  db <- .pathway_db(b$database, c("reactome", "ndex", "go", "gocam"))
+  if (is.na(db)) return(api_handle(res, api_abort(400, "Unknown database: choose reactome, ndex, go or gocam.")))
+  id <- trimws(as.character(b$id %||% "")[1])
+  if (is.na(id) || !nzchar(id) || nchar(id) > 200) return(api_handle(res, api_abort(400, "Choose a pathway, network or term first.")))
+  taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L)); if (is.na(taxid)) taxid <- 9606L
+  params <- if (is.list(b$params)) b$params else list()
+  .fetch(res, pathway_genes(db, id, taxid, params))
+}
+
+#* GO-CAM models (curated causal models) that use a GO term. Body: { goId }
+#* @post /pathways/gocam
+#* @serializer flamejson
+function(req, res) {
+  b <- body_of(req)
+  goId <- toupper(trimws(as.character(b$goId %||% "")[1]))
+  if (is.na(goId) || !grepl("^GO:[0-9]{7}$", goId)) return(api_handle(res, api_abort(400, "Give a GO term id such as GO:0006915.")))
+  .fetch(res, gocam_models_for_term(goId))
+}
+
 #* Search GEO signatures (RummaGEO). Body: { query }
 #* @post /geo/search
 #* @serializer flamejson
