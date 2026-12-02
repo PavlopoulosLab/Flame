@@ -10,7 +10,7 @@ export const METHODS: { kind: InputKind; title: string; text: string; needsLists
   { kind: 'expression', title: 'From expression data', text: 'Upload a genes × samples matrix: pick co-expressed clusters, lasso a gene map, or compare two groups of samples.' },
   { kind: 'bench', title: 'Bench Data', text: 'Small lab experiments (qPCR, ELISA, western, viability, reporter, flow cytometry): group the samples, test, plot (bars, dots, box, violin), save the genes.' },
   { kind: 'textmining', title: 'From text', text: 'Find gene and protein names in an abstract or any free text, or annotate a whole PDF (genes, chemicals, diseases, tissues…).' },
-  { kind: 'mirna', title: 'From microRNAs', text: 'Paste microRNAs (e.g. hsa-miR-21-5p) and get the genes they are predicted to target (miRDB).' },
+  { kind: 'mirna', title: 'From microRNAs', text: 'Paste microRNAs (e.g. hsa-miR-21-5p) and get their target genes: experimentally supported (TarBase, miRTarBase) or predicted (miRDB).' },
   { kind: 'snps', title: 'From SNPs', text: 'Map dbSNP rsIDs (human) to the genes they affect.' },
   { kind: 'disease', title: 'From a disease', text: 'Genes of a disease: Open Targets scores, DisGeNET, OMIM, Orphanet, ClinVar, GWAS Catalog.' },
   { kind: 'pubmed', title: 'From PubMed articles', text: 'Genes linked to articles (PMIDs or a PubMed search), ranked by number of articles.' },

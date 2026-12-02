@@ -264,6 +264,40 @@ describe('miRNA example searches once (L3)', () => {
   })
 })
 
+describe('miRNA targets: experimentally supported (miREvidence) or predicted (miRDB)', () => {
+  const sources = (ev: boolean) => ({ default: ev ? 'mirevidence' : 'mirdb', maxMirnas: 2000, sources: [
+    { id: 'mirevidence', label: 'Experimentally supported (miREvidence)', available: ev }, { id: 'mirdb', label: 'Predicted (miRDB)', available: true }] })
+  const setup = async (ev: boolean) => {
+    net.handlers['/inputs/mirna/sources'] = () => Promise.resolve(sources(ev))
+    net.handlers['/inputs/mirna/targets'] = () => Promise.resolve({ ...mirnaRes(['PTEN']), sourceId: ev ? 'mirevidence' : 'mirdb' })
+    const r = open({ kind: 'mirna' })
+    await settle(r)
+    ;(one(r.tree, (e) => e.type === 'textarea').props.onChange as (e: { target: { value: string } }) => void)({ target: { value: 'hsa-miR-21-5p' } })
+    r.render()
+    return r
+  }
+  const searches = () => net.calls.filter((c) => c.path === '/inputs/mirna/targets')
+  it('with the token on the server: validated targets at strong evidence by default; the evidence level is sent', async () => {
+    const r = await setup(true)
+    ;(one(r.tree, button('Find target genes')).props.onClick as () => void)()
+    await settle(r)
+    expect(searches().at(-1)!.body).toEqual({ text: 'hsa-miR-21-5p', organismTaxId: 9606, source: 'mirevidence', evidence: 'strong' })
+    // a new evidence level searches again
+    ;(one(r.tree, (e) => e.props?.['aria-label'] === 'Evidence level').props.onChange as (e: { target: { value: string } }) => void)({ target: { value: 'all' } })
+    await settle(r)
+    expect(searches().at(-1)!.body).toMatchObject({ source: 'mirevidence', evidence: 'all' })
+  })
+  it('without it: miRDB, no evidence level, and miREvidence offered as not set up', async () => {
+    const r = await setup(false)
+    ;(one(r.tree, button('Find target genes')).props.onClick as () => void)()
+    await settle(r)
+    expect(searches().at(-1)!.body).toEqual({ text: 'hsa-miR-21-5p', organismTaxId: 9606, source: 'mirdb' })
+    expect(all(r.tree, (e) => e.props?.['aria-label'] === 'Evidence level').length).toBe(0)
+    const opt = all(r.tree, (e) => e.type === 'option' && e.props.value === 'mirevidence')[0]
+    expect(opt.props.disabled).toBe(true)
+  })
+})
+
 // ---- L7: text mining organism ----
 describe('text-mining IDs keep the organism they were found for (L7)', () => {
   const rows = { rows: [{ id: '9606.ENSP00000269305', name: 'TP53' }], organismTaxId: 9606 }

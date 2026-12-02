@@ -2,13 +2,18 @@
 # FLAME core: from microRNAs to their target genes
 # =============================================================================
 # Start from microRNAs (e.g. differentially expressed miRNAs) and get the genes
-# they are predicted to regulate, using the MSigDB miRDB collection (miRDB v6,
-# MirTarget scores > 80, via msigdbr). The target genes (all of them, or only
-# those targeted by several of the miRNAs) become a gene list for enrichment.
-# For mouse and other species msigdbr maps the human predictions by orthology.
+# they regulate, from one of two sources:
+#   mirevidence  experimentally supported targets (TarBase v9 + miRTarBase, via
+#                the miREvidence API: core-mirevidence.R), the default when the
+#                server has its token;
+#   mirdb        predicted targets (miRDB v6, MirTarget scores > 80, MSigDB C3
+#                via msigdbr); for mouse and other species msigdbr maps the human
+#                predictions by orthology.
+# The target genes (all of them, or only those targeted by several of the
+# miRNAs) become a gene list for enrichment.
 # =============================================================================
 
-MIRNA_MAX <- 500L
+MIRNA_MAX <- max(1L, as.integer(Sys.getenv("FLAME_MAX_MIRNAS", "2000")))   # microRNAs per search
 .mirna_cache <- new.env()
 
 #' Normalise a miRNA name: "hsa-miR-21-5p" / "MIR21" / "let-7a" -> "mir-21-5p" / "mir-21" / "let-7a"
@@ -42,13 +47,41 @@ mirna_index <- function(taxid = 9606L) {
   idx
 }
 
+#' The target sources this server offers, the default first. It never waits on the network: miREvidence
+#' is offered when the server has its token and was not found down in the last minutes (mirevidence_status).
+mirna_sources <- function() {
+  st <- if (mirevidence_available()) mirevidence_status() else list(ok = FALSE, reason = "notoken")
+  up <- mirevidence_available() && (is.null(st) || isTRUE(st$ok))
+  ev <- list(id = "mirevidence", label = "Experimentally supported (miREvidence: TarBase v9 + miRTarBase)", available = up,
+             evidence = as.list(MIREVIDENCE_EVIDENCE), note = if (!up) MIREVIDENCE_DOWN_TEXT[[st$reason]] else NULL)
+  db <- list(id = "mirdb", label = "Predicted (miRDB v6, MirTarget score > 80)", available = TRUE)
+  list(sources = if (ev$available) list(ev, db) else list(db, ev), default = if (ev$available) "mirevidence" else "mirdb", maxMirnas = MIRNA_MAX)
+}
+
 #' Target genes of a set of miRNAs.
 #' Input names without an arm (miR-21) match both -5p and -3p.
-mirna_targets <- function(text, taxid = 9606L, minMirnas = 1L) {
+#' source: "mirevidence" (experimentally supported) or "mirdb" (predicted); NULL = the server's default.
+#' evidence (miREvidence): "all", "strong" or "direct" (see MIREVIDENCE_EVIDENCE).
+mirna_targets <- function(text, taxid = 9606L, minMirnas = 1L, source = NULL, evidence = "strong") {
   ids <- unique(trimws(unlist(strsplit(paste(as.character(text), collapse = "\n"), "[\r\n,;\t ]+"))))
   ids <- ids[nzchar(ids)]
   if (!length(ids)) stop("Paste microRNA names, e.g. hsa-miR-21-5p, one per line.")
-  if (length(ids) > MIRNA_MAX) stop(sprintf("At most %d microRNAs at a time.", MIRNA_MAX))
+  if (length(ids) > MIRNA_MAX) stop(sprintf("At most %s microRNAs at a time.", format(MIRNA_MAX, big.mark = ",")))
+  source <- as.character(source %||% mirna_sources()$default)[1]
+  if (identical(source, "mirevidence")) {
+    # miREvidence down, token refused or organism not covered: the miRDB predictions, with a note, so Flame never stalls.
+    return(tryCatch(mirevidence_targets(ids, taxid, minMirnas, as.character(evidence %||% "strong")[1]),
+      mirevidence_down = function(e) {
+        r <- .mirdb_targets(ids, taxid, minMirnas)
+        r$fallback <- paste(conditionMessage(e), "Showing the predicted targets from miRDB instead.")
+        r
+      }))
+  }
+  .mirdb_targets(ids, taxid, minMirnas)
+}
+
+# Predicted targets (miRDB via MSigDB).
+.mirdb_targets <- function(ids, taxid, minMirnas) {
   idx <- mirna_index(taxid)
   per <- lapply(ids, function(id) {
     k <- mirna_key(id)
@@ -67,7 +100,7 @@ mirna_targets <- function(text, taxid = 9606L, minMirnas = 1L) {
   genes <- lapply(o, function(i) list(gene = names(byGene)[i], mirnas = as.list(byGene[[i]]), count = n[[i]]))
   minMirnas <- max(1L, as.integer(minMirnas))
   list(
-    organismTaxId = as.integer(taxid), orthology = idx$orthology,
+    organismTaxId = as.integer(taxid), orthology = idx$orthology, sourceId = "mirdb",
     mirnas = lapply(per, function(p) list(input = p$input, matched = p$matched, targets = p$targets)),
     unmatched = as.list(vapply(per[!ok], `[[`, "", "input")),
     genes = genes, totalTargets = length(byGene),

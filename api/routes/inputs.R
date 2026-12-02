@@ -300,15 +300,25 @@ function(req, res) {
   })
 }
 
-#* microRNAs to target genes (miRDB via MSigDB). Body: { text, organismTaxId?, minMirnas? }
+#* microRNA target sources on this server: experimentally supported (miREvidence, when its token is set) and predicted (miRDB).
+#* @get /mirna/sources
+#* @serializer flamejson
+function() mirna_sources()
+
+#* microRNAs to target genes. Body: { text, organismTaxId?, minMirnas?, source?: mirevidence|mirdb, evidence?: all|strong|direct }
+#* mirevidence: experimentally supported (TarBase v9 + miRTarBase, miREvidence API); mirdb: predicted (miRDB via MSigDB).
+#* Runs on the external-service workers (many requests to miREvidence for long lists).
 #* @post /mirna/targets
 #* @serializer flamejson
 function(req, res) {
-  api_handle(res, {
-    b <- body_of(req)
-    taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L)); if (is.na(taxid)) taxid <- 9606L
-    tryCatch(mirna_targets(.text_arg(b), taxid, b$minMirnas %||% 1L), error = function(e) api_abort(400, conditionMessage(e)))
-  })
+  b <- body_of(req)
+  text <- .text_arg(b)
+  taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L)); if (is.na(taxid)) taxid <- 9606L
+  minMirnas <- b$minMirnas %||% 1L
+  source <- if (is.null(b$source)) NULL else as.character(b$source)[1]
+  if (!is.null(source) && !source %in% c("mirevidence", "mirdb")) return(api_handle(res, api_abort(400, "source must be mirevidence or mirdb.")))
+  evidence <- as.character(b$evidence %||% "strong")[1]
+  .fetch(res, mirna_targets(text, taxid, minMirnas, source, evidence))
 }
 
 #* Expression matrix: pathway activity per sample (ssGSEA, combined z-score or PROGENy).
