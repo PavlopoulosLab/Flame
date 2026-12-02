@@ -4,7 +4,9 @@ import { Plot } from '../../components/charts'
 import { BusyBar, ErrorNote, Field, Note } from '../../components/ui'
 import type { TestId } from './benchTests'
 
+interface NormTest { stat: number | null; p: number | null; status: 'ok' | 'small' | 'invalid' }
 interface GroupNorm {
+  tests: { anderson: NormTest; dagostino: NormTest; shapiro: NormTest; ks: NormTest }
   group: string; n: number; shapiro: number | null; dagostino: number | null; anderson: number | null; ks: number | null
   lognormal: number | null; passed: boolean | null; qq: { theoretical: number[]; sample: number[] } | null
 }
@@ -15,15 +17,23 @@ interface NormResult {
 }
 export interface Recommendation { test: TestId; log: boolean }
 
-const fmt = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? '—' : p < 0.0001 ? '< 0.0001' : p < 0.01 ? p.toPrecision(2) : p.toFixed(3))
+/** Prism's layout: 4 decimals, "<0.0001"; the Kolmogorov–Smirnov p-value is only known to be > 0.1 above that. */
+const pPrism = (p: number | null, ks = false) => (p == null || !Number.isFinite(p) ? '' : p < 0.0001 ? '<0.0001' : ks && p > 0.1 ? '>0.1000' : p.toFixed(4))
+const stars = (p: number) => (p < 0.0001 ? '****' : p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : 'ns')
+const PRISM_TESTS: { key: 'anderson' | 'dagostino' | 'shapiro' | 'ks'; name: string; stat: string }[] = [
+  { key: 'anderson', name: 'Anderson-Darling test', stat: 'A2*' }, { key: 'dagostino', name: "D'Agostino & Pearson test", stat: 'K2' },
+  { key: 'shapiro', name: 'Shapiro-Wilk test', stat: 'W' }, { key: 'ks', name: 'Kolmogorov-Smirnov test', stat: 'KS distance' }]
+const statTxt = (t: NormTest, ks: boolean) => t.status === 'invalid' && t.stat == null ? 'Invalid input data' : t.status === 'small' ? 'n too small' : t.stat == null ? '' : t.stat.toFixed(ks ? 3 : 4)
 const pass = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? '' : p >= 0.05 ? ' ✓' : ' ✗')
 
 /**
  * "Which test?": GraphPad Prism's normality tests for every group (and row), the equal-SD check, QQ plots,
  * and the test they point to, which the user can then run in Bench Data.
  */
-export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse, layout, helper = 'none', loading = '' }: {
-  text: string; fileName: string; groupsBody: string | null; colors: (g: string, i: number) => string; auto: boolean
+export function BenchNormality({ text, fileName, swap = false, groupsBody, colors, auto, onUse, layout, helper = 'none', loading = '' }: {
+  text: string; fileName: string; groupsBody: string | null;
+  /** Compare the rows within each group instead (grouped tables). */
+  swap?: boolean; colors: (g: string, i: number) => string; auto: boolean
   onUse: (r: Recommendation) => void
   /** The table layout chosen by the user; read from the table when not set. */
   layout?: 'column' | 'grouped'
@@ -38,12 +48,12 @@ export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse
   const [row, setRow] = useState(0)
   const western = helper === 'western' && !!loading
   // The normalising row belongs to the values tested, as the table does.
-  const data = JSON.stringify([text, groupsBody, layout ?? '']) + (western ? JSON.stringify(loading) : '')
+  const data = JSON.stringify([text, groupsBody, layout ?? '']) + (western ? JSON.stringify(loading) : '') + (swap ? ' swap' : '')
   const key = JSON.stringify([data, log, matched])
   const run = () => {
     const k = key, dt = data
     setBusy(true); setErr(null)
-    api<NormResult>('/inputs/bench/normality', { body: { text, fileName, log, matched, ...(layout ? { layout } : {}), ...(western ? { helper, loading } : {}), ...(groupsBody ? { groups: JSON.parse(groupsBody) } : {}) } })
+    api<NormResult>('/inputs/bench/normality', { body: { text, fileName, log, matched, ...(layout ? { layout } : {}), ...(swap ? { swap } : {}), ...(western ? { helper, loading } : {}), ...(groupsBody ? { groups: JSON.parse(groupsBody) } : {}) } })
       .then((r) => { setResult({ r, key: k, data: dt }); setRow(0) }).catch((e) => { setErr(e); setResult(null) }).finally(() => setBusy(false))
   }
   // Examples are tested straight away (once).
@@ -90,20 +100,30 @@ export function BenchNormality({ text, fileName, groupsBody, colors, auto, onUse
               <span className="small muted">Opens Bench Data with this test; you can still pick another.</span></div>
           </div>
           {res.warnings.map((w) => <Note key={w} kind="warning">{w}</Note>)}
-          <div className="table-scroll"><table className="table compact">
-            <thead><tr><th>Gene / readout</th><th>Group</th><th className="num">n</th><th className="num">D'Agostino–Pearson</th><th className="num">Anderson–Darling</th>
-              <th className="num">Shapiro–Wilk</th><th className="num">Kolmogorov–Smirnov</th>{!res.log && <th className="num">P(lognormal)</th>}<th>Gaussian?</th><th className="num">Equal SDs p</th></tr></thead>
-            <tbody>{res.rows.flatMap((rw) => rw.groups.map((g, i) => (
-              <tr key={`${rw.target}-${g.group}`}>
-                <td>{i === 0 ? <strong>{rw.target}</strong> : ''}</td><td>{g.group}</td><td className="num">{g.n}</td>
-                <td className="num">{fmt(g.dagostino)}{pass(g.dagostino)}</td><td className="num">{fmt(g.anderson)}{pass(g.anderson)}</td>
-                <td className="num">{fmt(g.shapiro)}{pass(g.shapiro)}</td><td className="num">{fmt(g.ks)}{pass(g.ks)}</td>
-                {!res.log && <td className="num">{g.lognormal == null ? '—' : `${Math.round(g.lognormal * 100)}%`}</td>}
-                <td>{g.passed == null ? 'n too small' : g.passed ? 'Yes' : 'No'}</td>
-                <td className="num">{i === 0 && rw.equalSD ? `${fmt(rw.equalSD.p)}${pass(rw.equalSD.p)} (${rw.equalSD.name})` : ''}</td>
-              </tr>
-            )))}</tbody>
-          </table></div>
+          {res.rows.map((rw) => (
+            <div key={rw.target} className="table-scroll">
+              {/* As GraphPad Prism: one column per group, the statistic, p-value and verdict of each test below. */}
+              <table className="table compact norm-prism">
+                <thead><tr><th>{res.rows.length > 1 ? rw.target : 'Test for normal distribution'}</th>{rw.groups.map((g) => <th key={g.group} className="num">{g.group}</th>)}</tr></thead>
+                <tbody>
+                  {PRISM_TESTS.flatMap((t) => {
+                    const ks = t.key === 'ks'
+                    return [
+                      <tr key={`${t.key}-h`}><th colSpan={rw.groups.length + 1}>{t.name}</th></tr>,
+                      <tr key={`${t.key}-s`}><td>{t.stat}</td>{rw.groups.map((g) => <td key={g.group} className="num">{statTxt(g.tests[t.key], ks)}</td>)}</tr>,
+                      <tr key={`${t.key}-p`}><td>P value</td>{rw.groups.map((g) => <td key={g.group} className="num">{pPrism(g.tests[t.key].p, ks)}</td>)}</tr>,
+                      <tr key={`${t.key}-ok`}><td>Passed normality test (alpha=0.05)?</td>{rw.groups.map((g) => { const p = g.tests[t.key].p; return <td key={g.group} className="num">{p == null ? '' : p > 0.05 ? 'Yes' : 'No'}</td> })}</tr>,
+                      <tr key={`${t.key}-sum`}><td>P value summary</td>{rw.groups.map((g) => { const p = g.tests[t.key].p; return <td key={g.group} className="num">{p == null ? '' : stars(p)}</td> })}</tr>,
+                    ]
+                  })}
+                  <tr><th>Number of values</th>{rw.groups.map((g) => <td key={g.group} className="num">{g.n}</td>)}</tr>
+                  {!res.log && <tr><td>P(lognormal)</td>{rw.groups.map((g) => <td key={g.group} className="num">{g.lognormal == null ? '' : `${Math.round(g.lognormal * 100)}%`}</td>)}</tr>}
+                  {rw.equalSD && <tr><td>Equal SDs ({rw.equalSD.name})</td><td colSpan={rw.groups.length}>p = {pPrism(rw.equalSD.p)}{pass(rw.equalSD.p)}</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          ))}
+          <p className="muted small">"Invalid input data": every value of the group is the same, so no distribution can be fitted (e.g. a control set to 100). The Kolmogorov–Smirnov p-value is shown as &gt;0.1000 above 0.1, as in Prism.</p>
           {qq && (
             <div className="stack-sm">
               <div className="row wrap">

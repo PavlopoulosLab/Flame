@@ -6,9 +6,9 @@ import { Plot } from '../../components/charts'
 import { BusyBar, CopyButton, ErrorNote, Field, FileDrop, Modal, Note, Segmented } from '../../components/ui'
 import { roleColors, usePaletteMode } from '../../lib/palette'
 import { PaletteSelect } from '../../components/PaletteSelect'
-import { autoFigWidth, benchFigure, DEFAULT_PLOT, withChartText, type PlotOpts } from './benchPlot'
+import { autoFigWidth, benchFigure, DEFAULT_PLOT, minFigWidth, withChartText, type PlotOpts } from './benchPlot'
 import { useChartText } from '../../lib/chartText'
-import { PlotControls } from './BenchPlotControls'
+import { PairPicker, PlotControls } from './BenchPlotControls'
 import { BenchTestControls } from './BenchTestControls'
 import { BenchNormality, type Recommendation } from './BenchNormality'
 import { BenchExport, TableView } from './BenchExport'
@@ -17,7 +17,9 @@ import { SampleGroupPicker, SaveList } from './InputModal'
 import { plural } from '../../lib/format'
 
 type Helper = 'none' | 'qpcr' | 'western' | 'facs'
-interface Comparison { a: string; b: string; diff: number; lo: number | null; hi: number | null; p: number; stars: string; fold?: number; pRaw?: number }
+interface Comparison { a: string; b: string; diff: number; lo: number | null; hi: number | null; p: number; stars: string; fold?: number; pRaw?: number
+  /** Test details (pooled-error and Welch-type multiple comparisons, as Prism): group means and n, SE of the difference, statistic, DF. */
+  m1?: number; m2?: number; n1?: number; n2?: number; se?: number; stat?: number; df?: number; statName?: 'q' | 't' }
 interface Target {
   target: string; error?: string; notes?: string[]
   values: { group: string; sample: string; pair: number; value: number }[]
@@ -33,6 +35,8 @@ interface Result {
   targets: Target[]; sentence: string; methods: string; warnings: string[]; rowNames: string[]
   /** Grouped tables: the sample columns and the group of each ('' = not used). */
   samples?: string[]; sampleGroups?: string[]; customGroups?: boolean
+  /** The rows were compared within each group (swap the comparison). */
+  swapped?: boolean
   /** The column names give no usable groups: the user has to group the samples first. */
   needsGroups?: boolean
 }
@@ -60,6 +64,8 @@ type Analysis = 'generic' | 'ddct'
 /** Example experiments: each loads its table and the settings that suit it. */
 // The control when none is chosen: a group named like one (control, vehicle, untreated, WT, DMSO...), else the first (as in R).
 const CONTROL_RE = /^(control|ctrl|ctl|con|vehicle|veh|untreated|untr|unstim|mock|wt|wild[ _-]?type|dmso|pbs|saline|naive|baseline|nt|non[ _-]?target|scr|scramble|sh[ _-]?(ctrl|scr|nt)|si[ _-]?(ctrl|scr|nt)|neg|negative)\b/i
+/** A short list of names for a sentence: "NKT1, NKT2, NKT17" or "A, B, C… (8)". */
+const listNames = (xs: string[]) => (xs.length <= 4 ? xs.join(', ') : `${xs.slice(0, 3).join(', ')}… (${xs.length})`)
 const defaultControl = (groups: string[]) => groups.find((g) => CONTROL_RE.test(g)) ?? groups[0] ?? ''
 
 const EXAMPLES: { kind: string; analysis: Analysis; label: string; what: string; refs?: string[]; loading?: string; log?: boolean; stat?: Partial<StatOpts>; plot?: Partial<PlotOpts> }[] = [
@@ -69,6 +75,8 @@ const EXAMPLES: { kind: string; analysis: Analysis; label: string; what: string;
     what: 'Raw band intensities (e.g. from ImageJ), normalised here to the β-actin row (optional step).', plot: { kind: 'bar' } },
   { kind: 'bench_facs', analysis: 'generic', label: 'Flow cytometry: cell-cycle arrest in G2/M after nocodazole',
     what: '% of cells in G0/G1, S and G2/M, shown as stacked bars.', plot: { kind: 'stacked' } },
+  { kind: 'bench_nkt', analysis: 'generic', label: 'Flow cytometry: NKT populations in WT and KO mice',
+    what: 'As loaded, each subset is compared between WT and KO. Turn on "Swap the comparison" to compare NKT1, NKT2 and NKT17 with each other within WT and within KO.', plot: { kind: 'dots' } },
   { kind: 'bench_viability', analysis: 'generic', label: 'MTT assay: cancer cell viability across cisplatin doses',
     what: 'Viability (% of vehicle) at 4 doses, each dose against the vehicle (Dunnett).', plot: { kind: 'bar' } },
   { kind: 'bench_elisa', analysis: 'generic', label: 'ELISA: cytokines secreted by macrophages after LPS ± dexamethasone', log: true,
@@ -117,6 +125,9 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   // Step 2: which samples form each group (grouped tables). Step 3 starts once the user confirms.
   const [groupSetup, setGroupSetup] = useState<GroupSetup | null>(null)
   const [confirmed, setConfirmed] = useState(false)
+  // Swap the comparison (grouped tables, values ready): compare the rows (e.g. NKT1, NKT2, NKT17) within each group
+  // (WT, KO) instead of the groups within each row. The groups are still set on the samples, as usual.
+  const [swap, setSwap] = useState(false)
   const grouped = parsed?.layout === 'grouped'
   const groupNamesOk = !groupSetup || (groupSetup.names.every((n) => n.trim()) && new Set(groupSetup.names.map((n) => n.trim())).size === groupSetup.names.length)
   const groupSizes = groupSetup ? groupSetup.names.map((_, i) => Object.values(groupSetup.assign).filter((g) => g === i).length) : []
@@ -126,13 +137,18 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   // Groups as they will be tested (grouped tables: the editor's groups with samples; column tables: the columns).
   const groupNames = useMemo(() => (grouped && groupSetup ? groupSetup.names.map((n) => n.trim()).filter((_, i) => groupSizes[i] > 0)
     : [...new Set(parsed?.guess ?? [])]), [grouped, groupSetup, parsed, groupSizes.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
-  const effControl = groupNames.includes(control) ? control : defaultControl(groupNames)
+  const swapRows = useMemo(() => parsed?.rowNames ?? [], [parsed])
+  const canSwap = grouped && helper === 'none' && swapRows.length >= 2 && swapRows.length <= (parsed?.maxGroups ?? 24)
+  const swapOn = swap && canSwap
+  // The groups tested: the rows when swapped.
+  const testGroups = swapOn ? swapRows : groupNames
+  const effControl = testGroups.includes(control) ? control : defaultControl(testGroups)
   // Stacked bars stop being offered (e.g. reference genes ticked): draw bars, as the menu then shows. Run when the
   // table or the tested rows change, not when the chart changes (an example sets it before its table is read).
-  const canStack = !!parsed && benchCanStack(parsed.rowNames, helper, refs, loading)
+  const canStack = !!parsed && !swapOn && benchCanStack(parsed.rowNames, helper, refs, loading)
   useEffect(() => { if (parsed && !canStack) setPlot((p) => (p.kind === 'stacked' ? { ...p, kind: 'bar' } : p)) }, [parsed, canStack])
   // Rows that are tested: all but the reference genes (ΔΔCt) or the row everything is normalised to.
-  const testRows = (parsed?.rowNames ?? []).filter((r) => !(helper === 'qpcr' && refs.includes(r)) && !(helper === 'western' && r === loading)).length || (parsed?.layout === 'column' ? 1 : 0)
+  const testRows = swapOn ? groupSizes.filter((n) => n > 0).length : (parsed?.rowNames ?? []).filter((r) => !(helper === 'qpcr' && refs.includes(r)) && !(helper === 'western' && r === loading)).length || (parsed?.layout === 'column' ? 1 : 0)
 
   // The options as set; the tests and the figure follow them automatically (see "applied" below).
   const pmode = usePaletteMode()
@@ -140,13 +156,13 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   const groupColors = useMemo(() => (groupSetup ? groupSetup.names.map((_, i) => groupSetup.colors?.[i] || palette[i % palette.length]) : palette), [groupSetup, palette])
   const draft = useMemo(() => ({
     helper, refs, loading, log, control: effControl, stat, groupsBody, plot, layout: layoutPick,
-    order: grouped && groupSetup ? groupSetup.names.map((n) => n.trim()) : groupNames,
-    k: groupNames.length, rows: testRows,
-    colors: groupColors,
-  }), [helper, refs, loading, log, effControl, stat, groupsBody, plot, layoutPick, grouped, groupSetup, groupNames, groupColors, testRows])
+    order: swapOn ? swapRows : grouped && groupSetup ? groupSetup.names.map((n) => n.trim()) : groupNames,
+    k: testGroups.length, rows: testRows, swap: swapOn,
+    colors: swapOn ? palette : groupColors,
+  }), [helper, refs, loading, log, effControl, stat, groupsBody, plot, layoutPick, grouped, groupSetup, groupNames, groupColors, testRows, swapOn, swapRows, testGroups, palette])
   type Applied = typeof draft
   const [applied, setApplied] = useState<Applied | null>(null)
-  const optionsReady = mode !== 'normality' && !!parsed && confirmed && groupsReady && groupNames.length >= 2
+  const optionsReady = mode !== 'normality' && !!parsed && confirmed && groupsReady && groupNames.length >= 2 && testGroups.length >= 2
     && !(helper === 'qpcr' && !refs.length) && !(helper === 'western' && !loading)
   // Every change applies itself shortly after (typing in a box does not test at each key). While an option is
   // missing there is no figure at all, rather than an old one that no longer matches the options.
@@ -170,7 +186,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   const loadExample = async (ex: (typeof EXAMPLES)[number]) => {
     try {
       const r = await api<{ text: string; fileName: string; source: string }>(`/inputs/examples/${ex.kind}`)
-      setRes(null); setApplied(null); setControl(''); setLayoutPick('auto'); setHelper(ex.analysis === 'ddct' ? 'qpcr' : ex.loading ? 'western' : 'none'); setRefs(ex.refs ?? []); setLoading(ex.loading ?? ''); setStat({ ...DEFAULT_STAT, ...ex.stat })
+      setRes(null); setApplied(null); setControl(''); setLayoutPick('auto'); setSwap(false); setHelper(ex.analysis === 'ddct' ? 'qpcr' : ex.loading ? 'western' : 'none'); setRefs(ex.refs ?? []); setLoading(ex.loading ?? ''); setStat({ ...DEFAULT_STAT, ...ex.stat })
       setLog(!!ex.log); setFileName(r.fileName); setSource(r.source); setText(r.text); setExampleKind(ex.kind)
       setMode((m) => (m === 'normality' ? m : ex.analysis))
       setPlot((p) => ({ ...p, kind: 'bar', logY: false, ...ex.plot }))
@@ -219,7 +235,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
     // Only a test offered now (as the menu shows it): a hidden, stale choice is sent as 'auto'.
     const st = { ...a.stat, test: validTest(a.stat.test, k, a.rows, a.helper === 'none' && !a.log) }
     const ta = benchTestArgs(st, k)
-    api<Result>('/inputs/bench/analyse', { body: { text, fileName, ...(a.layout !== 'auto' ? { layout: a.layout } : {}), helper: a.helper, refs: a.refs, loading: a.loading, control: a.control || null, log: a.log,
+    api<Result>('/inputs/bench/analyse', { body: { text, fileName, ...(a.layout !== 'auto' ? { layout: a.layout } : {}), ...(a.swap ? { swap: true } : {}), helper: a.helper, refs: a.refs, loading: a.loading, control: a.control || null, log: a.log,
       test: ta.test, posthoc: ta.posthoc, allPairs: a.stat.compare === 'all', across: a.stat.across,
       ...(a.stat.hypo.trim() !== '' ? { hypothetical: Number(a.stat.hypo) } : {}), ...(a.groupsBody ? { groups: JSON.parse(a.groupsBody) } : {}) } })
       .then(setRes)
@@ -246,9 +262,18 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
     [shown, plotGroups, applied, defaultYTitle, chartText]) // eslint-disable-line react-hooks/exhaustive-deps
   const smallViolin = !!shown && applied?.plot.kind === 'violin' && shown.targets.some((t) => t.summary.some((x) => x.n > 0 && x.n < 5))
   const tested = shown?.targets.filter((t) => t.comparisons?.length) ?? []
+  // The comparisons that can be switched on or off in the figure (the same pair in several rows counts once; stars: the smallest p).
+  const plotPairs = (() => {
+    const m = new Map<string, { key: string; label: string; stars: string; p: number }>()
+    for (const t of tested) for (const c of t.comparisons!) {
+      const key = `${c.a} vs ${c.b}`, old = m.get(key)
+      if (!old || c.p < old.p) m.set(key, { key, label: c.b === 'value' ? `${c.a} vs ${res?.hypothetical ?? 'value'}` : key, stars: c.stars, p: c.p })
+    }
+    return [...m.values()]
+  })()
   const acrossCol = tested.some((t) => t.omnibus?.pAcross != null || t.comparisons!.some((c) => c.pRaw != null))
   const acrossLabel = res?.across === 'bh' ? 'q (BH FDR, all rows)' : 'p (Holm, all rows)'
-  const genesLike = !!res && res.layout === 'grouped' && res.helper !== 'facs'
+  const genesLike = !!res && res.layout === 'grouped' && res.helper !== 'facs' && !res.swapped
 
   return (
     <Modal title={title} size="xl" onClose={onClose}
@@ -267,7 +292,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
             ? 'Raw Ct values, genes in rows and samples in columns, including one or more reference genes: Flame computes ΔCt, ΔΔCt and the fold changes (2^−ΔΔCt).'
             : 'Values you already have, e.g. processed in Excel: fold changes (including qPCR 2^−ΔΔCt), normalised band intensities, % viability, pg/mL, reporter ratios, % of cells. Samples in columns, genes or readouts in rows. Normalising to a row is optional.'}</p>
         <div className="row wrap">
-          <FileDrop accept=".txt,.csv,.tsv,.tab" onText={(t, n) => { ownTable(); setRes(null); setControl(''); setLayoutPick('auto'); setText(t); setFileName(n) }} />
+          <FileDrop accept=".txt,.csv,.tsv,.tab" onText={(t, n) => { ownTable(); setRes(null); setControl(''); setLayoutPick('auto'); setSwap(false); setText(t); setFileName(n) }} />
           <Field label="Or try an example experiment">
             <select className="input input-sm" aria-label="Example experiment" value={exampleKind} style={{ maxWidth: 560 }}
               onChange={(e) => { const ex = EXAMPLES.find((x) => x.kind === e.target.value); if (ex) loadExample(ex) }}>
@@ -313,15 +338,30 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
             <span className="muted small">You can still change the groups afterwards.</span>
           </div>
         )}
+        {parsed && confirmed && grouped && (
+          <div className="bench-swap row wrap">
+            <label className={`switch${canSwap ? '' : ' disabled'}`}>
+              <input type="checkbox" role="switch" checked={swapOn} disabled={!canSwap} aria-label="Swap the comparison"
+                onChange={(e) => { setSwap(e.target.checked); setControl(''); setApplied(null) }} />
+              <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
+              <span className="small"><strong>Swap the comparison</strong></span>
+            </label>
+            <span className="small muted">{!canSwap
+              ? (helper !== 'none' ? 'Not with a reference gene or a normalising row.' : 'Needs at least two rows to compare.')
+              : swapOn
+                ? <>Comparing the rows ({listNames(swapRows)}) within each group ({listNames(groupNames)}).</>
+                : <>Comparing the groups ({listNames(groupNames)}) within each row ({listNames(swapRows)}). Switch to compare the rows with each other.</>}</span>
+          </div>
+        )}
         {parsed && confirmed && mode === 'normality' && (
-          <BenchNormality text={text} fileName={fileName} groupsBody={groupsBody} auto={!!source} layout={layoutPick === 'auto' ? undefined : layoutPick} helper={helper} loading={loading} colors={(g, i) => {
+          <BenchNormality text={text} fileName={fileName} swap={swapOn} groupsBody={groupsBody} auto={!!source} layout={layoutPick === 'auto' ? undefined : layoutPick} helper={helper} loading={loading} colors={(g, i) => {
             const at = groupSetup ? groupSetup.names.map((n) => n.trim()).indexOf(g) : -1
             return at >= 0 ? groupColors[at] : palette[i % palette.length]
           }} onUse={useRecommendation} />
         )}
         {parsed && confirmed && mode !== 'normality' && (
           <div className="card stack-sm bench-setup">
-          <h3 className="small">Test</h3>
+          <h3 className="bench-section-title">Test</h3>
           <div className="row wrap bench-options">
             {helper === 'qpcr' ? (
               <Field label="Reference gene(s)">
@@ -345,7 +385,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
             )}
             <Field label="Control group">
               <select className="input input-sm" aria-label="Control group" value={effControl} onChange={(e) => setControl(e.target.value)}>
-                {groupNames.map((g) => <option key={g}>{g}</option>)}
+                {testGroups.map((g) => <option key={g}>{g}</option>)}
               </select>
             </Field>
           </div>
@@ -353,13 +393,9 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
             canRatio={helper === 'none' && !log} foldScale={helper !== 'none' || log} autoHypo={res?.test?.startsWith('one_sample') && stat.hypo.trim() === '' ? res.hypothetical ?? null : null} />
           {helper === 'qpcr' && !refs.length && <Note kind="info">Tick the reference gene(s) to compute ΔΔCt.</Note>}
           {helper === 'qpcr' && !grouped && <Note kind="warning">ΔΔCt needs genes in rows (including a reference gene) and samples in columns.</Note>}
-          <h3 className="small">Plot</h3>
-          <PlotControls o={plot} set={setPlot} hasComparisons canStack={canStack} />
-          <div className="toolbar">
-            <span className="small muted">Colours</span>
-            <PaletteSelect />
-            {grouped && <span className="small muted">or pick one per group in the group editor above</span>}
-          </div>
+          <h3 className="bench-section-title bench-section-plot">Plot</h3>
+          <PlotControls o={plot} set={setPlot} hasComparisons canStack={canStack}
+            colours={<PaletteSelect />} coloursHint={grouped ? 'or one per group in the group editor above' : undefined} />
           {!optionsReady && confirmed && <Note kind="info">{!groupsReady || groupNames.length < 2 ? 'Put samples in at least two groups to get the tests and the figure.' : 'Complete the options above: the tests and the figure appear as soon as they are set.'}</Note>}
           {optionsReady && <p className="muted small">The tests and the figure update as you change any option.</p>}
           </div>
@@ -383,13 +419,17 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
                 <span className="muted small">One at a time: its own figure, comparisons, statistics and exports (stars: its smallest p).</span>
               </div>
             )}
-            {figure && applied && (() => { const ap = withChartText(applied.plot, chartText), w = ap.figW || autoFigWidth(shown!.targets.filter((t) => t.values.length).length, plotGroups.length, ap); return (
+            {figure && applied && (() => { const ap = withChartText(applied.plot, chartText), nT = shown!.targets.filter((t) => t.values.length).length, w = ap.figW || autoFigWidth(nT, plotGroups.length, ap), minW = minFigWidth(nT, plotGroups.length, ap); return (
               <div className="stack-sm bench-figure">
+                <PairPicker o={plot} set={setPlot} pairs={plotPairs} />
                 {smallViolin && <Note kind="info">Some groups have fewer than 5 values: a violin then shows the smoothing more than the data. A scatter dot plot or box plot is clearer for small n.</Note>}
                 {ap.brk !== 'off' && !figure.broken && ap.kind !== 'stacked' && <p className="small muted">{ap.brk === 'auto' ? 'No axis break needed: the values are of similar height.' : 'Axis break: set from < to, both below the top of the axis.'}</p>}
                 {figure.broken && <p className="small muted">Axis broken from {figure.broken[0]} to {figure.broken[1]}.</p>}
-                <div style={w ? { width: w, maxWidth: '100%' } : undefined}>
-                  <Plot data={figure.data as never} layout={figure.layout as never} height={ap.figH} tools={false} textButton={false} exportName={`flame_bench_${ap.kind}`} />
+                {/* A small window scrolls the figure sideways instead of squeezing the groups into each other. */}
+                <div className="bench-figure-scroll">
+                  <div style={{ ...(w ? { width: w } : {}), maxWidth: '100%', minWidth: minW || undefined }}>
+                    <Plot data={figure.data as never} layout={figure.layout as never} height={ap.figH} tools={false} textButton={false} exportName={`flame_bench_${ap.kind}`} />
+                  </div>
                 </div>
                 <p className="muted small">{ap.points && ap.kind !== 'stacked' ? 'Points = replicates. ' : ''}{tested.length > 0 && ap.pvals !== 'off'
                   ? `${res.test?.startsWith('one_sample') ? `Stars: each group vs ${res.hypothetical}` : ap.kind === 'stacked' ? `P-values in each segment: vs ${res.control}` : `Brackets: ${res.allPairs ? 'all pairs of groups' : `each group vs ${res.control}`}`}${ap.pvals === 'stars' ? `; * p < 0.05, ** < 0.01, *** < 0.001${ap.hideNs ? '' : ', ns = not significant'}` : ''}${tested[0]?.posthoc ? ` (${tested[0].posthoc})` : ''}.` : ''}</p>
@@ -410,6 +450,22 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
                 </tr>
               )))}</tbody>
             </table></div>
+            {tested.some((t) => t.comparisons!.some((c) => c.stat != null)) && (
+              <details className="stack-sm">
+                <summary className="small"><strong>Test details</strong> (group means, SE of the difference, {res.posthoc?.includes('Tukey') || res.posthoc?.includes('Games') ? 'q' : 't'} and degrees of freedom, as in Prism)</summary>
+                <div className="table-scroll"><table className="table compact">
+                  <thead><tr>{tested.length > 1 && <th>Gene / target</th>}<th>Comparison</th><th className="num">Mean 1</th><th className="num">Mean 2</th><th className="num">Mean diff.</th><th className="num">SE of diff.</th>
+                    <th className="num">n1</th><th className="num">n2</th><th className="num">{tested[0].comparisons![0]?.statName ?? 't'}</th><th className="num">DF</th><th className="num">Adjusted p</th><th>Summary</th></tr></thead>
+                  <tbody>{tested.flatMap((t) => t.comparisons!.filter((c) => c.stat != null).map((c) => (
+                    <tr key={`d-${t.target}-${c.a}-${c.b}`}>{tested.length > 1 && <td>{t.target}</td>}<td className="small">{c.a} vs {c.b}</td>
+                      <td className="num">{num(c.m1, 4)}</td><td className="num">{num(c.m2, 4)}</td><td className="num">{num(c.diff, 4)}</td><td className="num">{num(c.se, 4)}</td>
+                      <td className="num">{c.n1}</td><td className="num">{c.n2}</td><td className="num">{num(c.stat, 3)}</td><td className="num">{num(c.df, c.df != null && Number.isInteger(c.df) ? 0 : 2)}</td>
+                      <td className="num">{c.p < 0.0001 ? '<0.0001' : c.p.toFixed(4)}</td><td><strong>{c.p < 0.0001 ? '****' : c.stars}</strong></td></tr>
+                  )))}</tbody>
+                </table></div>
+                <p className="muted small">The comparisons are {res.allPairs ? 'between all pairs of groups' : `each group against ${res.control}`}. Summary: ns p ≥ 0.05, * &lt; 0.05, ** &lt; 0.01, *** &lt; 0.001, **** &lt; 0.0001.</p>
+              </details>
+            )}
             {shown!.targets.filter((t) => t.error).map((t) => <Note key={t.target} kind="warning">{t.target} was not tested: {t.error}</Note>)}
             {shown!.targets.filter((t) => !t.error && t.notes?.length).map((t) => <Note key={t.target} kind="info">{shown!.targets.length > 1 ? `${t.target}: ` : ''}{t.notes!.join(' ')}</Note>)}
             {res.anova2 && (

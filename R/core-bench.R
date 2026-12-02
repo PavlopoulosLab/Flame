@@ -121,6 +121,23 @@ bench_parse <- function(text, fileName = "", layout = "auto", sampleGroups = NUL
   list(layout = layout, data = long, groups = grp, targets = unique(long$target), samples = samples, sampleGroup = sampleGroup)
 }
 
+# Swap what is compared in a grouped table: the rows become the groups and the groups the rows. E.g. NKT1, NKT2 and
+# NKT17 (rows) x WT and KO mice (groups): WT vs KO within each subset becomes NKT1 vs NKT2 vs NKT17 within WT and
+# within KO. Each sample (mouse) keeps its values, so a repeated-measures test pairs the subsets of the same mouse.
+.bench_swap <- function(p) {
+  if (p$layout != "grouped") stop("Swapping the comparison needs a grouped table: genes or readouts in rows, samples in columns.")
+  d <- p$data[p$data$group %in% p$groups, , drop = FALSE]
+  rows <- unique(d$target)
+  if (length(rows) < 2) stop("Swapping the comparison needs at least two rows to compare (e.g. NKT1, NKT2 and NKT17).")
+  if (length(rows) > BENCH_MAX_GROUPS) stop(sprintf("Swapped, the %d rows would be groups: at most %d groups are supported.", length(rows), BENCH_MAX_GROUPS))
+  # pair: the sample's place in its group (mouse 1, 2, ...), the same in every row, so it now pairs the new groups
+  p$data <- data.frame(target = d$group, group = d$target, sample = d$sample, pair = d$pair, value = d$value, stringsAsFactors = FALSE)
+  p$targets <- p$groups
+  p$groups <- rows
+  p$swapped <- TRUE
+  p
+}
+
 # Group of each sample column from the user's list(<group> = c(<samples>)); NA = not used.
 .bench_user_groups <- function(sampleGroups, cols) {
   if (!is.list(sampleGroups) || is.null(names(sampleGroups))) stop("Sample groups must be given as { group name: [samples] }.")
@@ -198,7 +215,8 @@ BENCH_CONTROL_RE <- "^(control|ctrl|ctl|con|vehicle|veh|untreated|untr|unstim|mo
                       algorithm = mvtnorm::GenzBretz(abseps = 1e-6))[1], 0)
   q <- if (m == 1) stats::qt(0.975, df) else mvtnorm::qmvt(0.95, tail = "both.tails", df = as.integer(df), corr = R)$quantile
   data.frame(a = others, b = ctrl, diff = unname(means[others] - means[[ctrl]]), lo = unname(means[others] - means[[ctrl]] - q * se),
-             hi = unname(means[others] - means[[ctrl]] + q * se), p = pmin(pmax(p, 0), 1), stringsAsFactors = FALSE)
+             hi = unname(means[others] - means[[ctrl]] + q * se), p = pmin(pmax(p, 0), 1),
+             m1 = unname(means[others]), m2 = means[[ctrl]], n1 = unname(ns[others]), n2 = ns[[ctrl]], se = unname(se), stat = unname(abs(t)), df = df, statName = "t", stringsAsFactors = FALSE)
 }
 
 # Dunn's test after Kruskal-Wallis (rank sums with tie correction), Bonferroni over the comparisons made.
@@ -217,7 +235,7 @@ BENCH_CONTROL_RE <- "^(control|ctrl|ctl|con|vehicle|veh|untreated|untr|unstim|mo
 #' Analyse a bench table: helper conversion, the default (or chosen) test per target, figure data.
 bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none", refs = NULL, loading = NULL,
                           control = NULL, paired = FALSE, nonparametric = FALSE, allPairs = FALSE, log = FALSE,
-                          sampleGroups = NULL, test = "auto", posthoc = "auto", across = "holm", hypothetical = NULL) {
+                          sampleGroups = NULL, test = "auto", posthoc = "auto", across = "holm", hypothetical = NULL, swap = FALSE) {
   helper <- if (helper %in% BENCH_HELPERS) helper else "none"
   p <- bench_parse(text, fileName, layout, sampleGroups)
   if (isTRUE(p$needsGroups)) {
@@ -228,11 +246,14 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
   }
   if (helper %in% c("qpcr", "western") && p$layout != "grouped")
     stop("The qPCR and western helpers need a grouped table: genes or proteins in the first column, samples across.")
+  swap <- isTRUE(swap)
+  if (swap && helper != "none") stop("Swapping the comparison works on values that are ready (no reference gene or normalising row).")
+  if (swap) p <- .bench_swap(p)
   d <- .bench_transform(p, helper, refs, loading, log)
   dropNote <- attr(d, "note")
   groups <- p$groups
   ctrl <- as.character(control %||% "")[1]
-  if (length(sampleGroups) && !is.na(ctrl)) ctrl <- substr(trimws(ctrl), 1, 60)     # as the group names (.bench_user_groups)
+  if (length(sampleGroups) && !swap && !is.na(ctrl)) ctrl <- substr(trimws(ctrl), 1, 60)     # as the group names (.bench_user_groups)
   if (!ctrl %in% groups) ctrl <- .bench_default_control(groups)
   groups <- c(ctrl, setdiff(groups, ctrl))
   paired <- isTRUE(paired); nonpar <- isTRUE(nonparametric); allPairs <- isTRUE(allPairs)
@@ -354,5 +375,5 @@ bench_analyse <- function(text, fileName = "", layout = "auto", helper = "none",
        sentence = sentence, methods = methods, warnings = as.list(warn),
        rowNames = as.list(p$targets),
        samples = as.list(p$samples), sampleGroups = as.list(ifelse(is.na(p$sampleGroup), "", p$sampleGroup)),
-       customGroups = length(sampleGroups) > 0)
+       customGroups = length(sampleGroups) > 0, swapped = swap)
 }

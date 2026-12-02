@@ -34,7 +34,7 @@ reverse proxy needed to get started.
   targets, UniProt proteins through ChEBI, GWAS Catalog diet and nutrient traits; CTD when it accepts automated
   queries); **Bench Data**: analysis of small lab experiments (qPCR Ct, ELISA, western blot band intensities, viability,
   reporter assays, flow cytometry percentages or any values per group, with an automatic test, Dunnett or Tukey post hoc tests, fold changes with confidence intervals and
-  publication-style figures in colour or black and white, with axis breaks); UpSet set
+  publication-style figures in colour or black and white, with axis breaks; *Swap the comparison* compares the rows within each group, e.g. NKT subsets within wild-type and knockout mice; normality tests laid out as in Prism; all-pairs comparisons with a Prism-style test-details table; choose which comparisons are drawn on the figure); UpSet set
   operations (intersection, union, XOR and more, with selectable bars); and **fetch gene lists** from a disease
   (choose among Open Targets, DisGeNET, OMIM, Orphanet, ClinVar, Jensen DISEASES and GWAS Catalog; merge several
   results), PubMed articles, GEO datasets (RummaGEO) or ClinVar (by gene, condition, rsID or accession); or start

@@ -75,7 +75,11 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
     tukey = stats::ptukey(abs(t) * sqrt(2), k, df, lower.tail = FALSE))
   crit <- switch(method, fisher = stats::qt(0.975, df), bonferroni = stats::qt(1 - 0.025 / m, df),
                  sidak = stats::qt(1 - (1 - 0.95^(1 / m)) / 2, df), tukey = stats::qtukey(0.95, k, df) / sqrt(2), holm_sidak = NA_real_)
-  data.frame(a = a, b = b, diff = diff, lo = unname(diff - crit * se), hi = unname(diff + crit * se), p = unname(p), stringsAsFactors = FALSE)
+  # Prism's details: the SE of the difference and the statistic (Tukey: q = |t|·√2; the others: t).
+  tk <- method == "tukey"
+  data.frame(a = a, b = b, diff = diff, lo = unname(diff - crit * se), hi = unname(diff + crit * se), p = unname(p),
+             m1 = unname(means[a]), m2 = unname(means[b]), n1 = unname(ns[a]), n2 = unname(ns[b]), se = unname(se),
+             stat = unname(if (tk) abs(t) * sqrt(2) else abs(t)), df = df, statName = if (tk) "q" else "t", stringsAsFactors = FALSE)
 }
 
 #' Comparisons with each group's own SD (after Welch / Brown-Forsythe ANOVA): Games-Howell or Dunnett's T3.
@@ -84,7 +88,7 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
     ya <- d$y[d$group == pr[1]]; yb <- d$y[d$group == pr[2]]
     va <- stats::var(ya) / length(ya); vb <- stats::var(yb) / length(yb)
     se <- sqrt(va + vb); df <- (va + vb)^2 / (va^2 / (length(ya) - 1) + vb^2 / (length(yb) - 1))
-    data.frame(a = pr[1], b = pr[2], diff = mean(ya) - mean(yb), se = se, df = df, stringsAsFactors = FALSE)
+    data.frame(a = pr[1], b = pr[2], diff = mean(ya) - mean(yb), se = se, df = df, m1 = mean(ya), m2 = mean(yb), n1 = length(ya), n2 = length(yb), stringsAsFactors = FALSE)
   })
   o <- do.call(rbind, out); t <- o$diff / o$se; m <- nrow(o)
   if (method == "games_howell") {
@@ -92,7 +96,10 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
   } else {                                                    # T3: Studentized maximum modulus, as Sidak on Welch t tests
     o$p <- pmin(1, 1 - (1 - 2 * stats::pt(-abs(t), o$df))^m); crit <- stats::qt(1 - (1 - 0.95^(1 / m)) / 2, o$df)
   }
-  data.frame(a = o$a, b = o$b, diff = o$diff, lo = o$diff - crit * o$se, hi = o$diff + crit * o$se, p = o$p, stringsAsFactors = FALSE)
+  gh <- method == "games_howell"
+  data.frame(a = o$a, b = o$b, diff = o$diff, lo = o$diff - crit * o$se, hi = o$diff + crit * o$se, p = o$p,
+             m1 = o$m1, m2 = o$m2, n1 = o$n1, n2 = o$n2, se = o$se, stat = if (gh) abs(t) * sqrt(2) else abs(t),
+             df = o$df, statName = if (gh) "q" else "t", stringsAsFactors = FALSE)
 }
 
 # Dunn's test after Friedman: mean within-block ranks, Bonferroni over the comparisons made.
@@ -255,7 +262,7 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
 #' Normality (Shapiro-Wilk, n = 3-5000) per group and equal SDs (F test for 2 groups, Brown-Forsythe for more).
 .bench_assumptions <- function(d, groups) {
   norm <- lapply(groups, function(g) { v <- d$y[d$group == g]
-    p <- if (length(v) >= 3 && length(unique(v)) > 1) tryCatch(stats::shapiro.test(v)$p.value, error = function(e) NA_real_) else NA_real_
+    p <- .norm_shapiro(v)$p
     list(group = g, n = length(v), p = p) })
   ok <- vapply(groups, function(g) sum(d$group == g) >= 2, TRUE)
   sd_ <- if (sum(ok) >= 2) tryCatch({
@@ -273,9 +280,9 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
 #   Lilliefors p-value (n >= 5); lognormal vs normal likelihood.
 
 .norm_dagostino <- function(x) {
-  n <- length(x); if (n < 8) return(NA_real_)
+  n <- length(x); if (n < 8) return(list(stat = NA_real_, p = NA_real_))
   m <- mean(x); m2 <- mean((x - m)^2); m3 <- mean((x - m)^3); m4 <- mean((x - m)^4)
-  if (m2 == 0) return(NA_real_)
+  if (m2 == 0) return(list(stat = NA_real_, p = NA_real_))
   g1 <- m3 / m2^1.5; b2 <- m4 / m2^2
   # skewness (D'Agostino 1970)
   Y <- g1 * sqrt((n + 1) * (n + 3) / (6 * (n - 2)))
@@ -289,22 +296,25 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
   A <- 6 + 8 / sb1 * (2 / sb1 + sqrt(1 + 4 / sb1^2))
   t3 <- (1 - 2 / A) / (1 + xk * sqrt(2 / (A - 4)))
   Zk <- ((1 - 2 / (9 * A)) - sign(t3) * abs(t3)^(1 / 3)) / sqrt(2 / (9 * A))
-  stats::pchisq(Zs^2 + Zk^2, 2, lower.tail = FALSE)
+  list(stat = Zs^2 + Zk^2, p = stats::pchisq(Zs^2 + Zk^2, 2, lower.tail = FALSE))
 }
 
 .norm_anderson <- function(x) {
-  n <- length(x); if (n < 8 || stats::sd(x) == 0) return(NA_real_)
+  n <- length(x); if (n < 8 || stats::sd(x) == 0) return(list(stat = NA_real_, p = NA_real_))
   z <- (sort(x) - mean(x)) / stats::sd(x)
   h <- (2 * seq_len(n) - 1) * (stats::pnorm(z, log.p = TRUE) + rev(stats::pnorm(-z, log.p = TRUE)))
   AA <- (1 + 0.75 / n + 2.25 / n^2) * (-n - mean(h))
-  if (AA < 0.2) 1 - exp(-13.436 + 101.14 * AA - 223.73 * AA^2)
+  pv <- if (AA < 0.2) 1 - exp(-13.436 + 101.14 * AA - 223.73 * AA^2)
   else if (AA < 0.34) 1 - exp(-8.318 + 42.796 * AA - 59.938 * AA^2)
   else if (AA < 0.6) exp(0.9177 - 4.279 * AA - 1.38 * AA^2)
   else if (AA < 10) exp(1.2937 - 5.709 * AA + 0.0186 * AA^2) else 3.7e-24
+  list(stat = -n - mean(h), p = pv)                            # A2* as Prism reports it; the p-value uses the small-sample correction
 }
 
 .norm_lilliefors <- function(x) {
-  n <- length(x); if (n < 5 || stats::sd(x) == 0) return(NA_real_)
+  n <- length(x); if (n < 5) return(list(stat = NA_real_, p = NA_real_))
+  # Every value the same: no Gaussian fits (Prism: distance 1, p < 0.0001).
+  if (stats::sd(x) == 0) return(list(stat = 1, p = 0))
   p <- stats::pnorm((sort(x) - mean(x)) / stats::sd(x))
   K <- max(seq_len(n) / n - p, p - (seq_len(n) - 1) / n)
   if (n <= 100) { Kd <- K; nd <- n } else { Kd <- K * (n / 100)^0.49; nd <- 100 }
@@ -316,10 +326,14 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
       else if (KK <= 0.9) -4.901232 + 40.662806 * KK - 97.490286 * KK^2 + 94.029866 * KK^3 - 32.355711 * KK^4
       else if (KK <= 1.31) 6.198765 - 19.558097 * KK + 23.186922 * KK^2 - 12.234627 * KK^3 + 2.423045 * KK^4 else 0
   }
-  min(max(pv, 0), 1)
+  list(stat = K, p = min(max(pv, 0), 1))
 }
 
-.norm_shapiro <- function(x) if (length(x) >= 3 && length(x) <= 5000 && length(unique(x)) > 1) tryCatch(stats::shapiro.test(x)$p.value, error = function(e) NA_real_) else NA_real_
+.norm_shapiro <- function(x) {
+  if (length(x) >= 3 && length(x) <= 5000 && length(unique(x)) > 1)
+    tryCatch({ s <- stats::shapiro.test(x); list(stat = unname(s$statistic), p = s$p.value) }, error = function(e) list(stat = NA_real_, p = NA_real_))
+  else list(stat = NA_real_, p = NA_real_)
+}
 
 # Probability that the values come from a lognormal rather than a normal distribution (likelihood ratio).
 .prob_lognormal <- function(x) {
@@ -335,20 +349,31 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
 #' helper, refs, loading: as in bench_analyse, so that the values checked are the ones analysed (qPCR -ΔCt,
 #' western log2 ratios to the loading row), which are on a log2 scale already.
 bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups = NULL, log = FALSE, matched = FALSE,
-                            helper = "none", refs = NULL, loading = NULL) {
+                            helper = "none", refs = NULL, loading = NULL, swap = FALSE) {
   helper <- as.character(helper %||% "none")[1]
   if (!helper %in% c("qpcr", "western")) helper <- "none"
   p <- bench_parse(text, fileName, layout, sampleGroups)
   if (isTRUE(p$needsGroups)) stop("Put the samples into groups first.")
   if (helper != "none" && p$layout != "grouped")
     stop("The qPCR and western helpers need a grouped table: genes or proteins in the first column, samples across.")
+  if (isTRUE(swap)) {
+    if (helper != "none") stop("Swapping the comparison works on values that are ready (no reference gene or normalising row).")
+    p <- .bench_swap(p)
+  }
   d <- p$data; groups <- p$groups; k <- length(groups)
   if (helper != "none") {
     d <- .bench_transform(p, helper, refs, loading); d$value <- d$y; log <- TRUE
     if (!nrow(d)) stop("No values are left to test after the normalisation.")
   } else if (isTRUE(log)) { if (any(d$value <= 0)) stop("A log scale needs positive values."); d$value <- log2(d$value) }
-  one <- function(x) list(n = length(x), shapiro = .norm_shapiro(x), dagostino = .norm_dagostino(x), anderson = .norm_anderson(x),
-                          ks = .norm_lilliefors(x), lognormal = if (isTRUE(log)) NA_real_ else .prob_lognormal(x))
+  # Each test: its statistic, p-value and what happened ("ok", "small": too few values, "invalid": no variation), as Prism's table.
+  one <- function(x) {
+    n <- length(x); flat <- n > 0 && length(unique(x)) == 1
+    tt <- function(r, minN) { st <- if (n < minN) "small" else if (flat && !is.finite(r$stat)) "invalid" else "ok"
+      list(stat = if (is.finite(r$stat)) signif(r$stat, 6) else NA_real_, p = if (is.finite(r$p)) r$p else NA_real_, status = st) }
+    t <- list(anderson = tt(.norm_anderson(x), 8), dagostino = tt(.norm_dagostino(x), 8), shapiro = tt(.norm_shapiro(x), 3), ks = tt(.norm_lilliefors(x), 5))
+    list(n = n, shapiro = t$shapiro$p, dagostino = t$dagostino$p, anderson = t$anderson$p, ks = t$ks$p, tests = t,
+         lognormal = if (isTRUE(log)) NA_real_ else .prob_lognormal(x))
+  }
   # the test Prism suggests reading: D'Agostino-Pearson from n = 8, Shapiro-Wilk below
   primary <- function(r) if (is.finite(r$dagostino)) r$dagostino else r$shapiro
   rows <- lapply(unique(d$target), function(tg) {
@@ -357,7 +382,8 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
       qq <- if (length(x) >= 3) { o <- sort(x); list(theoretical = signif(stats::qnorm(stats::ppoints(length(o))), 4), sample = signif(o, 6)) } else NULL
       r$qq <- qq; r })
     dt$y <- dt$value
-    list(target = tg, groups = gr, equalSD = .bench_assumptions(dt, groups)$equalSD)
+    flatRow <- any(vapply(gr, function(g) g$n >= 2 && identical(g$tests$shapiro$status, "invalid"), TRUE))   # SD 0 in a group: equal SDs cannot be tested
+    list(target = tg, groups = gr, equalSD = if (flatRow) NULL else .bench_assumptions(dt, groups)$equalSD)
   })
   flat <- unlist(lapply(rows, function(r) lapply(r$groups, function(g) g$passed)))
   tested <- flat[!is.na(flat)]
@@ -384,18 +410,25 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
   parametric <- allNormal || logSuggest
   test <- if (k == 2) { if (!parametric) (if (matched) "wilcoxon" else "mann_whitney") else if (matched) (if (logSuggest) "t_ratio" else "t_paired") else if (sdOK) "t_unpaired" else "t_welch" }
           else { if (!parametric) (if (matched) "friedman" else "kruskal") else if (matched) "rm_anova" else if (sdOK) "anova" else "welch_anova" }
+  # A group with the same value in every replicate (a control set to 100 or 1): its SD is 0, so equal SDs cannot be
+  # tested (Prism: "Bartlett's test cannot be computed") and Welch ANOVA cannot weigh it. As Prism, the equal-SD
+  # check is left out and the ordinary test is suggested; the groups that vary decide parametric or not.
+  flatGroups <- unique(unlist(lapply(rows, function(r) vapply(Filter(function(g) g$n >= 2 && identical(g$tests$shapiro$status, "invalid"), r$groups), function(g) g$group, ""))))
+  flatCtl <- length(flatGroups) > 0 && length(flatGroups) < k
+  if (flatCtl && parametric && !matched && test %in% c("t_welch", "welch_anova")) test <- if (k == 2) "t_unpaired" else "anova"
   ratioLog <- logSuggest && test == "t_ratio"
   if (ratioLog) logSuggest <- FALSE                    # the ratio paired t test logs the values itself
-  if (allNormal) why <- c(why, "Every group passed the normality test (p ≥ 0.05), so a parametric test fits.")
+if (allNormal) why <- c(why, "Every group passed the normality test (p ≥ 0.05), so a parametric test fits.")
   else if (ratioLog) why <- c(why, "Some groups failed the normality test, but the values look lognormal and pass on a log scale. The ratio paired t test compares the log ratios with a parametric test.")
   else if (logSuggest) why <- c(why, "Some groups failed the normality test, but the values look lognormal and pass on a log scale: test them on a log2 scale with a parametric test.")
   else if (length(tested)) why <- c(why, "At least one group failed the normality test (p < 0.05): a non-parametric test does not assume Gaussian data.")
-  if (parametric && !matched && test %in% c("t_unpaired", "anova")) why <- c(why, "The SDs look similar (equal-SD test p ≥ 0.05).")
+  if (flatCtl && parametric && !matched) why <- c(why, sprintf("%s: every value is the same (e.g. a control set to 100), so the SDs cannot be compared (as in Prism) and the ordinary test is used.", paste(flatGroups, collapse = ", ")))
+  else if (parametric && !matched && test %in% c("t_unpaired", "anova")) why <- c(why, "The SDs look similar (equal-SD test p ≥ 0.05).")
   if (parametric && !matched && test %in% c("t_welch", "welch_anova")) why <- c(why, "The SDs differ (equal-SD test p < 0.05): Welch's version does not assume equal SDs.")
   if (matched) why <- c(why, "The samples are matched (the same experiment or donor in every group), so a paired / repeated-measures test is used.")
   warn <- character(0)
   if (minN < 8) warn <- c(warn, sprintf("With %d value%s per group, D'Agostino–Pearson and Anderson–Darling need at least 8, and normality tests in general have little power: a pass does not prove the data are Gaussian. With so few values, decide from what is known about this kind of data (e.g. qPCR ΔCt and log fold changes are usually close to Gaussian).", minN, if (minN == 1) "" else "s"))
   list(groups = as.list(groups), rows = rows, log = isTRUE(log),
-       recommendation = list(test = test, log = logSuggest, label = c(BENCH_TESTS$two, BENCH_TESTS$many)[[test]], why = as.list(why)),
+       recommendation = list(test = test, log = logSuggest, label = c(BENCH_TESTS$two, BENCH_TESTS$many, BENCH_TESTS$value)[[test]], why = as.list(why)),
        warnings = as.list(warn))
 }

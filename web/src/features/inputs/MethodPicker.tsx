@@ -6,9 +6,9 @@ export type InputKind = 'upload' | 'snps' | 'textmining' | 'volcano' | 'reductio
 export const METHODS: { kind: InputKind; title: string; text: string; needsLists?: number }[] = [
   { kind: 'upload', title: 'Paste or upload IDs', text: 'Gene or protein identifiers, one per line or separated by commas.' },
   { kind: 'volcano', title: 'From a volcano plot', text: 'Upload differential expression results and select the genes you care about.' },
-  { kind: 'reduction', title: 'From a 2D plot', text: 'Upload UMAP, t-SNE or PCA coordinates and lasso a cluster.' },
-  { kind: 'expression', title: 'From expression data', text: 'Upload a genes × samples matrix: pick co-expressed clusters, lasso a gene map, or compare two groups of samples.' },
   { kind: 'bench', title: 'Bench Data', text: 'Small lab experiments (qPCR, ELISA, western, viability, reporter, flow cytometry): group the samples, test, plot (bars, dots, box, violin), save the genes.' },
+  { kind: 'expression', title: 'From expression data', text: 'Upload a genes × samples matrix: pick co-expressed clusters, lasso a gene map, or compare two groups of samples.' },
+  { kind: 'reduction', title: 'From a 2D plot', text: 'Upload UMAP, t-SNE or PCA coordinates and lasso a cluster.' },
   { kind: 'textmining', title: 'From text', text: 'Find gene and protein names in an abstract or any free text, or annotate a whole PDF (genes, chemicals, diseases, tissues…).' },
   { kind: 'mirna', title: 'From microRNAs', text: 'Paste microRNAs (e.g. hsa-miR-21-5p) and get the genes they are predicted to target (miRDB).' },
   { kind: 'snps', title: 'From SNPs', text: 'Map dbSNP rsIDs (human) to the genes they affect.' },
