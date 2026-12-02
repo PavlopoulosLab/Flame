@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Update Flame on the server: pull the latest code, rebuild the image and restart the container.
-# Run it from anywhere:  ./deploy.sh        (to log out afterwards:  ./deploy.sh && logout)
+# Run it from anywhere:  ./deploy_flame.sh        (to log out afterwards:  ./deploy_flame.sh && logout)
 set -euo pipefail
 
 cd "$(dirname "$0")"                     # the folder with docker-compose.yml and .env
