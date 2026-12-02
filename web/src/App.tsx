@@ -6,6 +6,8 @@ import { ExportImageHost } from './components/ExportImage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ErrorNote, Spinner } from './components/ui'
 import HomePage from './pages/Home'
+import { reusableWorkspace } from './lib/startWorkspace'
+import type { WorkspaceSummary } from './api/types'
 
 const WorkspacePage = lazy(() => import('./pages/Workspace'))
 const ResultsPage = lazy(() => import('./pages/Results'))
@@ -56,9 +58,16 @@ function StartWorkspace() {
       return
     }
     setError(null)
-    api<{ id: string }>('/workspace', { method: 'POST', workspace: null })
-      .then(({ id }) => navigate(`/w/${id}${params.get('example') ? `?example=${params.get('example')}` : ''}`, { replace: true }))
-      .catch(setError)
+    let stale = false
+    const example = params.get('example')
+    const open = (id: string) => { if (!stale) navigate(`/w/${id}${example ? `?example=${encodeURIComponent(example)}` : ''}`, { replace: true }) }
+    // Reuse this session's workspace while it is still empty, so trying the examples one after another does not
+    // create a workspace each time (new workspaces count toward the server's hourly limit).
+    reusableWorkspace(last, (id) => api<WorkspaceSummary>('/workspace', { workspace: id }), isWorkspaceId)
+      .then((reuse) => reuse ?? api<{ id: string }>('/workspace', { method: 'POST', workspace: null }).then(({ id }) => id))
+      .then(open)
+      .catch((e) => { if (!stale) setError(e) })
+    return () => { stale = true }
   }, [navigate, params, attempt])
   if (error) {
     return (

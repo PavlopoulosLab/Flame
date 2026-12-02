@@ -8,7 +8,7 @@
 #   1. the names are resolved in batches of 50 (GET /interactions, limit 1:
 #      its `resolved` list gives the mature names each input matched;
 #      a name without an arm, miR-21, matches -5p and -3p);
-#   2. the interactions of each mature name are read in pages of 250, many at
+#   2. the interactions of each mature name are read in pages of 1000, many at
 #      a time, and kept on disk (FLAME_CACHE_DIR/mirevidence, 30 days).
 #
 # The API needs a token, kept on the server only: FLAME_MIREVIDENCE_TOKEN
@@ -24,7 +24,7 @@ MIREVIDENCE_URL <- function() sub("/+$", "", Sys.getenv("FLAME_MIREVIDENCE_URL",
 .mirevidence_token <- function() Sys.getenv("FLAME_MIREVIDENCE_TOKEN", "")
 mirevidence_available <- function() nzchar(.mirevidence_token())
 
-MIREVIDENCE_PAGE <- 250L           # rows per request (the API allows 1000, but a page fails whole when one of its rows does)
+MIREVIDENCE_PAGE <- 1000L          # rows per request (the API's largest page; a page that fails is split, see mirevidence_interactions)
 MIREVIDENCE_MAX_OFFSET <- 100000L  # the API's deepest offset: at most ~100,000 targets per mature miRNA
 MIREVIDENCE_PARALLEL <- 6L         # requests in flight at once
 MIREVIDENCE_CACHE_DAYS <- 30
@@ -194,9 +194,9 @@ mirevidence_resolve <- function(names, group) {
 }
 
 #' Every interaction of these mature miRNA names in a species group (from the cache when fresh).
-#' Read in pages of MIREVIDENCE_PAGE. A few rows make the API fail with HTTP 500, and so the whole page
-#' they are in: a failing page is split in halves and asked again, down to single rows; rows that still
-#' fail are left out and counted (attribute "skipped" of each table).
+#' Read in pages of MIREVIDENCE_PAGE. Should a row make the API fail with HTTP 500 (as some did until
+#' December 2026), so does the whole page it is in: a failing page is split in halves and asked again,
+#' down to single rows; rows that still fail are left out and counted (attribute "skipped" of each table).
 mirevidence_interactions <- function(mature, group, deadline = Sys.time() + MIREVIDENCE_BUDGET) {
   mature <- unique(mature)
   have <- lapply(stats::setNames(mature, mature), function(m) .mirevidence_cache_get(group, m))

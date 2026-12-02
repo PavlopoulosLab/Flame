@@ -11,7 +11,7 @@
   if (length(lists) == 0) api_abort(400, "No gene lists were given.")
   if (FLAME_LIMITS$maxLists > 0 && length(lists) > FLAME_LIMITS$maxLists) api_abort(400, sprintf("At most %d lists can be imported.", FLAME_LIMITS$maxLists))
   # The same per-address limit as POST /workspace. One transaction: a list that fails leaves no workspace behind.
-  check_workspace_quota(req, Sys.getenv("FLAME_WORKSPACE_LIMIT", "30"))
+  check_workspace_quota(req, Sys.getenv("FLAME_WORKSPACE_LIMIT", "200"))
   DBI::dbWithTransaction(db(), {
     ws <- create_workspace()
     created <- lapply(seq_along(lists), function(i) {

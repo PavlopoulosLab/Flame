@@ -155,7 +155,7 @@ For front-end development with hot reload, run `Rscript api/run.R` and `npm --pr
 | `FLAME_MAX_LISTS` | `10` | Lists per workspace (0 = unlimited) |
 | `FLAME_PUBLIC_URL` | – | Public base URL (used in links and emails) |
 | `FLAME_SMTP_URL`, `FLAME_SMTP_FROM` | – | Optional "results ready" emails |
-| `FLAME_WORKSPACE_LIMIT` | `30` | New workspaces per hour per client address (0 = no limit). It also caps notification email address changes per hour from one address |
+| `FLAME_WORKSPACE_LIMIT` | `200` | New workspaces per hour per client address (0 = no limit). It also caps notification email address changes per hour from one address (30 when it is not set) |
 | `FLAME_MAX_VARIANT_ANALYSES` | `30` | Variant analyses kept per workspace |
 | `FLAME_MAX_ANALYSES` | `50` | Background analyses (regulators, drugs, modules, robustness, metabolites) kept per workspace |
 | `FLAME_RATE_LIMIT` | `600` | API requests per minute per client address (0 = no limit, e.g. for local testing) |

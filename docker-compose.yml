@@ -27,7 +27,7 @@ services:
       FLAME_MAX_ACTIVE_JOBS: "${FLAME_MAX_ACTIVE_JOBS:-20}"
       FLAME_RETENTION_DAYS: "${FLAME_RETENTION_DAYS:-30}"
       FLAME_MAX_LISTS: "${FLAME_MAX_LISTS:-10}"
-      FLAME_WORKSPACE_LIMIT: "${FLAME_WORKSPACE_LIMIT:-30}"
+      FLAME_WORKSPACE_LIMIT: "${FLAME_WORKSPACE_LIMIT:-200}"
       FLAME_RATE_LIMIT: "${FLAME_RATE_LIMIT:-600}"
       # Behind a reverse proxy set this to 1: the container never sees a loopback address, so
       # without it every user shares the proxy's address, one rate limit and one limit on new

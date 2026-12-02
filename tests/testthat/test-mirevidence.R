@@ -62,12 +62,12 @@ test_that("targets: both arms of an arm-less name, every page read, evidence lev
   expect_equal(r$genes[[1]]$gene, "PTEN")                  # most microRNAs first, then the best evidence
   expect_false("CONTRA" %in% vapply(r$genes, `[[`, "", "gene"))
   expect_equal(unlist(r$selected), "PTEN")
-  # the 2,500 rows of hsa-miR-21-5p came in pages of 250; the page with the failing row (offsets 1500-1749)
+  # the 2,500 rows of hsa-miR-21-5p came in pages of 1000; the page with the failing row (offsets 1000-1999)
   # was split in halves down to that row
   q21 <- Filter(function(q) identical(q$mirna, "hsa-miR-21-5p") && !(q$limit == "1" && q$offset == "0"), log$calls)   # not the row-count probe
   pages <- vapply(q21, function(q) paste(q$offset, q$limit), "")
-  expect_true(all(paste(seq(0, 2250, 250), 250) %in% pages))
-  expect_true(all(c("1500 125", "1625 125", "1625 63", "1688 62", "1698 2", "1699 1") %in% pages))
+  expect_true(all(c("0 1000", "1000 1000", "2000 500") %in% pages))
+  expect_true(all(c("1000 500", "1500 500", "1500 250", "1500 125", "1625 125", "1625 63", "1688 62", "1698 2", "1699 1") %in% pages))
   expect_setequal(grep(" 1$", pages, value = TRUE), c("1698 1", "1699 1"))   # single rows asked only next to the failing one
 
   .with_fake(s <- mirna_targets("miR-21\nhsa-miR-155-5p", 9606, 1, source = "mirevidence", evidence = "strong"))

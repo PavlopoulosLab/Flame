@@ -7,9 +7,9 @@
 #* @serializer flamejson
 function(req, res) {
   api_handle(res, {
-    # New workspaces per hour per client address (FLAME_WORKSPACE_LIMIT, default 30; 0 = no limit).
+    # New workspaces per hour per client address (FLAME_WORKSPACE_LIMIT, default 200; 0 = no limit).
     # Same address as the rate limit (X-Forwarded-For only from a trusted proxy).
-    check_workspace_quota(req, Sys.getenv("FLAME_WORKSPACE_LIMIT", "30"))
+    check_workspace_quota(req, Sys.getenv("FLAME_WORKSPACE_LIMIT", "200"))
     res$status <- 201
     list(id = create_workspace(), retentionDays = FLAME_LIMITS$retentionDays)
   })

@@ -143,17 +143,18 @@ count_this_hour <- function(req, kind = "") {
   n
 }
 
-# New workspaces per hour per client address (`limit` from FLAME_WORKSPACE_LIMIT, default 30; 0 = no limit).
+# New workspaces per hour per client address (`limit` from FLAME_WORKSPACE_LIMIT, default 200; 0 = no limit).
+# 200 an hour stops scripts, yet lets a class behind one university address try the examples.
 # Every route that creates a workspace calls it (POST /workspace and the legacy entry points).
 check_workspace_quota <- function(req, limit) {
-  limit <- suppressWarnings(as.numeric(limit)[1]); if (length(limit) == 0 || is.na(limit)) limit <- 30
+  limit <- suppressWarnings(as.numeric(limit)[1]); if (length(limit) == 0 || is.na(limit)) limit <- 200
   if (limit > 0 && count_this_hour(req) > limit)
     api_abort(429, "Too many new workspaces from this address in the last hour. Please reuse your workspace link or try again later.")
   invisible(TRUE)
 }
 
-# Notification address changes per hour per client address. The limit is the workspace one, so every
-# workspace a network may create can get its address (shared networks and proxies stay usable).
+# Notification address changes per hour per client address: FLAME_WORKSPACE_LIMIT when it is set, so every
+# workspace a network may create can get its address; 30 when it is not (each address is a possible email).
 check_email_quota <- function(req) {
   limit <- suppressWarnings(as.numeric(Sys.getenv("FLAME_WORKSPACE_LIMIT", "30"))[1]); if (is.na(limit)) limit <- 30
   if (limit > 0 && count_this_hour(req, "email ") > limit)
