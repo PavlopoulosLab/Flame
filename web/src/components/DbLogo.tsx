@@ -11,6 +11,8 @@ import { asset } from '../api/client'
 interface DbInfo { name: string; src?: string; mark?: boolean; bg?: string }
 
 const DB = (f: string) => `/logos/db/${f}`
+/** ClinVar, GEO and NCBI Gene carry the NCBI header logo (white), shown on the NCBI header colour. */
+const NCBI_BLUE = '#20558a'
 export const DB_LOGOS: Record<string, DbInfo> = {
   string: { name: 'STRING', src: '/logos/string.svg', mark: true },
   omnipath: { name: 'OmniPath', src: DB('omnipath.png') },   // its lettering is too small to read at tile size
@@ -22,12 +24,12 @@ export const DB_LOGOS: Record<string, DbInfo> = {
   disgenet: { name: 'DisGeNET', src: DB('disgenet.png'), mark: true },
   omim: { name: 'OMIM' },
   orphanet: { name: 'Orphanet' },
-  clinvar: { name: 'ClinVar', src: '/logos/related/ncbi.png' },
+  clinvar: { name: 'ClinVar', src: DB('ncbi.png'), bg: NCBI_BLUE },
   jensen: { name: 'Jensen DISEASES' },
   gwas: { name: 'GWAS Catalog', src: DB('gwascatalog.png') },
   pubmed: { name: 'PubMed', src: DB('pubmed.png'), mark: true },
-  ncbigene: { name: 'NCBI Gene', src: '/logos/related/ncbi.png' },
-  geo: { name: 'GEO', src: '/logos/related/ncbi.png' },
+  ncbigene: { name: 'NCBI Gene', src: DB('ncbi.png'), bg: NCBI_BLUE },
+  geo: { name: 'GEO', src: DB('ncbi.png'), bg: NCBI_BLUE },
   rummageo: { name: 'RummaGEO', src: DB('rummageo.png') },
   tarbase: { name: 'TarBase', src: DB('tarbase.png'), mark: true },
   mirtarbase: { name: 'miRTarBase' },

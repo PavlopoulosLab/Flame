@@ -191,7 +191,6 @@ h1 { letter-spacing: -0.01em; }
 .progress-steps li { border-radius: var(--radius-md); }
 .sel-item.has-gene { background: var(--select-bg); box-shadow: inset 3px 0 0 var(--accent-color); }
 .gene-bar > i { background: var(--accent-color); }
-.related-badge { background: var(--muted-color); border-radius: var(--radius-md); }
 .gc-mini { border-radius: var(--radius-sm); }
 .jobs-window { border-radius: var(--radius-lg); }
 .toast { border-radius: var(--radius-md); }

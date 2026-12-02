@@ -15,18 +15,11 @@ remain the property of their owners and were downloaded from the tools' own webs
 
 PANTHER is shown as a text badge.
 
-## related/
-
-Small icons of related resources shown on the About page, taken from each site's own favicon or
-touch icon (converted to PNG, at most 96 px): Arena3D, Bioconductor, CellMarker, NCBI (ClinVar, dbSNP,
-GEO, PubMed), DisGeNET, Gene Ontology, Enrichr (GeneSigDB library), gnomAD, GWAS Catalog, KEGG,
-Ma'ayan Lab (ChEA3, KEA3, LINCS), NORMA, Open Targets, PanglaoDB, Rummagene, RummaGEO and
-WikiPathways. Resources whose sites refuse automated requests, or offer no icon, are shown as text badges.
-
 ## db/
 
 Logos of the databases Flame queries, shown next to their names in the input cards (interactors,
-pathways, diseases, PubMed, GEO, ClinVar, microRNAs, nutrition, TCGA) and on the analysis tiles.
+pathways, diseases, PubMed, GEO, ClinVar, microRNAs, nutrition, TCGA), on the analysis tiles and on
+the About page cards.
 They identify the resources and remain the property of their owners. Each was taken from the
 resource's own website (header logo, or favicon / touch icon where there is no logo), trimmed and
 resized to at most 64 px high. Downloaded on 2 December 2026 unless noted.
@@ -53,8 +46,20 @@ resized to at most 64 px high. Downloaded on 2 December 2026 unless noted.
 | x2k.png | X2K Web | https://maayanlab.cloud/X2K/static/logo.png |
 | msigdb.png | MSigDB | https://www.gsea-msigdb.org/gsea/images/MSigDB-logo1.gif |
 | cbioportal.png | cBioPortal | https://www.cbioportal.org/images/cbioportal_logo.png |
+| kegg.png | KEGG | https://www.kegg.jp/Fig/kegg128.gif (the logo in the KEGG home page header) |
+| wikipathways.png | WikiPathways | https://www.wikipathways.org/assets/img/wikipathways-logo-horizontal.svg (rendered to PNG) |
+| panglaodb.png | PanglaoDB | https://panglaodb.se/img/logo.png (white logo, shown on a dark chip) |
+| cellmarker.png | CellMarker 3.0 | https://bio-bigdata.hrbmu.edu.cn/CellMarker/logo.png |
+| rummagene.png | Rummagene | https://rummagene.com/images/rummagene_logo.jpg |
+| progeny.png | PROGENy | https://saezlab.github.io/progeny/reference/figures/tool_logo.png |
+| ncbi.png | NCBI (ClinVar, dbSNP, GEO, NCBI Gene) | https://cdn.ncbi.nlm.nih.gov/coreutils/nwds/img/logos/AgencyLogo.svg (the NIH NLM / NCBI header logo on the NCBI pages; white, rendered to PNG and shown on the NCBI header blue #20558a) |
+| norma.png | NORMA | NORMA's own logo.svg (https://normaviz.org/, rendered to PNG) |
 
-STRING and Reactome use the tool logos above (string.svg, reactome.png); ClinVar, GEO and NCBI Gene
-use the NCBI icon in related/ncbi.png. OMIM (refuses automated requests), Orphanet and CTD (both
-behind a human check), Jensen DISEASES (no logo or icon on its site) and miRTarBase (its address no
-longer serves the miRTarBase site) are shown as text badges.
+STRING and Reactome use the tool logos above (string.svg, reactome.png); GeneSigDB (served through
+Enrichr) uses enrichr.png, and Arena3D uses Flame's copy of its logo (web/public/arena-logo.png).
+The GEO and ClinVar pages answer automated requests with a human check, so they show the NCBI header
+logo (ncbi.png) that heads those pages. OMIM (refuses automated requests), Orphanet and CTD (both
+behind a human check), Jensen DISEASES (no logo or icon on its site), miRTarBase (its address no
+longer serves the miRTarBase site) and gnomAD (its browser shows no logo, only a favicon) are shown
+by name. PANTHER, Ensembl VEP, EXTRACT, MyGene.info and REVIGO are named without a logo on the
+About page.

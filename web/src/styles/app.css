@@ -749,14 +749,14 @@ body { background: var(--app-bg); }
 .related { display: flex; flex-direction: column; gap: var(--spacing-md); }
 .related h3 { margin: 0 0 6px; font-size: 0.95rem; color: var(--muted-color); text-transform: uppercase; letter-spacing: 0.04em; }
 .related-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
-.related-card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--card-border); border-radius: var(--radius-md);
+.related-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border: 1px solid var(--card-border); border-radius: var(--radius-md);
   background: var(--surface-color); color: var(--default-color); text-decoration: none; }
 .related-card:hover { border-color: var(--brand-violet, #8b5cf6); box-shadow: 0 4px 14px rgba(139, 92, 246, 0.12); }
-.related-card img { flex: none; width: auto; max-width: 76px; height: 32px; object-fit: contain; border-radius: 6px; background: #fff; padding: 2px; }
+/* The full logo of each resource on its own line, kept at its aspect ratio (wide wordmarks stay legible). */
+.related-card img { flex: none; display: block; box-sizing: border-box; width: auto; max-width: 100%; height: 34px; object-fit: contain; object-position: left center;
+  border-radius: 6px; background: #fff; padding: 3px 5px; }
 .related-card > span:last-child { display: flex; flex-direction: column; line-height: 1.3; }
 .related-card strong { color: var(--heading-color); }
-.related-badge { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; font-size: 0.75rem; font-weight: 700;
-  color: #fff; background: linear-gradient(135deg, #8b5cf6, #f97316); }
 .string-link { display: inline-flex; align-items: center; gap: 6px; }
 .legend-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .legend-toggle .chip { display: inline-flex; align-items: center; gap: 5px; }
