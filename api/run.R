@@ -55,10 +55,11 @@ dist <- file.path(FLAME_ROOT, "web", "dist")
 # 'unsafe-eval': Plotly's WebGL plots (scattergl, used above 5,000 points) compile
 # their draw code with Function() via regl; drop it once the CSP-safe
 # plotly.js-strict-dist-min bundle replaces plotly.js-dist-min.
+# frame-src: the Home page's promotional video, loaded from YouTube's privacy-enhanced domain only after a click.
 CSP <- paste(
   "default-src 'self'", "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self'",
-  "worker-src 'self'", "frame-ancestors 'none'", "base-uri 'self'",
+  "worker-src 'self'", "frame-src https://www.youtube-nocookie.com", "frame-ancestors 'none'", "base-uri 'self'",
   "form-action 'self'", "object-src 'none'", sep = "; ")
 
 if (dir.exists(dist)) {

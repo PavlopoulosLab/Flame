@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { API_BASE } from '../api/client'
 import { useConfig } from '../api/hooks'
@@ -123,6 +123,37 @@ function HeroArt() {
   )
 }
 
+/** The promotional video on YouTube. */
+export const PROMO_VIDEO_ID = 'fRxZ5bxrmhE'
+
+/** Click-to-play video: until the visitor presses play, the page shows our own poster and loads nothing from
+ *  YouTube (no request, no cookie). Pressing play loads YouTube's privacy-enhanced player, which then starts. */
+export function PromoVideo() {
+  const [playing, setPlaying] = useState(false)
+  const title = 'Flame 3.0 in two and a half minutes'
+  return (
+    <div className="hm-video">
+      {playing ? (
+        <iframe
+          src={`https://www.youtube-nocookie.com/embed/${PROMO_VIDEO_ID}?autoplay=1&rel=0&playsinline=1`}
+          title={title}
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allowFullScreen
+          referrerPolicy="strict-origin-when-cross-origin"
+        />
+      ) : (
+        <button type="button" className="hm-video-poster" onClick={() => setPlaying(true)} aria-label={`Play the video: ${title}`}>
+          <img src="/promo/flame3-video-poster.jpg" alt="" width={1280} height={720} loading="lazy" />
+          <span className="hm-video-play" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="30" height="30"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>
+          </span>
+          <span className="hm-video-len" aria-hidden="true">2:33</span>
+        </button>
+      )}
+    </div>
+  )
+}
+
 export default function HomePage() {
   const { data: config } = useConfig()
   const [params] = useSearchParams()
@@ -189,6 +220,16 @@ export default function HomePage() {
           <div key={label}><dt>{n}</dt><dd>{label}</dd></div>
         ))}
       </dl>
+
+      <section className="hm-section hm-video-section" aria-labelledby="hm-video-title">
+        <h2 id="hm-video-title">See Flame in action</h2>
+        <p className="hm-sub">A two-and-a-half-minute tour, from your data to the figures.</p>
+        <PromoVideo />
+        <p className="hm-video-note muted small">
+          The video plays from YouTube in its privacy-enhanced mode. Nothing is loaded from YouTube until you press play.{' '}
+          <a href={`https://www.youtube.com/watch?v=${PROMO_VIDEO_ID}`} target="_blank" rel="noopener noreferrer">Watch on YouTube</a>
+        </p>
+      </section>
 
       <section className="hm-section">
         <h2>From gene lists to biological insights</h2>

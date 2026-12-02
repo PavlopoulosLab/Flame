@@ -188,3 +188,21 @@
   .hm-flame-ring, .hm-ember, .hm-fire-aura { display: none; }
   .hm-btn, .hm-card, .hm-example { transition: none; }
 }
+
+/* ---- Promotional video (click to play; nothing loads from YouTube before that) ---- */
+.hm-video { position: relative; max-width: 880px; margin: 0 auto; aspect-ratio: 16 / 9; border-radius: 18px; overflow: hidden;
+  background: #0c1021; border: 1px solid var(--hm-card-border); box-shadow: var(--hm-card-shadow), 0 24px 60px -30px rgba(76, 29, 149, 0.55); }
+.hm-video iframe, .hm-video-poster, .hm-video-poster img { display: block; width: 100%; height: 100%; border: 0; }
+.hm-video-poster { position: relative; padding: 0; margin: 0; background: none; cursor: pointer; }
+.hm-video-poster img { object-fit: cover; }
+.hm-video-play { position: absolute; left: 50%; top: 81%; display: grid; place-items: center; width: 76px; height: 76px; margin: -38px 0 0 -38px;
+  border-radius: 50%; color: #fff; background: linear-gradient(135deg, #7c3aed, #db2777 55%, #f97316);
+  box-shadow: 0 12px 34px -8px rgba(192, 38, 211, 0.75); transition: transform 160ms ease, box-shadow 160ms ease; }
+.hm-video-play svg { margin-left: 4px; }
+.hm-video-poster:hover .hm-video-play { transform: scale(1.07); box-shadow: 0 16px 40px -8px rgba(192, 38, 211, 0.9); }
+.hm-video-poster:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--hm-orange); }
+.hm-video-len { position: absolute; right: 12px; bottom: 12px; padding: 3px 9px; border-radius: 6px; font-size: 0.8rem; font-weight: 600;
+  color: #fff; background: rgba(0, 0, 0, 0.62); }
+.hm-video-note { max-width: 880px; margin: 12px auto 0; text-align: center; }
+@media (max-width: 600px) { .hm-video { border-radius: 12px; } .hm-video-play { width: 46px; height: 46px; margin: -23px 0 0 -23px; } .hm-video-play svg { width: 22px; height: 22px; } }
+@media (prefers-reduced-motion: reduce) { .hm-video-play { transition: none; } }

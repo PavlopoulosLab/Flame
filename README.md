@@ -243,7 +243,8 @@ cached layers unless `install_packages.R` changes.
 
 Run the server behind an HTTPS reverse proxy (nginx, Caddy, …) on port 443 and forward to `FLAME_PORT`.
 The server sets security headers and a strict Content-Security-Policy; the web app loads no third-party
-scripts, fonts or cookies.
+scripts, fonts or cookies. The only exception is the promotional video on the Home page, which loads YouTube's
+privacy-enhanced player (`youtube-nocookie.com`, allowed by `frame-src`) only after the visitor presses play.
 
 - Request bodies larger than the biggest allowed upload (session file or expression table, ~25 MB by
   default), and bodies without a `Content-Length` (chunked), are refused before they are read. Set the

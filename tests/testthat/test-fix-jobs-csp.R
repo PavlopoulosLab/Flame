@@ -42,3 +42,13 @@ test_that("the production CSP lets Plotly WebGL (regl) compile its draw code (H2
   expect_match(csp, "frame-ancestors 'none'", fixed = TRUE)
   expect_false(grepl("unsafe-inline", script))
 })
+
+test_that("the CSP allows frames only from YouTube's privacy-enhanced domain (Home page video)", {
+  exprs <- parse(api_file("run.R"))
+  def <- Filter(function(e) is.call(e) && identical(e[[1]], as.name("<-")) && identical(e[[2]], as.name("CSP")), as.list(exprs))
+  csp <- eval(def[[1]][[3]], baseenv())
+  frame <- grep("^frame-src ", strsplit(csp, ";\\s*")[[1]], value = TRUE)
+  expect_identical(frame, "frame-src https://www.youtube-nocookie.com")
+  expect_false(grepl("www.youtube.com", csp, fixed = TRUE))
+  expect_match(csp, "frame-ancestors 'none'", fixed = TRUE)
+})
