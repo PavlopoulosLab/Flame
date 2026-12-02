@@ -23,6 +23,8 @@ export interface PlotOpts {
   jitter: number
   pvals: 'off' | 'stars' | 'exact'
   hideNs: boolean
+  /** Comparisons the user switched off, as "A vs B" (the p-value of a pair is not drawn). */
+  hiddenPairs: string[]
   style: 'color' | 'bw'
   yTitle: string
   xTitle: string
@@ -55,9 +57,12 @@ export type LegendPos = 'bottom' | 'top' | 'right' | 'inside-tr' | 'inside-tl' |
 export const LEGEND_POS: [LegendPos, string][] = [['bottom', 'Below'], ['top', 'Above'], ['right', 'Right'],
   ['inside-tr', 'Inside, top right'], ['inside-tl', 'Inside, top left'], ['off', 'Hidden']]
 export type TextStyleKey = 'title' | 'yTitle' | 'xTitle' | 'legend' | 'tick' | 'yTick'
+/** Whether a comparison's p-value is drawn: not 'ns' when those are hidden, and not a pair switched off. */
+export const pairShown = (o: Pick<PlotOpts, 'hideNs' | 'hiddenPairs'>, c: { a: string; b: string; stars: string }) =>
+  (!o.hideNs || c.stars !== 'ns') && !(o.hiddenPairs ?? []).includes(`${c.a} vs ${c.b}`)
 export const DEFAULT_PLOT: PlotOpts = {
   kind: 'bar', errBar: 'sd', cap: 6, width: 0.8, points: true, shape: 'circle', shapePerGroup: false, hollow: false, pointSize: 8, jitter: 0.5,
-  pvals: 'stars', hideNs: false, style: 'color', yTitle: '', xTitle: '', yMin: '', yMax: '', logY: false, font: 13,
+  pvals: 'stars', hideNs: false, hiddenPairs: [], style: 'color', yTitle: '', xTitle: '', yMin: '', yMax: '', logY: false, font: 13,
   brk: 'off', brkFrom: '', brkTo: '', figW: 0, figH: 420, title: '',
   family: '', titleSize: 0, titleBold: true, titleItalic: false, yTitleSize: 0, yTitleBold: false, yTitleItalic: false, xTitleSize: 0, xTitleBold: false, xTitleItalic: false,
   legendPos: 'bottom', legendSize: 0, legendBold: false, legendItalic: false,
@@ -90,6 +95,25 @@ export function autoFigWidth(nTargets: number, nGroups: number, o: PlotOpts): nu
   // 95 px per group at the default bar width (80%), less for narrower bars: the plot shrinks with them.
   const perGroup = 95 * (o.width + 0.2)
   return Math.round(Math.max(220, (nGroups - 1 + 1.6) * perGroup + 100 + o.font * 2, titleW))
+}
+
+/** Where the groups of a target sit: the slot of one group (`step`, in x-axis units) and its bar / box / violin width.
+ *  The gap between neighbouring groups stays 20% of a unit whatever the width, so narrower bars sit closer together. */
+export function groupStep(k: number, width: number) {
+  const unit = Math.min(0.85 / k, 0.3, 0.95 / (k * (width + 0.2)))
+  const barW = unit * width, gap = unit * 0.2
+  return { barW, gap, step: barW + gap }
+}
+
+/** The narrowest the figure may get (px) so neighbouring groups stay at least a fixed distance apart on screen
+ *  (wide enough for their points), instead of overlapping in a small window. 0 = no limit (stacked bars). */
+export function minFigWidth(nTargets: number, nGroups: number, o: PlotOpts): number {
+  if (o.kind === 'stacked' || nTargets < 1 || nGroups < 1) return 0
+  const { step } = groupStep(nGroups, o.width)
+  const minStepPx = Math.max(34, o.pointSize * 2.6)
+  // The x axis spans the groups with 0.8 of a step either side (one target), or one unit per target plus 0.2.
+  const span = nTargets === 1 ? ((nGroups - 1) + 1.6) * step : nTargets + 0.2
+  return Math.round(minStepPx * span / step + 100 + o.font * 2)
 }
 
 /** What the figure needs from a bench result. */
@@ -151,7 +175,7 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
       type: 'bar', name: t.target, x: groups, y: groups.map((g) => t.summary.find((s) => s.group === g)?.mean ?? null), width: o.width * 0.8,
       marker: { color: bw ? BW_FILLS[i % BW_FILLS.length] : colorOf(t.target, i), line: { color: bw ? ink : '#ffffff', width: 1 } },
       hovertemplate: `${t.target}: %{y:.3g}<extra>%{x}</extra>`,
-      text: o.pvals === 'off' ? undefined : groups.map((g) => { const c = t.comparisons?.find((x) => x.a === g && x.b === res.control); return c && (c.stars !== 'ns' || !o.hideNs) ? (o.pvals === 'exact' ? fmtP(c.p) : c.stars) : '' }),
+      text: o.pvals === 'off' ? undefined : groups.map((g) => { const c = t.comparisons?.find((x) => x.a === g && x.b === res.control); return c && pairShown(o, c) ? (o.pvals === 'exact' ? fmtP(c.p) : c.stars) : '' }),
       textposition: 'inside', insidetextanchor: 'middle',
       textfont: { color: bw ? (DARK.has(BW_FILLS[i % BW_FILLS.length]) ? '#ffffff' : ink) : '#ffffff', size: o.font - 1 },
     }))
@@ -169,8 +193,7 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
   const k = groups.length
   // The gap between neighbouring bars stays the same whatever their width (20% of a unit, as at the default
   // width of 80%): narrower bars sit closer together instead of drifting apart.
-  const unit = Math.min(0.85 / k, 0.3, 0.95 / (k * (o.width + 0.2)))
-  const barW = unit * o.width, gap = unit * 0.2, step = barW + gap
+  const { barW, step } = groupStep(k, o.width)
   const one = ts.length === 1
   const pos = (ti: number, gi: number) => ti + (gi - (k - 1) / 2) * step
   const stat = (t: FigTarget, g: string) => t.summary.find((x) => x.group === g)
@@ -190,13 +213,25 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
   }
   const vals = (t: FigTarget, g: string) => t.values.filter((v) => v.group === g).map((v) => v.value)
   const showsBars = o.kind === 'bar' || o.kind === 'dots'
-  const top = (t: FigTarget, g: string) => Math.max(showsBars ? mean(t, g) + errs(t, g)[0] : -Infinity, ...(o.points || !showsBars ? vals(t, g) : [-Infinity]))
+  // Violin bandwidth: Silverman's rule, but at least 4% of the data's span, so small groups (n = 3) or identical
+  // values still give a rounded shape instead of a flat line.
+  const dataSpan0 = (() => {
+    const all = ts.flatMap((t) => t.values.map((v) => v.value)).filter(Number.isFinite)
+    return (Math.max(...all, 0) - Math.min(0, ...all)) || 1
+  })()
+  const violinBw = (v: number[]) => {
+    const n = v.length, m = v.reduce((a, b) => a + b, 0) / n
+    const sd = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1)) : 0
+    return Math.max(1.06 * sd * n ** -0.2, dataSpan0 * 0.04)
+  }
+  // A violin ('soft' span) reaches two bandwidths past its highest value: brackets go above that (the axis bottom stays as it was).
+  const reach = (t: FigTarget, g: string) => { const v = vals(t, g); return o.kind === 'violin' && v.length ? 2 * violinBw(v) : 0 }
+  const top = (t: FigTarget, g: string) => Math.max(showsBars ? mean(t, g) + errs(t, g)[0] : -Infinity, ...(o.points || !showsBars ? vals(t, g) : [-Infinity])) + reach(t, g)
   const bottom = (t: FigTarget, g: string) => Math.min(showsBars ? mean(t, g) - errs(t, g)[1] : Infinity, ...(o.points || !showsBars ? vals(t, g) : [Infinity]))
   // Brackets, labels and the range are placed in axis units: log10 of the value on a log axis (as Plotly wants).
   const T = (y: number) => (o.logY ? Math.log10(Math.max(y, 1e-12)) : y)
   const rawTops = ts.flatMap((t) => groups.map((g) => top(t, g))).filter(Number.isFinite)
   const rawBottoms = ts.flatMap((t) => groups.map((g) => bottom(t, g))).filter(Number.isFinite)
-  const dataSpan = (Math.max(...rawTops, 0) - Math.min(0, ...rawBottoms)) || 1
   let ymax = Math.max(...rawTops.map(T), res.logScale ? T(1) : o.logY ? -Infinity : 0)
   // Log axis: a bottom at or below 0 (mean − SD, or a zero value) cannot be shown; the group's lowest positive point
   // or mean is used instead, and Plotly clips the error bar at the axis.
@@ -218,11 +253,11 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
     const step = (ymax - ymin || 1) * 0.075
     ts.forEach((t, ti) => {
       // One-sample tests (each group vs a value): the label alone, above the group.
-      for (const c of (t.comparisons ?? []).filter((c) => c.b === 'value' && groups.includes(c.a) && (!o.hideNs || c.stars !== 'ns'))) {
+      for (const c of (t.comparisons ?? []).filter((c) => c.b === 'value' && groups.includes(c.a) && pairShown(o, c))) {
         const gi = groups.indexOf(c.a)
         brackets.push({ ti, x0: pos(ti, gi), x1: pos(ti, gi), y: T(top(t, c.a)) + step * 0.3, label: o.pvals === 'exact' ? fmtP(c.p) : c.stars, single: true })
       }
-      const cs = (t.comparisons ?? []).filter((c) => groups.includes(c.a) && groups.includes(c.b) && (!o.hideNs || c.stars !== 'ns'))
+      const cs = (t.comparisons ?? []).filter((c) => groups.includes(c.a) && groups.includes(c.b) && pairShown(o, c))
         .map((c) => ({ c, gi: [groups.indexOf(c.a), groups.indexOf(c.b)].sort((a, b) => a - b) }))
         .sort((a, b) => (a.gi[1] - a.gi[0]) - (b.gi[1] - b.gi[0]) || a.gi[0] - b.gi[0])
       const levels: number[] = []                                      // highest bracket so far over each group
@@ -256,8 +291,14 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
         marker: bw ? { color: fill(gi), line: { color: ink, width: 1.2 } } : { color: fill(gi), opacity: o.points ? 0.35 : 0.8, line },
         hovertemplate: `${g}: %{y:.3g}<extra></extra>` })
     } else if (o.kind === 'dots') {
-      out.push({ type: 'scatter', mode: 'markers', name: g, showlegend: ai === 0 && !one, legendgroup: g, yaxis: ax, x: xs, y: ts.map((t) => mean(t, g)),
-        marker: { symbol: 'line-ew', size: Math.max(12, w * 260), line: { color: bw ? ink : fill(gi), width: 2.5 } },
+      // The mean as a line in x-axis units (as wide as a bar), so it narrows with the plot instead of
+      // keeping a fixed pixel width and running into the next group in a small window.
+      const mx = ts.flatMap((_, ti) => [xs[ti] - w / 2, xs[ti] + w / 2, null])
+      const my = ts.flatMap((t) => [mean(t, g), mean(t, g), null])
+      out.push({ type: 'scatter', mode: 'lines', name: g, showlegend: ai === 0 && !one, legendgroup: g, yaxis: ax, x: mx, y: my,
+        line: { color: bw ? ink : fill(gi), width: 2.5 }, hoverinfo: 'skip' })
+      out.push({ type: 'scatter', mode: 'markers', name: `${g} (mean)`, showlegend: false, legendgroup: g, yaxis: ax, x: xs, y: ts.map((t) => mean(t, g)),
+        marker: { size: 10, opacity: 0 },
         error_y: { type: 'data', symmetric: false, array: ts.map((t) => errs(t, g)[0]), arrayminus: ts.map((t) => errs(t, g)[1]), visible: true, color: bw ? ink : fill(gi), thickness: 1.5, width: o.cap },
         hovertemplate: `${g} mean: %{y:.3g}<extra></extra>` })
     } else if (o.kind === 'box') {
@@ -271,9 +312,7 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
       ts.forEach((t, ti) => {
         const v = vals(t, g)
         if (!v.length) return
-        const n = v.length, m = v.reduce((a, b) => a + b, 0) / n
-        const sd = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1)) : 0
-        const bwd = Math.max(1.06 * sd * n ** -0.2, dataSpan * 0.04)
+        const bwd = violinBw(v)
         out.push({ type: 'violin', name: g, showlegend: ai === 0 && !one && ti === 0, legendgroup: g, yaxis: ax, x: v.map(() => pos(ti, gi)), y: v,
           width: w, hoverinfo: 'y', line: { color: bw ? ink : fill(gi), width: 1.3 }, fillcolor: bw ? fill(gi) : fill(gi) + '40',
           bandwidth: bwd, spanmode: 'soft', scalemode: 'width', points: false, meanline: { visible: false },

@@ -255,12 +255,12 @@ test_that("normality tests equal the reference implementations", {
   set.seed(7)
   for (x in list(rnorm(12), rexp(20), rnorm(50), runif(30), rlnorm(9))) {
     k2 <- moments::agostino.test(x)$statistic[["z"]]^2 + moments::anscombe.test(x)$statistic[["z"]]^2
-    expect_equal(flame:::.norm_dagostino(x), pchisq(k2, 2, lower.tail = FALSE), tolerance = 1e-10)
-    expect_equal(flame:::.norm_anderson(x), nortest::ad.test(x)$p.value, tolerance = 1e-10)
-    expect_equal(flame:::.norm_lilliefors(x), nortest::lillie.test(x)$p.value, tolerance = 1e-10)
-    expect_equal(flame:::.norm_shapiro(x), shapiro.test(x)$p.value)
+    expect_equal(flame:::.norm_dagostino(x)$p, pchisq(k2, 2, lower.tail = FALSE), tolerance = 1e-10)
+    expect_equal(flame:::.norm_anderson(x)$p, nortest::ad.test(x)$p.value, tolerance = 1e-10)
+    expect_equal(flame:::.norm_lilliefors(x)$p, nortest::lillie.test(x)$p.value, tolerance = 1e-10)
+    expect_equal(flame:::.norm_shapiro(x)$p, shapiro.test(x)$p.value)
   }
-  expect_true(is.na(flame:::.norm_dagostino(rnorm(7))))                            # needs n >= 8, as in Prism
+  expect_true(is.na(flame:::.norm_dagostino(rnorm(7))$p))                            # needs n >= 8, as in Prism
 })
 
 test_that("the normality step recommends a test", {

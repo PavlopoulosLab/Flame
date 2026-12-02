@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoFigWidth, benchFigure, DEFAULT_PLOT, type FigInput, type PlotOpts } from './benchPlot'
+import { autoFigWidth, benchFigure, DEFAULT_PLOT, groupStep, minFigWidth, pairShown, type FigInput, type PlotOpts } from './benchPlot'
 
 // Two targets, three groups of three replicates; FKBP5 up in Dex, IL6 down.
 const vals = (target: string, g: string, xs: number[]) => xs.map((value, i) => ({ group: g, sample: `${g} ${i + 1}`, value, target }))
@@ -29,7 +29,7 @@ describe('bench figures', () => {
     expect(types({ kind: 'bar' })).toEqual(expect.arrayContaining(['bar', 'scatter']))
     expect(types({ kind: 'box' })).toContain('box')
     expect(types({ kind: 'violin' })).toContain('violin')
-    expect(types({ kind: 'dots', points: false })).toEqual(['scatter', 'scatter', 'scatter'])        // mean ± error per group
+    expect(types({ kind: 'dots', points: false })).toEqual(Array(6).fill('scatter'))               // per group: mean line + error bars
     const st = fig({ kind: 'stacked' })
     expect(st.data).toHaveLength(2)                                                                  // one segment per target
     expect((st.layout as unknown as { barmode: string }).barmode).toBe('stack')
@@ -152,6 +152,25 @@ describe('bench figures', () => {
     expect((fig({ kind: 'stacked', tickAngle: 90 }).layout as unknown as { xaxis: A }).xaxis.tickangle).toBe(-90)
   })
 
+  it('scatter dot plot: the mean line is as wide as a bar in axis units, not a fixed pixel size', () => {
+    const d = fig({ kind: 'dots', points: false }).data as { mode: string; x: (number | null)[] }[]
+    const line = d.find((t) => t.mode === 'lines')!
+    const { barW } = groupStep(3, DEFAULT_PLOT.width)
+    expect((line.x[1] as number) - (line.x[0] as number)).toBeCloseTo(barW)
+    expect(line.x[2]).toBeNull()                                                                 // one segment per target
+  })
+
+  it('a small window cannot squeeze the groups together: the figure has a minimum width', () => {
+    const min = (nT: number, nG: number, o: Partial<PlotOpts> = {}) => minFigWidth(nT, nG, { ...DEFAULT_PLOT, ...o })
+    expect(min(3, 2)).toBeGreaterThan(min(1, 2))                                                 // more targets, wider
+    expect(min(3, 4)).toBeGreaterThan(min(3, 2))                                                 // more groups, wider
+    expect(min(3, 2, { pointSize: 18 })).toBeGreaterThan(min(3, 2))                              // big points need more room
+    expect(min(3, 2, { kind: 'stacked' })).toBe(0)
+    // the slot of one group stays at least 34 px: plot width (minus margins) / axis span × step
+    const o = DEFAULT_PLOT, { step } = groupStep(2, o.width)
+    expect((min(3, 2) - 100 - o.font * 2) / 3.2 * step).toBeGreaterThanOrEqual(33.5)
+  })
+
   it('one gene shown on its own gets a figure sized to its groups, not the whole window', () => {
     expect(autoFigWidth(1, 2, DEFAULT_PLOT)).toBe(373)
     expect(autoFigWidth(1, 3, { ...DEFAULT_PLOT, width: 0.3 })!).toBeLessThan(autoFigWidth(1, 3, DEFAULT_PLOT)! * 0.75)   // narrower bars, smaller figure
@@ -172,5 +191,15 @@ describe('bench figures', () => {
   it('one target: each group is labelled under its bar', () => {
     const one = benchFigure({ ...res, targets: [res.targets[0]] }, DEFAULT_PLOT, () => '#000000', 'Value')
     expect((one.layout as unknown as Record<string, any>).xaxis.ticktext).toEqual(['Control', 'Dex', 'RU486'])
+  })
+})
+
+describe('pairShown', () => {
+  const c = { a: 'A', b: 'B', stars: '*' }
+  it('hides a pair switched off, and ns when asked', () => {
+    expect(pairShown({ ...DEFAULT_PLOT }, c)).toBe(true)
+    expect(pairShown({ ...DEFAULT_PLOT, hiddenPairs: ['A vs B'] }, c)).toBe(false)
+    expect(pairShown({ ...DEFAULT_PLOT, hiddenPairs: ['A vs C'] }, c)).toBe(true)
+    expect(pairShown({ ...DEFAULT_PLOT, hideNs: true }, { ...c, stars: 'ns' })).toBe(false)
   })
 })
