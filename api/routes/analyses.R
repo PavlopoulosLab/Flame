@@ -19,7 +19,7 @@
 }
 
 #* Start an analysis. Body: { type, listId?, ... }
-#* type: tf | kinase (regulators of a list)
+#* type: tf | kinase (regulators of a list; kinase takes method = kea3 (default) | x2k)
 #* @post /
 #* @serializer flamejson
 function(req, res) {
@@ -34,8 +34,15 @@ function(req, res) {
       tf = , kinase = {
         g <- .analysis_genes(ws, b)
         if (!identical(as.integer(g$taxid), 9606L)) api_abort(400, "Regulator analysis uses human gene symbols; convert or map orthologs to human first.")
-        label <- paste(if (type == "tf") "Transcription factors" else "Kinases", "of", g$name)
-        submit_task(ws, type, "upstream_regulators", list(genes = g$ids, kind = type), label, b$listId)
+        # Kinases: KEA3 (default) or X2K (kinases upstream of the transcription factors of the list)
+        method <- if (type == "kinase") tolower(as.character(b$method %||% "kea3"))[1] else "chea3"
+        if (type == "kinase" && !method %in% c("kea3", "x2k")) api_abort(400, "method must be kea3 or x2k.")
+        if (method == "x2k") {
+          submit_task(ws, type, "x2k_kinases", list(genes = g$ids), paste("Kinases (X2K) of", g$name), b$listId, list(method = "x2k"))
+        } else {
+          label <- paste(if (type == "tf") "Transcription factors" else "Kinases", "of", g$name)
+          submit_task(ws, type, "upstream_regulators", list(genes = g$ids, kind = type), label, b$listId)
+        }
       },
       drugs = {
         up <- if (nzchar(as.character(b$upListId %||% ""))) .analysis_genes(ws, list(listId = b$upListId)) else NULL

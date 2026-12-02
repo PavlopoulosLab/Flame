@@ -29,6 +29,7 @@ export const CITATION_GROUPS: { title: string; items: Citation[] }[] = [
   { title: 'Regulators, drugs, cell types and activity', items: [
     { key: 'chea3', resource: 'ChEA3', ref: 'Keenan AB et al. (2019) ChEA3: transcription factor enrichment analysis by orthogonal omics integration. Nucleic Acids Res 47:W212–W224', doi: '10.1093/nar/gkz446' },
     { key: 'kea3', resource: 'KEA3', ref: 'Kuleshov MV et al. (2021) KEA3: improved kinase enrichment analysis via data integration. Nucleic Acids Res 49:W304–W316', doi: '10.1093/nar/gkab359' },
+    { key: 'x2k', resource: 'X2K', ref: 'Clarke DJB et al. (2018) eXpression2Kinases (X2K) Web: linking expression signatures to upstream cell signaling networks. Nucleic Acids Res 46:W171–W179', doi: '10.1093/nar/gky458' },
     { key: 'lincs', resource: 'LINCS L1000', ref: 'Subramanian A et al. (2017) A next generation Connectivity Map: L1000 platform and the first 1,000,000 profiles. Cell 171:1437–1452', doi: '10.1016/j.cell.2017.10.049' },
     { key: 'panglaodb', resource: 'PanglaoDB', ref: 'Franzén O et al. (2019) PanglaoDB: a web server for exploration of mouse and human single-cell RNA sequencing data. Database 2019:baz046', doi: '10.1093/database/baz046' },
     { key: 'cellmarker', resource: 'CellMarker', ref: 'Hu C et al. (2023) CellMarker 2.0: an updated database of manually curated cell markers in human/mouse and web tools based on scRNA-seq data. Nucleic Acids Res 51:D870–D876', doi: '10.1093/nar/gkac947' },

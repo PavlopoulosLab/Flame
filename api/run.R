@@ -2,7 +2,7 @@
 #   Rscript api/run.R                     dev: http://127.0.0.1:8000
 # Environment:
 #   FLAME_PORT, FLAME_HOST, FLAME_DB (SQLite path), FLAME_WORKERS,
-#   FLAME_RETENTION_DAYS (default 30), FLAME_MAX_LISTS (default 10),
+#   FLAME_RETENTION_DAYS (default 30), FLAME_MAX_LISTS (default 30),
 #   FLAME_MAX_VARIANT_ANALYSES (default 30), FLAME_MAX_ANALYSES (default 50),
 #   FLAME_PUBLIC_URL, FLAME_SMTP_URL / FLAME_SMTP_FROM (optional email notice)
 # Production: run behind an HTTPS reverse proxy on port 443.

@@ -11,8 +11,8 @@ import { categorical, PaletteScope, usePaletteKey, usePaletteMode } from '../../
 import { SaveDerived } from '../utilities/QuickActions'
 import { saveXlsx, sheetsByCategory } from '../../lib/xlsx'
 import {
-  startTask, TASK_INFO, useTask, useTasks, type DrugResult, type DrugRow, type ModulesResult, type RegulatorResult,
-  type RobustnessResult, type TaskType,
+  KINASE_METHODS, startTask, TASK_INFO, taskTool, useTask, useTasks, type DrugResult, type DrugRow, type KinaseMethod, type ModulesResult,
+  type RegulatorResult, type RobustnessResult, type TaskType,
 } from './tasks'
 import { usePlainSelection } from '../../lib/imageExport'
 const NO_IDS: string[] = []
@@ -74,7 +74,7 @@ export function AnalysesPanel({ lists, onPpi, onAddList, open, setOpen, onExampl
               <header className="run-card-head"><h3 className="run-title"><ConceptIcon name={TASK_INFO[t.type]?.icon ?? 'run'} size={20} /> {t.label}</h3>
                 <button className="icon-btn" aria-label={`Remove ${t.label}`} title="Remove this analysis"
                   onClick={() => api(`/analyses/${t.id}`, { method: 'DELETE' }).then(() => tasks.refetch())}>×</button></header>
-              <p className="muted small">{TASK_INFO[t.type]?.title} · {TASK_INFO[t.type]?.tool} · {new Date(t.started * 1000).toLocaleTimeString()}</p>
+              <p className="muted small">{TASK_INFO[t.type]?.title} · {taskTool(t)} · {new Date(t.started * 1000).toLocaleTimeString()}</p>
               <div className="run-card-foot">
                 {t.status === 'running' && <ProgressBar progress={t.progress} status="running" />}
                 {t.status === 'error' && <span className="text-danger small">{t.error}</span>}
@@ -113,6 +113,7 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
   const [up, setUp] = useState(guessUp ?? lists[0]?.id ?? '')
   const [down, setDown] = useState(guessDown ?? '')
   const [kind, setKind] = useState<'chemical' | 'crispr'>('chemical')
+  const [method, setMethod] = useState<KinaseMethod>('kea3')
   const [score, setScore] = useState('700')
   const [sources, setSources] = useState<string[]>(ROBUST_DEFAULT)
   const [text, setText] = useState('')
@@ -133,6 +134,7 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
     if (type === 'drugs') Object.assign(body, { upListId: up, downListId: down, kind })
     else if (type === 'metabolites') Object.assign(body, { text, name, organismTaxId: organism })
     else Object.assign(body, { listId })
+    if (type === 'kinase') body.method = method
     if (type === 'modules') body.score = Number(score)
     if (type === 'robustness') body.sources = sources
     startTask(body).then((r) => onStarted(r.id)).catch(setErr).finally(() => setBusy(false))
@@ -140,7 +142,7 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
   const ready = type === 'drugs' ? !!(up || down) && up !== down : type === 'metabolites' ? text.trim().split(/\n/).filter(Boolean).length >= 3 : !!listId
   return (
     <Modal title={info.title} subtitle={info.text} onClose={onClose} size="lg" palette={false}
-      footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!ready || busy || !!warn} onClick={go}>{busy ? 'Starting…' : `Run ${info.tool}`}</button></>}>
+      footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!ready || busy || !!warn} onClick={go}>{busy ? 'Starting…' : `Run ${type === 'kinase' ? KINASE_METHODS[method] : info.tool}`}</button></>}>
       <div className="stack">
         {type === 'drugs' ? (
           <>
@@ -184,7 +186,15 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
             ))}</div>
           </Field>
         )}
-        {(type === 'tf' || type === 'kinase') && <p className="muted small">{type === 'tf' ? 'ChEA3 combines ChIP-seq targets (ENCODE, ReMap, literature), co-expression (GTEx, ARCHS4) and TF–gene co-occurrence; the integrated mean rank orders the factors.' : 'KEA3 combines kinase–substrate databases, protein interactions and co-expression; the integrated mean rank orders the kinases.'} Lists with 20–500 genes work best.</p>}
+        {type === 'kinase' && (
+          <Field label="Method">
+            <Segmented label="Kinase method" value={method} onChange={setMethod}
+              options={[{ value: 'kea3', label: 'KEA3: substrates in my list' }, { value: 'x2k', label: 'X2K: upstream of its transcription factors' }]} />
+          </Field>
+        )}
+        {(type === 'tf' || type === 'kinase') && <p className="muted small">{type === 'tf' ? 'ChEA3 combines ChIP-seq targets (ENCODE, ReMap, literature), co-expression (GTEx, ARCHS4) and TF–gene co-occurrence; the integrated mean rank orders the factors.'
+          : method === 'x2k' ? 'X2K (eXpression2Kinases) finds the transcription factors whose targets are enriched in your list (ChEA), connects them through protein interactions (Genes2Networks), and ranks the kinases whose substrates are enriched in that network (KEA). It suits expression signatures, such as the up-regulated genes of an experiment, where kinases rarely change at the RNA level.'
+          : 'KEA3 combines kinase–substrate databases, protein interactions and co-expression; the integrated mean rank orders the kinases whose substrates and partners are in your list.'} Lists with 20–500 genes work best.</p>}
         {warn && <Note kind="warning">{warn}</Note>}
         <ErrorNote error={err} />
       </div>
@@ -204,7 +214,7 @@ export function TaskResultModal({ id, lists, onClose }: { id: string; lists: Ana
   const info = st ? TASK_INFO[st.type] : null
   const taxid = (st?.type === 'modules' || st?.type === 'robustness') ? lists.find((l) => l.id === summary?.listId)?.organismTaxId : 9606
   return (
-    <Modal title={info?.title ?? 'Analysis'} subtitle={info ? `${info.tool} · ${info.text}` : undefined} size="xl" onClose={onClose} palette={st?.status === 'complete'}>
+    <Modal title={info?.title ?? 'Analysis'} subtitle={info ? `${(st?.result as { tool?: string } | null | undefined)?.tool ?? info.tool} · ${info.text}` : undefined} size="xl" onClose={onClose} palette={st?.status === 'complete'}>
       {q.error ? <ErrorNote error={q.error} /> : !st || st.status === 'running' ? (
         <div className="stack"><ProgressBar progress={st?.progress} status="running" /><p className="muted small">You can close this window; the analysis keeps running and appears under “Your analyses”.</p></div>
       ) : st.status === 'error' ? (
@@ -230,51 +240,112 @@ function RegulatorsView({ r, onDone }: { r: RegulatorResult; onDone: () => void 
   const top = r.regulators.slice(0, limit)
   const genes = [...new Set(r.regulators.filter((x) => sel.includes(x.name)).flatMap((x) => x.overlap))]
   const what = r.kind === 'tf' ? 'transcription factor' : 'kinase'
+  const Name = r.kind === 'tf' ? 'Transcription factor' : 'Kinase'
+  // X2K ranks by P-value, and its overlap is the kinase's substrates in the network, not genes of the list.
+  const x2k = r.method === 'x2k'
+  const scoreLabel = r.scoreLabel ?? 'Mean rank'
+  const overlapLabel = r.overlapLabel ?? 'genes of your list'
+  const showScore = (v: number) => (x2k ? formatP(v) : String(v))
   const rows = r.regulators.map((x) => ({ rank: x.rank, name: x.name, score: x.score, libraries: x.libraries.map((l) => `${l.library}:${l.rank}`).join('; '), genes: x.overlap.join(', ') }))
-  const cols = ['rank', 'name', 'score', 'libraries', 'genes'].map((k) => ({ key: k, label: k }))
+  const cols = ['rank', 'name', 'score', ...(x2k ? [] : ['libraries']), 'genes'].map((k) => ({ key: k, label: k === 'score' ? (x2k ? 'pvalue' : 'score') : k === 'genes' && x2k ? 'substrates' : k }))
+  const sheets = [{ name: r.kind === 'tf' ? 'Transcription factors' : 'Kinases', rows: r.regulators.map((x) => ({
+    Rank: x.rank, [Name]: x.name, [scoreLabel]: x.score, [x2k ? 'Substrates in the network' : 'Genes of your list']: x.overlap.length,
+    [x2k ? 'Substrates' : 'Genes']: x.overlap.join(', '), ...(x2k ? {} : { 'Evidence libraries': x.libraries.map((l) => `${l.library} (${l.rank})`).join('; ') }) })) }]
+  if (x2k && r.tfs?.length) sheets.push({ name: 'Transcription factors (ChEA)', rows: r.tfs.map((t) => ({ Rank: t.rank, 'Transcription factor': t.name, Library: t.source, 'P-value': t.pvalue, 'Targets in your list': t.targets.length, Targets: t.targets.join(', ') })) as never })
+  if (x2k && r.network?.edges.length) sheets.push({ name: 'Network', rows: r.network.edges.map((e) => ({ From: e.from, To: e.to })) as never })
   return (
     <div className="stack">
       <p className="small">{r.note} {plural(r.queried, 'gene')} queried.</p>
       <div className="toolbar">
         <label>Show <select className="input input-sm" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[15, 25, 40, 60].map((n) => <option key={n} value={n}>top {n}</option>)}</select></label>
-        <span className="muted small">Drag a box over bars (or click) to select {what}s; their target genes from your list appear below.</span>
+        <span className="muted small">Drag a box over bars (or click) to select {what}s; their {x2k ? 'substrates in the network' : 'target genes from your list'} appear below.</span>
         <span className="toolbar-spacer" />
         <CopyButton label="Copy names" text={top.map((x) => x.name).join('\n')} />
-        <button className="btn btn-ghost btn-sm" onClick={() => saveXlsx([{ name: r.kind === 'tf' ? 'Transcription factors' : 'Kinases', rows: r.regulators.map((x) => ({
-          Rank: x.rank, [r.kind === 'tf' ? 'Transcription factor' : 'Kinase']: x.name, 'Mean rank': x.score, 'Genes of your list': x.overlap.length,
-          Genes: x.overlap.join(', '), 'Evidence libraries': x.libraries.map((l) => `${l.library} (${l.rank})`).join('; ') })) }], `flame_${r.tool.toLowerCase()}.xlsx`)}>Excel</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => saveXlsx(sheets, `flame_${r.tool.toLowerCase()}.xlsx`)}>Excel</button>
         <button className="btn btn-ghost btn-sm" onClick={() => saveText(toCsv(rows, cols), `flame_${r.tool.toLowerCase()}.csv`, 'text/csv')}>CSV</button>
       </div>
-      <Plot colorKey="flame_analysis_top" height={Math.max(300, top.length * 20 + 80)} onSelect={(ids, add) => setSel((c) => (add ? [...new Set([...c, ...ids])] : ids))} data={[{
+      <Plot colorKey="flame_analysis_top" height={Math.max(300, top.length * 20 + 80)} onSelect={(ids, add) => setSel((c) => (add ? [...new Set([...c, ...ids])] : ids))} data={[x2k ? {
+        type: 'bar', orientation: 'h', y: top.map((x) => x.name), x: top.map((x) => -Math.log10(Math.max(x.score, 1e-300))), customdata: top.map((x) => x.name),
+        hovertext: top.map((x) => `${x.name}<br>P = ${formatP(x.score)} · ${x.overlap.length} substrates in the network`),
+        marker: { color: top.map((x) => (selV.includes(x.name) ? '#e11d48' : x.overlap.length)), colorscale: 'Viridis', showscale: !selV.length, colorbar: { title: { text: 'substrates' } } },
+        text: top.map((x) => `#${x.rank}`), textposition: 'outside',
+        hovertemplate: '%{hovertext}<extra></extra>',
+      } as never : {
         type: 'bar', orientation: 'h', y: top.map((x) => x.name), x: top.map((x) => x.overlap.length), customdata: top.map((x) => x.name),
         // The score comes from the data: a selected bar's marker colour is a hex code, not its mean rank.
         hovertext: top.map((x) => `${x.name}<br>${x.overlap.length} genes of your list · mean rank ${x.score}`),
         marker: { color: top.map((x) => (selV.includes(x.name) ? '#e11d48' : x.score)), colorscale: 'Viridis', reversescale: true, showscale: !selV.length, colorbar: { title: { text: 'mean rank' } } },
         text: top.map((x) => `#${x.rank}`), textposition: 'outside',
         hovertemplate: '%{hovertext}<extra></extra>',
-      } as never]} layout={{ yaxis: { autorange: 'reversed', automargin: true }, xaxis: { title: { text: 'genes of your list with evidence' } }, margin: { l: 90, r: 40, t: 10, b: 50 } }} />
+      } as never]} layout={{ yaxis: { autorange: 'reversed', automargin: true }, xaxis: { title: { text: x2k ? '−log10 P (KEA)' : 'genes of your list with evidence' } }, margin: { l: 90, r: 40, t: 10, b: 50 } }} />
       {sel.length > 0 && (
         <div className="chart-card stack-sm">
           <div className="row wrap between">
             <strong>{sel.join(', ')}</strong>
-            <span className="row"><CopyButton label="Copy names" text={sel.join('\n')} /><CopyButton label="Copy target genes" text={genes.join('\n')} /><button className="btn btn-ghost btn-sm" onClick={() => setSel([])}>Clear</button></span>
+            <span className="row"><CopyButton label="Copy names" text={sel.join('\n')} /><CopyButton label={x2k ? 'Copy substrates' : 'Copy target genes'} text={genes.join('\n')} /><button className="btn btn-ghost btn-sm" onClick={() => setSel([])}>Clear</button></span>
           </div>
-          <p className="small">{plural(genes.length, 'target gene')} in your list (click for GeneCards):</p>
+          <p className="small">{x2k ? `${plural(genes.length, 'substrate')} in the X2K network (click for GeneCards):` : `${plural(genes.length, 'target gene')} in your list (click for GeneCards):`}</p>
           <GeneChips genes={genes} max={80} />
-          <SaveDerived ids={genes} defaultName={`Targets of ${sel.slice(0, 3).join(', ')}${sel.length > 3 ? '…' : ''}`} taxid={9606} idFormat="USERINPUT" meta={{ method: r.tool, regulators: sel }} onDone={onDone} />
+          <SaveDerived ids={genes} defaultName={`${x2k ? 'Substrates' : 'Targets'} of ${sel.slice(0, 3).join(', ')}${sel.length > 3 ? '…' : ''}`} taxid={9606} idFormat="USERINPUT" meta={{ method: r.tool, regulators: sel }} onDone={onDone} />
         </div>
       )}
       <div className="table-scroll"><table className="table compact">
-        <thead><tr><th>Rank</th><th>{r.kind === 'tf' ? 'Transcription factor' : 'Kinase'}</th><th>Mean rank</th><th>Evidence libraries (rank)</th><th>Genes of your list</th></tr></thead>
+        <thead><tr><th>Rank</th><th>{Name}</th><th>{scoreLabel}</th>{!x2k && <th>Evidence libraries (rank)</th>}<th>{x2k ? 'Substrates in the network' : 'Genes of your list'}</th></tr></thead>
         <tbody>{top.map((x) => (
           <tr key={x.name} className={`clickable${sel.includes(x.name) ? ' selected' : ''}`} onClick={(e) => setSel((c) => (e.shiftKey ? [...new Set([...c, x.name])] : [x.name]))}>
-            <td>{x.rank}</td><td><strong><GeneCardsLink gene={x.name} /></strong></td><td>{x.score}</td>
-            <td><span className="row wrap">{x.libraries.map((l) => <span key={l.library} className="src-chip">{l.library} {l.rank}</span>)}</span></td>
-            <td className="small">{x.overlap.length} <CopyButton compact title={`Copy the genes of ${x.name}`} text={x.overlap.join('\n')} /></td>
+            <td>{x.rank}</td><td><strong><GeneCardsLink gene={x.name} /></strong></td><td>{showScore(x.score)}</td>
+            {!x2k && <td><span className="row wrap">{x.libraries.map((l) => <span key={l.library} className="src-chip">{l.library} {l.rank}</span>)}</span></td>}
+            <td className="small">{x.overlap.length} <CopyButton compact title={`Copy the ${overlapLabel} of ${x.name}`} text={x.overlap.join('\n')} /></td>
           </tr>
         ))}</tbody>
       </table></div>
+      {x2k && <X2KDetails r={r} />}
       <p className="muted small">{r.citation}</p>
+    </div>
+  )
+}
+
+/** X2K's first two steps: the transcription factors of the list and the network that links them to the kinases. */
+function X2KDetails({ r }: { r: RegulatorResult }) {
+  const [picked, setPicked] = useState<string[]>([])
+  const TYPE_COLOR: Record<string, string> = { tf: '#2563eb', kinase: '#e11d48', other: '#a1a1aa' }
+  const graph = useMemo(() => {
+    const net = r.network ?? { nodes: [], edges: [] }
+    // One node per protein and one edge per pair, also for results saved before the server merged them.
+    const seen = new Set<string>(), pairs = new Set<string>()
+    const nodes = net.nodes.filter((n) => !seen.has(n.id) && !!seen.add(n.id))
+    const edges = net.edges.filter((e) => { const k = [e.from, e.to].sort().join('\r'); return e.from !== e.to && seen.has(e.from) && seen.has(e.to) && !pairs.has(k) && !!pairs.add(k) })
+    return {
+      nodes: nodes.map((n) => ({ id: n.id, label: n.label, color: TYPE_COLOR[n.type] ?? TYPE_COLOR.other, shape: 'dot', size: n.type === 'other' ? 8 : 13,
+        title: `${n.label} · ${n.type === 'tf' ? 'transcription factor' : n.type === 'kinase' ? 'kinase' : 'connecting protein'}` })),
+      edges: edges.map((e, i) => ({ id: i, from: e.from, to: e.to, color: '#d4d4d8', width: 1 })),
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r])
+  return (
+    <div className="stack">
+      {graph.nodes.length > 0 && (
+        <div className="chart-card stack-sm">
+          <p className="muted small">
+            <span style={{ color: TYPE_COLOR.tf }}>●</span> transcription factors of your list ·{' '}
+            <span style={{ color: TYPE_COLOR.other }}>●</span> proteins that connect them ·{' '}
+            <span style={{ color: TYPE_COLOR.kinase }}>●</span> kinases. {plural(graph.nodes.length, 'protein')}, {plural(graph.edges.length, 'interaction')}.
+          </p>
+          <NetworkGraph nodes={graph.nodes} edges={graph.edges} height={420} selected={picked} onSelect={(ids) => setPicked(ids)} exportName="flame_x2k_network" title="X2K network" />
+        </div>
+      )}
+      {!!r.tfs?.length && (
+        <div className="stack-sm">
+          <strong>Transcription factors (first step, ChEA)</strong>
+          <div className="table-scroll"><table className="table compact">
+            <thead><tr><th>Rank</th><th>Transcription factor</th><th>Library</th><th>P-value</th><th>Targets in your list</th></tr></thead>
+            <tbody>{r.tfs.map((t) => (
+              <tr key={t.source}><td>{t.rank}</td><td><strong><GeneCardsLink gene={t.name} /></strong></td><td className="small">{t.source.replace(/^[^_]+_/, '')}</td>
+                <td>{formatP(t.pvalue)}</td><td className="small">{t.targets.length} <CopyButton compact title={`Copy the targets of ${t.name}`} text={t.targets.join('\n')} /> {t.targets.slice(0, 8).join(', ')}{t.targets.length > 8 ? '…' : ''}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </div>
+      )}
     </div>
   )
 }

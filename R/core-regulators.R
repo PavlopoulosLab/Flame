@@ -45,3 +45,91 @@ upstream_regulators <- function(genes, kind = c("tf", "kinase"), top = 60L) {
        note = paste0(api$name, " ranks ", if (kind == "tf") "transcription factors" else "kinases",
                      " by their mean rank across ", length(libs), " evidence libraries (lower score = stronger support)."))
 }
+
+
+# =============================================================================
+# Kinases through X2K (eXpression2Kinases; Clarke et al. 2018, Nucleic Acids Res 46:W171)
+# =============================================================================
+# X2K infers the kinases upstream of a gene list in three steps: transcription factors whose targets
+# are enriched in the list (ChEA), a protein-interaction network that connects those factors
+# (Genes2Networks), and kinases whose substrates are enriched in that network (KEA). It suits
+# expression signatures, where the kinases themselves rarely change at the RNA level. KEA3 instead
+# looks for kinases whose own substrates and partners are in the list.
+# API: https://maayanlab.cloud/X2K/api (multipart form; answers JSON, or a redirect with #error=...).
+
+X2K_API <- "https://maayanlab.cloud/X2K/api"
+X2K_CITE <- "Clarke DJB et al. eXpression2Kinases (X2K) Web: linking expression signatures to upstream cell signaling networks. Nucleic Acids Res 2018;46:W171-W179."
+X2K_OPTIONS <- list(
+  "included_organisms" = "both", "TF-target gene background database used for enrichment" = "ChEA & ENCODE Consensus",
+  "sort transcription factors by" = "p-value", "min_network_size" = "10", "number of top TFs" = "10", "path_length" = "2",
+  "min_number_of_articles_supporting_interaction" = "0", "max_number_of_interactions_per_protein" = "200",
+  "max_number_of_interactions_per_article" = "100", "enable_BioGRID" = "True", "enable_IntAct" = "True", "enable_MINT" = "True",
+  "enable_ppid" = "True", "enable_Stelzl" = "True", "kinase interactions to include" = "kea 2018", "sort kinases by" = "p-value")
+
+# One X2K answer (the parsed JSON) -> the regulator shape the web app shows, plus the TF step and the network.
+x2k_result <- function(d, genes, top = 70L) {
+  part <- function(k) { v <- d[[k]]; if (is.character(v)) jsonlite::fromJSON(v, simplifyVector = FALSE) else v }
+  kea <- part("KEA")$kinases %||% list()
+  chea <- part("ChEA")$tfs %||% list()
+  net <- part("X2K")$network %||% list(nodes = list(), interactions = list())
+  if (!length(kea)) stop("X2K found no kinases for this list. Lists of a few hundred genes from an experiment work best.")
+  num <- function(x) suppressWarnings(as.numeric(x %||% NA))
+  kin <- lapply(seq_len(min(length(kea), top)), function(i) {
+    k <- kea[[i]]
+    list(rank = i, name = as.character(k$name), score = signif(num(k$pvalue), 3), libraries = list(),
+         overlap = as.list(unique(as.character(unlist(k$enrichedSubstrates)))))
+  })
+  tfs <- lapply(seq_along(chea), function(i) {
+    t <- chea[[i]]
+    list(rank = i, name = as.character(t$simpleName %||% sub("_[A-Z0-9]+$", "", t$name)), source = as.character(t$name),
+         pvalue = signif(num(t$pvalue), 3), targets = as.list(intersect(as.character(unlist(t$enrichedTargets)), genes)))
+  })
+  nodes <- net$nodes %||% list()
+  label <- function(n) if (identical(n$type, "tf")) sub("_(ENCODE|CHEA|CHEA2015|CHEA2016|TRANSFAC|JASPAR)$", "", n$name, ignore.case = TRUE) else n$name
+  # A protein can be listed twice (e.g. AKT1 as a connecting protein and as a kinase): one node each, kinase or TF first.
+  ids <- vapply(nodes, function(n) as.character(n$name %||% ""), "")
+  prio <- c(kinase = 1, tf = 2, other = 3)
+  rank <- unname(prio[vapply(nodes, function(n) as.character(n$type %||% "other"), "")]); rank[is.na(rank)] <- 3
+  keep <- order(match(ids, ids), rank)
+  keep <- keep[!duplicated(ids[keep]) & nzchar(ids[keep])]
+  list(kind = "kinase", method = "x2k", tool = "X2K", citation = X2K_CITE, queried = length(genes),
+       libraries = list("ChEA & ENCODE Consensus (transcription factors)", "Genes2Networks: BioGRID, IntAct, MINT, PPID, Stelzl", "KEA 2018 (kinases)"),
+       regulators = kin, scoreLabel = "P-value", overlapLabel = "substrates in the network",
+       tfs = tfs,
+       network = list(
+         nodes = lapply(nodes[sort(keep)], function(n) list(id = as.character(n$name), label = as.character(label(n)), type = as.character(n$type %||% "other"))),
+         edges = local({
+           e <- Filter(Negate(is.null), lapply(net$interactions %||% list(), function(e) {
+             s <- as.integer(e$source) + 1L; t <- as.integer(e$target) + 1L   # 0-based positions in nodes
+             if (is.na(s) || is.na(t) || s > length(nodes) || t > length(nodes) || s == t) return(NULL)
+             list(from = ids[s], to = ids[t])
+           }))
+           key <- vapply(e, function(x) paste(sort(c(x$from, x$to)), collapse = "\r"), "")
+           e[!duplicated(key) & vapply(e, function(x) x$from != x$to, TRUE)]
+         })),
+       note = paste0("X2K: transcription factors whose targets are enriched in your list (ChEA), a protein-interaction network that ",
+                     "connects them (Genes2Networks), and kinases whose substrates are enriched in that network (KEA). ",
+                     "Kinases are ranked by P-value; their substrates are proteins of the network, not necessarily genes of your list."))
+}
+
+#' Kinases upstream of a human gene list through X2K (ChEA -> Genes2Networks -> KEA).
+x2k_kinases <- function(genes, top = 70L) {
+  genes <- unique(toupper(trimws(as.character(unlist(genes)))))
+  genes <- genes[grepl("^[A-Z0-9][A-Z0-9.-]*$", genes)]
+  if (length(genes) < 5) stop("At least 5 gene symbols are needed.")
+  if (length(genes) > 3000) genes <- genes[seq_len(3000)]
+  flame_progress(0.1, sprintf("Sending %d genes to X2K", length(genes)))
+  resp <- tryCatch(httr::POST(X2K_API, body = c(X2K_OPTIONS, list(`text-genes` = paste(genes, collapse = "\n"))), encode = "multipart",
+                              httr::user_agent("Flame/3.0 (functional enrichment web server)"), httr::timeout(240), httr::config(followlocation = 0L)),
+                   error = function(e) stop("X2K could not be reached. Please try again later."))
+  code <- httr::status_code(resp)
+  if (code %in% c(301L, 302L, 303L, 307L)) {
+    why <- utils::URLdecode(sub("^.*#error=", "", httr::headers(resp)$location %||% ""))
+    stop("X2K could not analyse this list", if (nzchar(why) && !identical(why, httr::headers(resp)$location)) paste0(" (", why, ")"), ".")
+  }
+  if (code != 200L) stop("X2K did not respond (HTTP ", code, "). Please try again later.")
+  flame_progress(0.8, "Ranking kinases")
+  d <- tryCatch(jsonlite::fromJSON(rawToChar(httr::content(resp, "raw")), simplifyVector = FALSE),
+                error = function(e) stop("X2K sent an answer Flame could not read. Please try again later."))
+  x2k_result(d, genes, top)
+}

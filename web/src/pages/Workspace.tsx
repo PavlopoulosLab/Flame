@@ -17,6 +17,7 @@ import { JobsWindow, ProgressBar, type JobProgress } from '../components/Progres
 import { ToolLogo } from '../components/ToolLogo'
 import { ConceptIcon, IconLabel } from '../components/Icons'
 import { AnalysesPanel } from '../features/analyses/Analyses'
+import { AnalysisHistory } from '../features/history/History'
 import { startTask } from '../features/analyses/tasks'
 import { saveXlsx } from '../lib/xlsx'
 import { SessionModal, SessionStatusPill, useSaveShortcut, useSessionStatus, type Tab as SessionTab } from '../features/session/Session'
@@ -284,7 +285,7 @@ export default function WorkspacePage() {
   const section = (params.get('tab') === 'variants' ? 'input' : (params.get('tab') as WorkspaceSection)) || (data && lists.length === 0 ? 'input' : 'enrich') // old ?tab=variants links open Input
   const setSection = (t: WorkspaceSection) => setParams((p) => { const n = new URLSearchParams(p); n.set('tab', t); return n }, { replace: true })
   const addList = () => { setSection('input'); setAddPulse((n) => n + 1) }
-  const maxLists = config?.limits.maxLists ?? 10
+  const maxLists = config?.limits.maxLists ?? 30
   const listsFull = atListLimit(lists.length, maxLists)
   const loadExample = (k: string) => runExample(k).catch((e) => setExampleNote(`The example could not be loaded: ${e.message}`))
 
@@ -309,8 +310,14 @@ export default function WorkspacePage() {
       <div className="workspace">
         <aside className="rail sec-data" aria-label="Your data">
           <div className="sec-label"><ConceptIcon name="upload" size={18} /> Your data</div>
-          <ListsSection lists={lists} max={config?.limits.maxLists ?? 10} onAdd={addList} onCompare={(ids) => setDialog({ type: 'input', kind: 'upset', listIds: ids })} onRunMany={(ids) => { setSection('enrich'); setDialog({ type: 'newRun', listIds: ids }) }}
+          <ListsSection lists={lists} max={config?.limits.maxLists ?? 30} onAdd={addList} onCompare={(ids) => setDialog({ type: 'input', kind: 'upset', listIds: ids })} onRunMany={(ids) => { setSection('enrich'); setDialog({ type: 'newRun', listIds: ids }) }}
             onRun={(id) => setDialog({ type: 'newRun', listId: id })} onQuick={(action, id) => setDialog({ type: 'quick', action, listId: id })} />
+          <AnalysisHistory ws={ws} runs={runs} onOpen={(h) => {
+            // A finished run opens its results; a run still going shows the Enrichment tab; analyses open in Regulators & drugs.
+            if (h.kind === 'run') { if (h.status === 'complete') navigate(`/w/${ws}/runs/${encodeURIComponent(h.id)}`); else setSection('enrich') }
+            else if (h.kind === 'analysis') { setSection('regulators'); setOpenTask(h.id) }
+            else navigate(`/w/${ws}/variants/${encodeURIComponent(h.id)}`)
+          }} />
         </aside>
 
         <div className="workspace-main">

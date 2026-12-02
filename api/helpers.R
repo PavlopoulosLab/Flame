@@ -5,7 +5,7 @@
 # =============================================================================
 
 FLAME_LIMITS <- list(
-  maxLists        = as.integer(Sys.getenv("FLAME_MAX_LISTS", "10")),
+  maxLists        = as.integer(Sys.getenv("FLAME_MAX_LISTS", "30")),
   maxIdsPerList   = MAX_LIST_IDS,           # FLAME_MAX_IDS
   maxRankedIds    = MAX_RANKED_IDS,         # FLAME_MAX_RANKED_IDS
   maxRuns         = as.integer(Sys.getenv("FLAME_MAX_RUNS", "60")),

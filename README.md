@@ -54,7 +54,7 @@ The workspace has four tabs: **Input** (every way to add a gene list), **Enrichm
   WikiPathways) of both halves of a volcano selection with several tools at once; the results show them in one
   figure (up-regulated terms to the right, terms enriched in both on both sides, down-regulated terms to the left)
   or as two panels.
-* **Beyond term lists**: transcription factors (ChEA3) and kinases (KEA3), drug and CRISPR signatures that mimic or
+* **Beyond term lists**: transcription factors (ChEA3) and kinases (KEA3, or X2K upstream of the transcription factors), drug and CRISPR signatures that mimic or
   reverse a response (LINCS L1000), the STRING protein network with module detection and per-module enrichment,
   and robustness checks (bootstrap stability, random-list control, FDR thresholds).
 * **Redundancy reduction**: one representative term per group of similar terms, by shared genes (any source), by GO
@@ -92,7 +92,7 @@ R/                 Flame R package: enrichment strategies and science core (no U
   core-themes.R        functional themes and word clouds
   core-analyses.R      drug signatures, network modules, robustness, pathway activity
   core-utilities.R     gene tools: annotation (MyGene.info), ID conversion, orthologs, STRING network, custom GMT
-  core-regulators.R    transcription factors and kinases (ChEA3, KEA3)
+  core-regulators.R    transcription factors and kinases (ChEA3, KEA3, X2K)
   core-fetch.R         gene lists from Open Targets, NCBI (PubMed, ClinVar, dbSNP), RummaGEO, GWAS Catalog
   core-inputs.R        input parsing (IDs, volcano/2D tables, microRNAs, UpSet) and examples
   core-expression.R    expression matrices: clusters, gene map, two-group test, correlation, boxplots
@@ -152,7 +152,7 @@ For front-end development with hot reload, run `Rscript api/run.R` and `npm --pr
 | `FLAME_RETENTION_DAYS` | `30` | Delete workspaces after this many days without use |
 | `FLAME_CACHE_DIR` | R's user cache dir | Where downloaded KEGG pathways and the KEGG/Reactome name lists are kept |
 | `FLAME_KEGG_CACHE_DAYS` | `7` | Days before KEGG pathways (and the name lists) are downloaded again |
-| `FLAME_MAX_LISTS` | `10` | Lists per workspace (0 = unlimited) |
+| `FLAME_MAX_LISTS` | `30` | Lists per workspace (0 = unlimited) |
 | `FLAME_PUBLIC_URL` | – | Public base URL (used in links and emails) |
 | `FLAME_SMTP_URL`, `FLAME_SMTP_FROM` | – | Optional "results ready" emails |
 | `FLAME_WORKSPACE_LIMIT` | `200` | New workspaces per hour per client address (0 = no limit). It also caps notification email address changes per hour from one address (30 when it is not set) |

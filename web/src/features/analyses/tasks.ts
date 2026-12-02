@@ -8,7 +8,11 @@ export type TaskType = 'tf' | 'kinase' | 'drugs' | 'modules' | 'robustness' | 'm
 export interface TaskSummary {
   id: string; type: TaskType; label: string; status: 'running' | 'complete' | 'error'; error?: string | null
   progress?: JobProgress | null; started: number; runId?: string | null; listId?: string
+  /** Settings it was started with (e.g. { method: 'x2k' } for kinases through X2K). */
+  meta?: { method?: string } & Record<string, unknown>
 }
+/** The tool an analysis used: X2K for kinase analyses started with method x2k, else the type's own tool. */
+export const taskTool = (t: Pick<TaskSummary, 'type' | 'meta'>) => (t.type === 'kinase' && t.meta?.method === 'x2k' ? 'X2K' : TASK_INFO[t.type]?.tool)
 export interface TaskState<T = unknown> {
   id: string; type: TaskType; status: TaskSummary['status']; error?: string | null; progress?: JobProgress | null
   result?: T | null; runId?: string | null
@@ -56,7 +60,18 @@ export function useTask<T>(id: string | null | undefined) {
 
 // ---- result shapes -------------------------------------------------------
 export interface Regulator { rank: number; name: string; score: number; libraries: { library: string; rank: number }[]; overlap: string[] }
-export interface RegulatorResult { kind: 'tf' | 'kinase'; tool: string; citation: string; queried: number; libraries: string[]; regulators: Regulator[]; note: string }
+export interface RegulatorResult {
+  kind: 'tf' | 'kinase'; tool: string; citation: string; queried: number; libraries: string[]; regulators: Regulator[]; note: string
+  /** X2K: the score is a P-value and the overlap is substrates in the network (not genes of the list). */
+  method?: 'x2k'; scoreLabel?: string; overlapLabel?: string
+  /** X2K, first step: transcription factors whose targets are enriched in the list. */
+  tfs?: { rank: number; name: string; source: string; pvalue: number; targets: string[] }[]
+  /** X2K: transcription factors, the proteins that connect them, and the kinases. */
+  network?: { nodes: { id: string; label: string; type: 'tf' | 'kinase' | 'other' | string }[]; edges: { from: string; to: string }[] }
+}
+/** Kinase analysis methods (the server's `method`). */
+export const KINASE_METHODS = { kea3: 'KEA3', x2k: 'X2K' } as const
+export type KinaseMethod = keyof typeof KINASE_METHODS
 
 export interface DrugRow {
   agent: string; mimic: number; reverse: number; upInUp?: number; downInDown?: number; upInDown?: number; downInUp?: number
@@ -79,7 +94,7 @@ export interface RobustnessResult {
 
 export const TASK_INFO: Record<TaskType, { title: string; icon: string; text: string; tool: string }> = {
   tf: { title: 'Transcription factors', icon: 'tf', tool: 'ChEA3', text: 'Which transcription factors may control your genes (ChEA3: ChIP-seq, co-expression and literature evidence).' },
-  kinase: { title: 'Kinases', icon: 'kinase', tool: 'KEA3', text: 'Kinases whose known substrates and interactors are over-represented in your list (KEA3).' },
+  kinase: { title: 'Kinases', icon: 'kinase', tool: 'KEA3', text: 'Kinases whose substrates and interactors are over-represented in your list (KEA3), or kinases upstream of its transcription factors (X2K).' },
   drugs: { title: 'Drugs & perturbations', icon: 'drugs', tool: 'LINCS L1000', text: 'Compounds or CRISPR knock-outs that reverse or mimic an up/down signature (LINCS L1000).' },
   modules: { title: 'Network modules', icon: 'modules', tool: 'STRING', text: 'Split the STRING network of a list into modules and find what each module does.' },
   robustness: { title: 'Robustness check', icon: 'robust', tool: 'MSigDB', text: 'Are the enriched terms stable? Bootstrap subsamples, random lists and FDR thresholds.' },

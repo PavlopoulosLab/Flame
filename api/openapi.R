@@ -127,6 +127,7 @@ BODIES <- list(
       type = STR("tf | kinase | drugs | modules | robustness | metabolites"),
       listId = STR("tf, kinase, modules, robustness: the list to analyse."),
       upListId = STR("drugs: up-regulated genes."), downListId = STR("drugs: down-regulated genes."),
+      method = STR("kinase: kea3 (default; kinases whose substrates and partners are in the list) | x2k (X2K: kinases upstream of the transcription factors of the list)."),
       kind = STR("drugs: chemical (default) | crispr"), score = INT("modules: minimum STRING score, 150 | 400 | 700 | 900 (default 700)."),
       networkType = STR("modules: STRING network, functional (default) | physical."),
       sources = STRS("robustness: MSigDB collections (GO:BP, KEGG, REAC, WP, HALLMARK…)."),

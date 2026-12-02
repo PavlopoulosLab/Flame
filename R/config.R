@@ -2215,7 +2215,7 @@ getEnrichmentTypes <- function() {
 #' Get maximum number of analyte lists allowed
 #'
 #' Reads from FLAME_MAX_LISTS environment variable or flame.max_lists option.
-#' Default is 10. Set to 0 or Inf for unlimited.
+#' Default is 30. Set to 0 or Inf for unlimited.
 #'
 #' @return Integer or Inf
 #' @export
@@ -2241,5 +2241,5 @@ getMaxLists <- function() {
   }
 
   # Default
-  return(10L)
+  return(30L)
 }

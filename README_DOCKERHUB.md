@@ -55,7 +55,7 @@ reverse proxy needed to get started.
   WikiPathways) of both halves of a volcano selection with several tools at once; the results show them in one
   figure (up-regulated terms to the right, terms enriched in both on both sides, down-regulated terms to the left)
   or as two panels.
-* **Beyond term lists**: transcription factors (ChEA3) and kinases (KEA3), drug and CRISPR signatures that mimic or
+* **Beyond term lists**: transcription factors (ChEA3) and kinases (KEA3, or X2K upstream of the transcription factors), drug and CRISPR signatures that mimic or
   reverse a response (LINCS L1000), the STRING protein network with module detection and per-module enrichment,
   and robustness checks (bootstrap stability, random-list control, FDR thresholds).
 * **Redundancy reduction**: one representative term per group of similar terms, by shared genes (any source), by GO
@@ -122,7 +122,7 @@ Set any of these with `-e VAR=value` on `docker run`, or under `environment:` in
 | `FLAME_WORKERS` | `4` | Background enrichment workers |
 | `FLAME_MAX_ACTIVE_JOBS` | `20` | Enrichment runs and analyses a workspace may have queued or running at once; `FLAME_WORKERS` of them run at the same time, the rest wait their turn |
 | `FLAME_RETENTION_DAYS` | `30` | Delete workspaces after this many days without use |
-| `FLAME_MAX_LISTS` | `10` | Lists per workspace (0 = unlimited) |
+| `FLAME_MAX_LISTS` | `30` | Lists per workspace (0 = unlimited) |
 | `FLAME_PUBLIC_URL` | – | Public base URL (used in links and emails) |
 | `FLAME_SMTP_URL`, `FLAME_SMTP_FROM` | – | Optional "results ready" emails |
 | `FLAME_WORKSPACE_LIMIT` | `200` | New workspaces per hour per client address (0 = no limit). It also caps notification email address changes per hour from one address (30 when it is not set) |

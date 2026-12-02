@@ -78,7 +78,7 @@ const RELATED: { title: string; items: Related[] }[] = [
     { name: 'MSigDB', url: 'https://www.gsea-msigdb.org/gsea/msigdb/', text: 'Hallmark, curated, regulatory and cell-type gene sets.' },
   ] },
   { title: 'Regulators, drugs and cell types', items: [
-    { name: 'ChEA3 and KEA3', url: 'https://maayanlab.cloud/chea3/', logo: R('maayanlab'), text: 'Transcription factor and kinase enrichment.' },
+    { name: 'ChEA3, KEA3 and X2K', url: 'https://maayanlab.cloud/chea3/', logo: R('maayanlab'), text: 'Transcription factor and kinase enrichment, and kinases upstream of a signature (X2K).' },
     { name: 'LINCS L1000', url: 'https://lincsproject.org/', logo: R('maayanlab'), text: 'Drug and CRISPR perturbation signatures.' },
     { name: 'PanglaoDB', url: 'https://panglaodb.se/', logo: R('panglaodb'), text: 'Single-cell marker genes.' },
     { name: 'CellMarker', url: 'http://bio-bigdata.hrbmu.edu.cn/CellMarker/', logo: R('cellmarker'), text: 'Curated cell-type markers.' },
@@ -164,7 +164,7 @@ function Privacy() {
       <h2>How long</h2>
       <p>Workspaces are deleted automatically after {days} days without use. You can clear or permanently delete your workspace at any time from <em>Save, load or clear session</em> in the workspace.</p>
       <h2>Third-party services</h2>
-      <p>To run analyses, Flame sends the IDs (and, for text mining, the text) you submit to the corresponding services: g:Profiler, STRING, Enrichr, WebGestalt, PANTHER, GeneCodis, Reactome, ChEA3 and KEA3, KEGG, Ensembl VEP, the EXTRACT tagger; searches typed in the disease, PubMed, GEO, TCGA, nutrition and dbSNP inputs go to Open Targets, NCBI E-utilities, RummaGEO, cBioPortal, CTD, ChEMBL, UniProt, EBI OLS and the GWAS Catalog (MAF files are read in your browser and not uploaded; of a PDF, only its text goes to the EXTRACT tagger); only if you press <em>3D view</em>, Arena3D; only if you press <em>NORMA</em>, the shown network (term names and IDs, their p-values and the genes) goes to NORMA (normaviz.org); the Annotate, Check and clean and Filter gene tools send the list's IDs to MyGene.info; and only if you choose REVIGO to reduce redundancy, the GO term IDs and p-values of that run go to REVIGO (no genes; REVIGO accepts only unencrypted HTTP). Nothing else is shared.</p>
+      <p>To run analyses, Flame sends the IDs (and, for text mining, the text) you submit to the corresponding services: g:Profiler, STRING, Enrichr, WebGestalt, PANTHER, GeneCodis, Reactome, ChEA3, KEA3 and X2K, KEGG, Ensembl VEP, the EXTRACT tagger; searches typed in the disease, PubMed, GEO, TCGA, nutrition and dbSNP inputs go to Open Targets, NCBI E-utilities, RummaGEO, cBioPortal, CTD, ChEMBL, UniProt, EBI OLS and the GWAS Catalog (MAF files are read in your browser and not uploaded; of a PDF, only its text goes to the EXTRACT tagger); only if you press <em>3D view</em>, Arena3D; only if you press <em>NORMA</em>, the shown network (term names and IDs, their p-values and the genes) goes to NORMA (normaviz.org); the Annotate, Check and clean and Filter gene tools send the list's IDs to MyGene.info; and only if you choose REVIGO to reduce redundancy, the GO term IDs and p-values of that run go to REVIGO (no genes; REVIGO accepts only unencrypted HTTP). Nothing else is shared.</p>
       <h2>Login, cookies and tracking</h2>
       <p>Flame needs no login or registration. It sets no cookies, uses no analytics or tracking, and loads no third-party scripts, fonts or images. Your colour theme and open views are remembered only for the current browser session.</p>
     </article>
@@ -246,7 +246,7 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
     ['POST', '/api/v1/comparisons/arena3d', 'Open the comparison in Arena3D (one layer per run, a genes layer).'],
   ] },
   { title: 'Regulators, drugs and other analyses', rows: [
-    ['POST', '/api/v1/analyses', 'Start a background analysis; returns its id. type = tf | kinase (listId; ChEA3 / KEA3, human) · drugs (upListId, downListId, kind = chemical | crispr; LINCS L1000) · modules (listId, score; STRING + Louvain + g:Profiler) · robustness (listId, sources[]) · metabolites (text, name, organismTaxId; KEGG).'],
+    ['POST', '/api/v1/analyses', 'Start a background analysis; returns its id. type = tf | kinase (listId; ChEA3 / KEA3, human; kinase takes method = kea3 (default) | x2k) · drugs (upListId, downListId, kind = chemical | crispr; LINCS L1000) · modules (listId, score; STRING + Louvain + g:Profiler) · robustness (listId, sources[]) · metabolites (text, name, organismTaxId; KEGG).'],
     ['GET', '/api/v1/analyses', 'Analyses of the workspace with status and progress (stored with the workspace and its session files).'],
     ['DELETE', '/api/v1/analyses/{id}', 'Remove an analysis (stops it if still running).'],
     ['GET', '/api/v1/analyses/{id}', 'Status, progress and result. A finished metabolite analysis becomes an ordinary run (runId).'],

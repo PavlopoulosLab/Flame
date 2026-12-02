@@ -147,6 +147,22 @@ body.modal-open { overflow: hidden; }
 .rail-head { display: flex; justify-content: space-between; align-items: center; }
 .rail-item { display: flex; align-items: center; gap: 6px; padding: 6px 4px; border-radius: var(--radius-sm); }
 .rail-item:hover { background: var(--sidebar-hover-bg); }
+/* Analysis history (rail): a collapsible list of runs and analyses, newest first */
+.history > summary { cursor: pointer; list-style: none; }
+.history > summary::-webkit-details-marker { display: none; }
+.history > summary h2::before { content: '▸'; display: inline-block; width: 1em; transition: transform 0.15s; }
+.history[open] > summary h2::before { transform: rotate(90deg); }
+.history-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 360px; overflow-y: auto; }
+.history-item { display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left; background: none; border: 0; padding: 6px 4px; border-radius: var(--radius-sm); cursor: pointer; color: inherit; font: inherit; }
+.history-item:hover, .history-item:focus-visible { background: var(--sidebar-hover-bg); }
+.history-text { display: flex; flex-direction: column; min-width: 0; }
+.history-title { font-size: 0.85rem; font-weight: 600; overflow-wrap: anywhere; }
+.history-detail { overflow-wrap: anywhere; }
+.history-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--success-color); }
+.history-dot-running, .history-dot-queued { background: var(--warning-color); animation: history-pulse 1.4s ease-in-out infinite; }
+.history-dot-error { background: var(--danger-color); }
+@keyframes history-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .history-dot-running, .history-dot-queued { animation: none; } }
 .list-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .list-name { color: var(--heading-color); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-wrap { position: relative; }
