@@ -42,6 +42,8 @@ vi.mock('../../api/client', () => ({
 }))
 vi.mock('../../components/ui', () => ({ BusyBar: () => null, ErrorNote: () => null, Note: () => null, OrganismPicker: () => null, Segmented: () => null }))
 vi.mock('./InputModal', () => ({ SaveList: () => null }))
+// Other IDs (useXrefs) are not asked here.
+vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: undefined, isFetching: false, isPending: true, error: null }) }))
 
 const { PdfAnnotate } = await import('./PdfAnnotate')
 const { Note, OrganismPicker } = await import('../../components/ui')
@@ -66,6 +68,11 @@ const cycle = () => {
     // Each document has its own options (organism, types, Annotate again): a component without hooks.
     const row = find(docTree, (e) => typeof e.type === 'function' && e.type.name === 'OptionsRow')
     options = row.type(row.props)
+    // The highlight toggles (no hooks) and the entity tables (own hooks) render as parts of the document.
+    const legend = find(docTree, (e) => typeof e.type === 'function' && e.type.name === 'ShowKinds')
+    const tables = find(docTree, (e) => typeof e.type === 'function' && e.type.name === 'EntityTables')
+    if (tables) h.i = 1500
+    docTree = [docTree, legend ? legend.type(legend.props) : null, tables ? tables.type(tables.props) : null]
     all(docTree).filter((e) => typeof e.type === 'function' && 'onHits' in e.props).forEach((p, m) => { h.i = 2000 + 1000 * m; pages.push(p.type(p.props)) })
   }
   const fx = h.fx; h.fx = []; fx.forEach((f) => f())
@@ -99,9 +106,10 @@ describe('L13: a name tagged as two kinds counts under both', () => {
     expect(titles.filter((t) => t === 'insulin — Chemicals')).toHaveLength(2)    // 'Insulin' (capital) is a different name
     expect(titles.filter((t) => t === 'insulin — Genes / proteins')).toHaveLength(2)
     expect(titles.filter((t) => t === 'TP53 — Genes / proteins')).toHaveLength(1)
-    const legend = (label: string) => flat(find(docTree, (e) => e.type === 'label' && flat(e.props.children).includes(label)).props.children)
-    expect(legend('Chemicals')).toContain('(2)')
-    expect(legend('Genes / proteins')).toContain('(3)')
+    // The viewer's toggles are chips: "Chemicals 2" (mentions), apart from the annotation settings' checkboxes.
+    const legend = (label: string) => flat(find(docTree, (e) => e.type === 'button' && String(e.props.className).startsWith('pdfdoc-chip') && flat(e.props.children).includes(label)).props.children)
+    expect(legend('Chemicals').trim()).toMatch(/Chemicals 2$/)
+    expect(legend('Genes / proteins').trim()).toMatch(/Genes \/ proteins 3$/)
     find(docTree, (e) => e.type === 'button' && flat(e.props.children) === 'CSV').props.onClick()
     // Name, Type, ID, Mentions, Pages, Ambiguous, Link
     expect(h.saved[0]).toContain('insulin,Chemicals,CID_INS,2,1,,')
@@ -110,7 +118,7 @@ describe('L13: a name tagged as two kinds counts under both', () => {
 
   it('hiding genes keeps the chemical highlights', async () => {
     const { docTree } = await openPdf()
-    find(docTree, (e) => e.type === 'label' && flat(e.props.children).includes('Genes / proteins')).props.children[0].props.onChange({ target: { checked: false } })
+    find(docTree, (e) => e.type === 'button' && String(e.props.className).startsWith('pdfdoc-chip') && flat(e.props.children).includes('Genes / proteins')).props.onClick()
     const titles = all((await settle()).pages).filter((e) => e.props.className === 'pdfdoc-hl').map((e) => e.props.title)
     expect(titles).toEqual(['insulin — Chemicals', 'insulin — Chemicals'])
   })

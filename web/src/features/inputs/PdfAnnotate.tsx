@@ -1,139 +1,23 @@
-import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { api, saveText } from '../../api/client'
+import { api } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
-import { BusyBar, ErrorNote, Note, OrganismPicker, Segmented } from '../../components/ui'
-import { isHttpUrl, toCsv } from '../../lib/format'
+import { BusyBar, ErrorNote, Note, Segmented } from '../../components/ui'
+import { isHttpUrl } from '../../lib/format'
 import { annotatePdf, findMentions, locate, mergeBoxes, textChunks, textLayerString, type PdfMark, type RGB } from '../../lib/pdfText'
-import { saveXlsx } from '../../lib/xlsx'
-import { SaveList } from './InputModal'
+import { DEFAULT_OPTIONS, EntitySummary, EntityTables, KIND, KINDS, OptionsRow, POPUP_SUMMARIES, ShowKinds, sameOptions, type Entity, type Kind, type Options } from './entityUi'
 import { PDF_EXAMPLES, fetchExamplePdf } from './pdfExamples'
-import { EXPORT_COLUMNS, countMentions, entityRows, exportRows, exportSheets, pageRanges, sortRows, type EntityRow, type EntitySortKey } from './pdfEntities'
+import { countMentions, entityRows, pageRanges } from './pdfEntities'
 
-type Kind = 'genes' | 'chemicals' | 'organisms' | 'process' | 'component' | 'function' | 'tissues' | 'diseases' | 'environments' | 'phenotypes'
-interface Entity { name: string; kind: Kind; id: string; url: string }
-
-const KINDS: { id: Kind; label: string; color: string }[] = [
-  { id: 'genes', label: 'Genes / proteins', color: '#2563eb' },
-  { id: 'chemicals', label: 'Chemicals', color: '#16a34a' },
-  { id: 'diseases', label: 'Diseases', color: '#dc2626' },
-  { id: 'tissues', label: 'Tissues', color: '#0891b2' },
-  { id: 'organisms', label: 'Organisms', color: '#a16207' },
-  { id: 'process', label: 'GO processes', color: '#9333ea' },
-  { id: 'component', label: 'GO components', color: '#c026d3' },
-  { id: 'function', label: 'GO functions', color: '#db2777' },
-  { id: 'phenotypes', label: 'Phenotypes', color: '#ea580c' },
-  { id: 'environments', label: 'Environments', color: '#65a30d' },
-]
-const KIND = Object.fromEntries(KINDS.map((k) => [k.id, k])) as Record<Kind, (typeof KINDS)[number]>
 const rgb = (hex: string): RGB => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as RGB
 const MAX_PAGES = 150
 const MAX_FILES = 10
 const MAX_BYTES = 50 * 1024 * 1024
 const BASE = `${import.meta.env.BASE_URL}pdfjs/`
-/** Summaries shown at once in a highlight's popup (an ambiguous name can have many entries). */
-const POPUP_SUMMARIES = 3
 
 /** One highlighted mention on a page: its boxes (CSS px of the shown page) and the same in PDF points. */
 interface Hit { key: string; kind: Kind; name: string; boxes: { left: number; top: number; width: number; height: number }[]; pdf: [number, number, number, number][] }
-/** What to annotate a document with: the organism (for gene names) and the entity types. */
-interface Options { organism: number; kinds: Set<Kind> }
-const sameOptions = (a: Options, b: Options) => a.organism === b.organism && a.kinds.size === b.kinds.size && [...a.kinds].every((k) => b.kinds.has(k))
-
-/** Organism and entity types, with Select all / Select none; `action` is shown after them. */
-function OptionsRow({ value, onChange, action }: { value: Options; onChange: (o: Options) => void; action?: React.ReactNode }) {
-  const setKinds = (kinds: Set<Kind>) => onChange({ ...value, kinds })
-  return (
-    <div className="stack-sm pdfdoc-options">
-      <OrganismPicker value={value.organism} onChange={(organism) => onChange({ ...value, organism })} label="Organism (for gene names)" />
-      <div className="row wrap pdfdoc-kinds" role="group" aria-label="Entity types to recognise">
-        {KINDS.map((k) => (
-          <label key={k.id} className="check small">
-            <input type="checkbox" checked={value.kinds.has(k.id)} onChange={(e) => { const n = new Set(value.kinds); if (e.target.checked) n.add(k.id); else n.delete(k.id); setKinds(n) }} />
-            <span className="pdfdoc-swatch" style={{ background: k.color }} /> {k.label}
-          </label>
-        ))}
-        <span className="row pdfdoc-kinds-all">
-          <button className="btn btn-ghost btn-sm" disabled={value.kinds.size === KINDS.length} onClick={() => setKinds(new Set(KINDS.map((k) => k.id)))}>Select all</button>
-          <button className="btn btn-ghost btn-sm" disabled={!value.kinds.size} onClick={() => setKinds(new Set())}>Select none</button>
-        </span>
-        {action}
-      </div>
-      {!value.kinds.size && <Note kind="info">Tick at least one entity type to annotate.</Note>}
-    </div>
-  )
-}
-
-interface Summary { title: string; summary: string; source: string; sourceUrl: string }
-/** What an entity is, from the database that defines it (asked when shown; kept for the session). */
-function EntitySummary({ kind, id }: { kind: Kind; id: string }) {
-  const q = useQuery({
-    queryKey: ['entity-summary', kind, id],
-    queryFn: () => api<Summary>('/inputs/textmining/describe', { body: { kind, id } }),
-    staleTime: Infinity, gcTime: 60 * 60_000, retry: 1,
-  })
-  if (q.isPending) return <div className="pdfdoc-summary small muted">Looking up what this is…</div>
-  if (q.error) return <div className="pdfdoc-summary small muted">No summary: {q.error instanceof Error ? q.error.message : 'the source did not answer.'}</div>
-  const s = q.data
-  return (
-    <div className="pdfdoc-summary small">
-      <div><strong>{s.title}</strong></div>
-      {s.summary ? <p>{s.summary}</p> : <p className="muted">{s.source} has no description of this entry.</p>}
-      <div className="muted">Source: {isHttpUrl(s.sourceUrl) ? <a href={s.sourceUrl} target="_blank" rel="noopener noreferrer">{s.source} ↗</a> : s.source}</div>
-    </div>
-  )
-}
-
-/** One sortable table of a kind's entities; a click on a name shows what it is. */
-function EntityTable({ kind, rows, total, chosen, onToggle, onAll }: {
-  kind: (typeof KINDS)[number]; rows: EntityRow[]; total: number
-  chosen?: Set<string>; onToggle?: (id: string) => void; onAll?: (ids: string[] | null) => void
-}) {
-  const [sort, setSort] = useState<{ by: EntitySortKey; dir: 1 | -1 }>({ by: 'mentions', dir: -1 })
-  const [open, setOpen] = useState<Set<string>>(new Set())
-  const sorted = useMemo(() => sortRows(rows, sort.by, sort.dir), [rows, sort])
-  const th = (by: EntitySortKey, label: string, num = false) => (
-    <th aria-sort={sort.by === by ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'} className={num ? 'num' : undefined}>
-      <button className="th-btn" onClick={() => setSort((s) => (s.by === by ? { by, dir: (s.dir * -1) as 1 | -1 } : { by, dir: by === 'mentions' ? -1 : 1 }))}>
-        {label}{sort.by === by ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}
-      </button>
-    </th>
-  )
-  const cols = chosen ? 6 : 5
-  return (
-    <details className="pdfdoc-etable" open>
-      <summary>
-        <span className="pdfdoc-swatch" style={{ background: kind.color }} /> <strong>{kind.label}</strong>{' '}
-        <span className="muted small">{rows.length === total ? rows.length : `${rows.length} of ${total} (filtered)`}</span>
-      </summary>
-      {chosen && onAll && (
-        <div className="row"><button className="btn btn-ghost btn-sm" onClick={() => onAll(rows.map((r) => r.id))}>Select all</button>
-          <button className="btn btn-ghost btn-sm" onClick={() => onAll(null)}>None</button></div>
-      )}
-      <div className="table-scroll fetch-table"><table className="table compact">
-        <thead><tr>{chosen && <th aria-label="Use" />}{th('name', 'Name in the document')}{th('id', 'ID')}{th('mentions', 'Mentions', true)}{th('page', 'Pages')}<th>Note</th></tr></thead>
-        <tbody>{sorted.map((r) => {
-          const k = r.id
-          return [
-            <tr key={k} className={chosen?.has(r.id) ? 'selected' : ''}>
-              {chosen && <td><input type="checkbox" checked={chosen.has(r.id)} aria-label={`Use ${r.names.join(', ')}`} onChange={() => onToggle?.(r.id)} /></td>}
-              <td><button className="link-btn" aria-expanded={open.has(k)} title="What is this?"
-                onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n })}>{open.has(k) ? '▾' : '▸'} {r.names.join(', ')}</button></td>
-              <td>{isHttpUrl(r.url) ? <a href={r.url} target="_blank" rel="noopener noreferrer">{r.id}</a> : r.id}</td>
-              <td className="num">{r.mentions}</td>
-              <td className="small">{pageRanges(r.pages)}</td>
-              <td className="small">{r.ambiguous && <span className="tm-flag tm-amb" title="The name matches several entries: check before using">ambiguous</span>}</td>
-            </tr>,
-            open.has(k) && <tr key={`${k}-summary`} className="pdfdoc-summary-row"><td colSpan={cols}><EntitySummary kind={kind.id} id={r.id} /></td></tr>,
-          ]
-        })}</tbody>
-      </table></div>
-    </details>
-  )
-}
-
 /**
  * One PDF in its own tab: its options (organism, entity types), and two views of it. The viewer
  * draws the pages exactly as in the file (PDF.js) with every name the EXTRACT tagger recognises
@@ -158,8 +42,6 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
   const [shown, setShown] = useState<Set<Kind>>(new Set(KINDS.map((k) => k.id)))
   const [hits, setHits] = useState<Record<number, Hit[]>>({})
   const [popup, setPopup] = useState<{ page: number; x: number; y: number; key: string } | null>(null)
-  const [chosen, setChosen] = useState<Set<string>>(new Set())
-  const [filter, setFilter] = useState('')
   const [width, setWidth] = useState(860)
   const wrap = useRef<HTMLDivElement>(null)
   const setOptions = (o: Options) => { setOptionsState(o); onOptions(o) }
@@ -233,16 +115,11 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
     for (const r of rows) c.set(r.kind as Kind, (c.get(r.kind as Kind) ?? 0) + r.mentions)
     return c
   }, [rows])
-  // Genes found under an unambiguous name are selected for the gene list.
-  useEffect(() => { setChosen(new Set(rows.filter((r) => r.kind === 'genes' && !r.ambiguous).map((r) => r.id))) }, [rows])
 
   const onStatusRef = useRef(onStatus); onStatusRef.current = onStatus
   useEffect(() => { onStatusRef.current({ busy: !!busy, entities: entities ? rows.length : null, error: !!err }) }, [busy, entities, rows, err])
 
-  const needle = filter.trim().toLowerCase()
-  const visibleRows = needle ? rows.filter((r) => r.id.toLowerCase().includes(needle) || r.names.some((n) => n.toLowerCase().includes(needle))) : rows
   const stem = (file?.name ?? 'document').replace(/\.pdf$/i, '')
-  const kindsFound = KINDS.filter((k) => rows.some((r) => r.kind === k.id))
   const downloadPdf = async () => {
     if (!file) return
     setBusy('Writing the annotated PDF'); setErr(null)
@@ -266,10 +143,9 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
   const pages = pdf ? Math.min(pdf.numPages, MAX_PAGES) : 0
   const pop = popup ? byKey.get(popup.key) ?? [] : []
   const changed = !sameOptions(options, used)
-  const genes = visibleRows.filter((r) => r.kind === 'genes')
   return (
     <div className="stack-sm pdfdoc-doc" hidden={!active}>
-      <OptionsRow value={options} onChange={setOptions} action={(
+      <OptionsRow value={options} onChange={setOptions} what="PDF" action={(
         <button className={`btn btn-sm ${changed && entities ? 'btn-secondary' : 'btn-ghost'}`} disabled={!options.kinds.size || !pageTexts || !!busy} onClick={annotate}
           title={changed ? 'Annotate this PDF with the organism and types chosen now' : 'Annotate this PDF again'}>Annotate again</button>
       )} />
@@ -289,16 +165,7 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
       )}
 
       <div className="stack-sm pdfdoc-viewer" hidden={view !== 'viewer'}>
-        {entities && (
-          <div className="row wrap pdfdoc-legend" role="group" aria-label="Highlighted types">
-            {KINDS.filter((k) => used.kinds.has(k.id)).map((k) => (
-              <label key={k.id} className="check small">
-                <input type="checkbox" checked={shown.has(k.id)} onChange={(e) => setShown((s) => { const n = new Set(s); if (e.target.checked) n.add(k.id); else n.delete(k.id); return n })} />
-                <span className="pdfdoc-swatch" style={{ background: k.color }} /> {k.label} <span className="muted">({countByKind.get(k.id) ?? 0})</span>
-              </label>
-            ))}
-          </div>
-        )}
+        {entities && <ShowKinds kinds={used.kinds} shown={shown} counts={countByKind} onChange={setShown} />}
         {pdf && active && (
           <div className="pdfdoc-pages" ref={wrap} onClick={(e) => { if (!(e.target as Element).closest('.pdfdoc-hl, .pdfdoc-pop')) setPopup(null) }}>
             {Array.from({ length: pages }, (_, i) => (
@@ -326,31 +193,11 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
 
       <div className="stack-sm pdfdoc-entities" hidden={view !== 'entities'}>
         {!entities && <p className="muted small">{busy ? 'The entities appear here when the tagger has answered.' : 'No entities yet.'}</p>}
-        {entities && rows.length > 0 && (<>
-          <div className="row wrap pdfdoc-bar">
-            <input className="input input-sm" type="search" placeholder="Filter by name or ID" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter entities" />
-            {needle && <span className="small muted">{visibleRows.length} of {rows.length} entities match</span>}
-            <span className="toolbar-spacer" />
-            <span className="small muted">Export all {rows.length.toLocaleString()}:</span>
-            <button className="btn btn-ghost btn-sm" onClick={() => saveXlsx(exportSheets(rows, kindsFound), `${stem}_entities.xlsx`)}>Excel</button>
-            <button className="btn btn-ghost btn-sm" onClick={() => saveText(toCsv(exportRows(rows, kindsFound), EXPORT_COLUMNS.map((k) => ({ key: k, label: k }))), `${stem}_entities.csv`, 'text/csv')}>CSV</button>
-          </div>
-          <p className="muted small">Click a name to see what it is. Mentions and pages are counted in the document's text; the tables sort by any column.</p>
-          {kindsFound.map((k) => {
-            const kr = visibleRows.filter((r) => r.kind === k.id)
-            if (!kr.length) return null
-            const total = rows.filter((r) => r.kind === k.id).length
-            return k.id === 'genes'
-              ? <EntityTable key={k.id} kind={k} rows={kr} total={total} chosen={chosen}
-                  onToggle={(id) => setChosen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })}
-                  onAll={(ids) => setChosen(ids ? new Set([...chosen, ...ids]) : new Set())} />
-              : <EntityTable key={k.id} kind={k} rows={kr} total={total} />
-          })}
-          {needle && !visibleRows.length && <p className="muted small">No entity matches “{filter}”.</p>}
-          {used.organism !== options.organism && genes.length > 0 && <Note kind="info">These genes were found for the organism used before. Press Annotate again to find them for the organism picked now.</Note>}
-          {chosen.size > 0 && <SaveList ids={[...chosen]} defaultName={`Genes from ${stem}`.slice(0, 70)} organism={used.organism} idFormat="USERINPUT" showOrganism={false}
-            meta={{ method: 'textmining-pdf', source: file?.name ?? 'PDF' }} onCreated={onCreated} />}
-        </>)}
+        {entities && rows.length > 0 && (
+          <EntityTables rows={rows} entities={entities} organism={used.organism} organismNow={options.organism} stem={stem}
+            intro="Click a name to see what it is. Mentions and pages are counted in the document's text; the tables sort by any column."
+            saveMeta={{ method: 'textmining-pdf', source: file?.name ?? 'PDF' }} onCreated={onCreated} />
+        )}
       </div>
     </div>
   )
@@ -358,7 +205,6 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
 
 
 interface Doc { id: string; file: File; initial: Options }
-const DEFAULT_OPTIONS: Options = { organism: 9606, kinds: new Set(KINDS.map((k) => k.id)) }
 
 /**
  * Annotate PDFs with EXTRACT, one tab per document, each with its own options and its viewer and
@@ -413,7 +259,7 @@ export function PdfAnnotate({ onCreated }: { onCreated: (l: AnalyteList) => void
         {docs.length > 0 && <span className="small muted">{docs.length} of up to {MAX_FILES} PDFs open; each has its own options, viewer and entity tables.</span>}
       </div>
       {!docs.length && (<>
-        <OptionsRow value={defaults} onChange={setDefaults} />
+        <OptionsRow value={defaults} onChange={setDefaults} what="PDF" />
         <p className="muted small">Choose one or more PDFs (up to {MAX_FILES}), or <em>Load example PDFs</em> for two papers; each opens in its own tab, annotated with the organism and types above (you can change them per document). The <em>Viewer</em> shows the pages exactly as in the file, with every recognised name highlighted on top; <em>Entities</em> lists them in sortable tables to filter and export. Click a highlight or a name for a summary of what it is. The PDFs stay in your browser: only their text is sent to the EXTRACT tagger (JensenLab). Up to {MAX_PAGES} pages and 50 MB per file; scanned PDFs without a text layer are not supported yet.</p>
       </>)}
       {note && <Note kind="info">{note}</Note>}

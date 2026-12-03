@@ -127,6 +127,23 @@ function(req, res) {
   })
 }
 
+#* Other identifiers of tagged genes and chemicals (NCBI Gene, UniProt, HGNC, ... ; ChEBI, ChEMBL, ...).
+#* Body: { kind: "genes" | "chemicals", ids: [...], organismTaxId }. Answer: { xrefs: { id: [{db, id, url}] } }.
+#* @post /textmining/xrefs
+#* @serializer flamejson
+function(req, res) {
+  api_handle(res, {
+    b <- body_of(req)
+    kind <- as.character(b$kind %||% "")[1]
+    if (!kind %in% names(EXTRACT_KINDS)) api_abort(400, "Unknown entity type.")
+    ids <- as.character(unlist(b$ids %||% list()))
+    if (length(ids) > 5000) api_abort(400, "At most 5,000 IDs at a time.")
+    taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L))
+    if (is.na(taxid)) api_abort(400, "Unknown organism.")
+    fetch_async(res, quote(list(xrefs = extract_entity_xrefs(kind, ids, taxid))), list(kind = kind, ids = ids, taxid = taxid))
+  })
+}
+
 #* What a tagged entity is: a short summary from the database that defines it (MyGene.info,
 #* PubChem, ENA taxonomy or EBI OLS). Body: { kind, id } as returned by /textmining/annotate.
 #* @post /textmining/describe

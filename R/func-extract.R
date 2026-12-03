@@ -399,3 +399,98 @@ extract_entity_summary <- function(kind, id) {
   .entity_summary_cache[[key]] <- out
   out
 }
+
+# ---- Other identifiers of tagged entities -------------------------------------------------
+# EXTRACT names genes by their STRING/Ensembl protein ID and chemicals by PubChem CID. For the
+# entity tables and exports these get their other common IDs: NCBI Gene, symbol, Ensembl gene,
+# UniProt and the organism's own database (HGNC, MGI, RGD, ...) from MyGene.info; ChEBI, ChEMBL,
+# DrugBank, CAS and InChIKey from PubChem. Asked in batches and kept for the session.
+.entity_xref_cache <- new.env()
+
+.xref <- function(db, id, url) list(db = db, id = as.character(id), url = url)
+
+#' A gene's other IDs from one MyGene.info hit (a list as parsed from its JSON).
+#' `query`: the protein ID asked (ENSMUSP...): only Ensembl genes of the same assembly prefix (ENSMUSG...) are kept.
+gene_xrefs_from_hit <- function(h, query = "") {
+  if (is.null(h) || isTRUE(h$notfound)) return(list())
+  enc <- function(x) utils::URLencode(as.character(x), reserved = TRUE)
+  ids <- function(x) unique(as.character(unlist(x)))
+  out <- list()
+  if (!is.null(h$symbol)) out[[length(out) + 1]] <- .xref("Symbol", h$symbol, "")
+  if (!is.null(h$entrezgene)) out[[length(out) + 1]] <- .xref("NCBI Gene", h$entrezgene, sprintf("https://www.ncbi.nlm.nih.gov/gene/%s", enc(h$entrezgene)))
+  ens <- h$ensembl; ensg <- ids(if (is.null(names(ens))) lapply(ens, `[[`, "gene") else ens$gene)
+  if (grepl("^ENS[A-Z]*P[0-9]", query)) { same <- ensg[startsWith(ensg, paste0(sub("P[0-9]+$", "", query), "G"))]; if (length(same)) ensg <- same }
+  for (g in ensg) out[[length(out) + 1]] <- .xref("Ensembl gene", g, sprintf("https://www.ensembl.org/id/%s", enc(g)))
+  for (u in ids(h$uniprot$`Swiss-Prot`)) out[[length(out) + 1]] <- .xref("UniProt", u, sprintf("https://www.uniprot.org/uniprotkb/%s", enc(u)))
+  if (!length(h$uniprot$`Swiss-Prot`)) for (u in head(ids(h$uniprot$TrEMBL), 3)) out[[length(out) + 1]] <- .xref("UniProt (TrEMBL)", u, sprintf("https://www.uniprot.org/uniprotkb/%s", enc(u)))
+  if (!is.null(h$HGNC)) out[[length(out) + 1]] <- .xref("HGNC", paste0("HGNC:", h$HGNC), sprintf("https://www.genenames.org/data/gene-symbol-report/#!/hgnc_id/HGNC:%s", enc(h$HGNC)))
+  if (!is.null(h$MGI)) out[[length(out) + 1]] <- .xref("MGI", h$MGI, sprintf("https://www.informatics.jax.org/marker/%s", enc(h$MGI)))
+  if (!is.null(h$RGD)) out[[length(out) + 1]] <- .xref("RGD", paste0("RGD:", sub("^RGD:", "", h$RGD)), sprintf("https://rgd.mcw.edu/rgdweb/report/gene/main.html?id=%s", enc(sub("^RGD:", "", h$RGD))))
+  for (db in c("ZFIN", "FLYBASE", "WormBase", "SGD", "TAIR")) if (!is.null(h[[db]])) {
+    v <- ids(h[[db]])[1]
+    out[[length(out) + 1]] <- .xref(c(ZFIN = "ZFIN", FLYBASE = "FlyBase", WormBase = "WormBase", SGD = "SGD", TAIR = "TAIR")[[db]], v, "")
+  }
+  out
+}
+
+#' A compound's other IDs from its PubChem synonyms and InChIKey.
+chemical_xrefs_from_synonyms <- function(cid, synonyms, inchikey = NULL) {
+  syn <- as.character(unlist(synonyms))
+  pick <- function(re) { m <- grep(re, syn, value = TRUE, perl = TRUE); if (length(m)) m[[1]] else NULL }
+  out <- list(.xref("PubChem CID", cid, sprintf("https://pubchem.ncbi.nlm.nih.gov/compound/%s", cid)))
+  if (!is.null(x <- pick("^CHEBI:[0-9]+$"))) out[[length(out) + 1]] <- .xref("ChEBI", x, sprintf("https://www.ebi.ac.uk/chebi/searchId.do?chebiId=%s", x))
+  if (!is.null(x <- pick("^CHEMBL[0-9]+$"))) out[[length(out) + 1]] <- .xref("ChEMBL", x, sprintf("https://www.ebi.ac.uk/chembl/explore/compound/%s", x))
+  if (!is.null(x <- pick("^DB[0-9]{5}$"))) out[[length(out) + 1]] <- .xref("DrugBank", x, sprintf("https://go.drugbank.com/drugs/%s", x))
+  if (!is.null(x <- pick("^[1-9][0-9]{1,6}-[0-9]{2}-[0-9]$"))) out[[length(out) + 1]] <- .xref("CAS", x, "")
+  if (length(inchikey) && nzchar(inchikey %||% "")) out[[length(out) + 1]] <- .xref("InChIKey", inchikey, "")
+  out
+}
+
+.gene_xrefs <- function(ids, taxid) {
+  q <- sub("^[0-9]+\\.", "", ids)                       # STRING IDs carry the taxid: 10090.ENSMUSP...
+  out <- stats::setNames(vector("list", length(ids)), ids)
+  for (chunk in split(seq_along(ids), ceiling(seq_along(ids) / 500))) {
+    resp <- httr::POST(MYGENE_API, encode = "form", httr::timeout(60), body = list(
+      q = paste(q[chunk], collapse = ","), species = as.character(as.integer(taxid)), size = "1",
+      scopes = "ensembl.protein,ensembl.gene,entrezgene,uniprot,symbol,locus_tag",
+      fields = "symbol,entrezgene,ensembl.gene,uniprot,HGNC,MGI,RGD,ZFIN,FLYBASE,WormBase,SGD,TAIR"))
+    if (httr::status_code(resp) >= 400) stop(sprintf("MyGene.info answered with HTTP %d.", httr::status_code(resp)))
+    hits <- jsonlite::fromJSON(httr::content(resp, as = "text", encoding = "UTF-8"), simplifyVector = FALSE)
+    byQuery <- list()
+    for (h in hits) { k <- as.character(h$query %||% ""); if (is.null(byQuery[[k]])) byQuery[[k]] <- h }
+    for (i in chunk) out[[ids[i]]] <- gene_xrefs_from_hit(byQuery[[q[i]]], q[i])
+  }
+  out
+}
+
+.chemical_xrefs <- function(ids) {
+  cid <- suppressWarnings(as.integer(sub("^CID[ms]?0*", "", ids)))
+  out <- stats::setNames(lapply(ids, function(i) list()), ids)
+  ok <- which(!is.na(cid))
+  for (chunk in split(ok, ceiling(seq_along(ok) / 100))) {
+    cids <- paste(unique(cid[chunk]), collapse = ",")
+    syn <- tryCatch(.json_get(sprintf("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/%s/synonyms/JSON", cids))$InformationList$Information, error = function(e) list())
+    key <- tryCatch(.json_get(sprintf("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/%s/property/InChIKey/JSON", cids))$PropertyTable$Properties, error = function(e) list())
+    synOf <- stats::setNames(lapply(syn, `[[`, "Synonym"), vapply(syn, function(s) as.character(s$CID %||% ""), ""))
+    keyOf <- stats::setNames(lapply(key, function(k) k$InChIKey %||% ""), vapply(key, function(k) as.character(k$CID %||% ""), ""))
+    for (i in chunk) out[[ids[i]]] <- chemical_xrefs_from_synonyms(cid[i], synOf[[as.character(cid[i])]], keyOf[[as.character(cid[i])]])
+  }
+  out
+}
+
+#' Other IDs of tagged entities: { id: [ {db, id, url}, ... ] } for genes (of `taxid`) and chemicals;
+#' other kinds already carry their usual ID (GO, NCBI Taxonomy, DOID, BTO, ENVO, HP/MP) and get none.
+extract_entity_xrefs <- function(kind, ids, taxid = 9606L) {
+  ids <- unique(trimws(as.character(unlist(ids)))); ids <- ids[grepl("^[A-Za-z0-9:._-]{1,80}$", ids)]
+  if (!kind %in% c("genes", "chemicals") || !length(ids)) return(stats::setNames(list(), character(0)))
+  if (length(ids) > 5000) stop("At most 5,000 IDs at a time.")
+  keys <- paste(kind, taxid, ids)
+  have <- vapply(keys, function(k) !is.null(.entity_xref_cache[[k]]), TRUE)
+  if (any(!have)) {
+    todo <- ids[!have]
+    got <- if (kind == "genes") .gene_xrefs(todo, taxid) else .chemical_xrefs(todo)
+    if (length(ls(.entity_xref_cache)) >= 50000) rm(list = ls(.entity_xref_cache), envir = .entity_xref_cache)
+    for (id in todo) .entity_xref_cache[[paste(kind, taxid, id)]] <- got[[id]] %||% list()
+  }
+  stats::setNames(lapply(keys, function(k) .entity_xref_cache[[k]]), ids)
+}

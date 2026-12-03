@@ -840,7 +840,7 @@ html, body { overflow-x: clip; }
 /* PDF annotation (text mining of PDF documents) */
 .pdfdoc-pick { position: relative; overflow: hidden; cursor: pointer; }
 .pdfdoc-pick input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.pdfdoc-kinds, .pdfdoc-legend { gap: 4px 14px; }
+.pdfdoc-kinds { gap: 4px 14px; }
 .pdfdoc-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: middle; }
 .pdfdoc-bar { align-items: center; gap: 8px; }
 .pdfdoc-pages { max-height: 70vh; overflow: auto; background: var(--surface-2, #e5e7eb); border-radius: var(--radius-md); padding: 12px 0; }
@@ -869,7 +869,34 @@ html, body { overflow-x: clip; }
 .pdfdoc-tab-name { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .pdfdoc-tab .pdfdoc-tab-x { padding-left: 0; color: var(--muted-color); }
 .pdfdoc [hidden] { display: none !important; }  /* .stack-sm and .row set display, which would override the hidden attribute */
-.pdfdoc-options { padding: 8px 0 4px; }
+.pdfdoc-options { margin: 4px 0 2px; padding: 8px 14px 12px; border: 1px solid var(--border-color-dark, var(--border-color)); border-radius: var(--radius-md); background: var(--surface-2, #f8fafc); min-width: 0; }
+.pdfdoc-options > legend { padding: 0 6px; font-weight: 600; font-size: .9rem; }
+.pdfdoc-options-hint { margin: 0; }
+/* The viewer's highlight toggles: chips, so they do not look like the annotation settings above. */
+.pdfdoc-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; }
+.pdfdoc-legend-title { font-weight: 600; margin-right: 2px; }
+.pdfdoc-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font: inherit; font-size: .8rem; cursor: pointer;
+  border: 1px solid var(--border-color); background: transparent; color: var(--muted-color); text-decoration: line-through; opacity: .75; }
+.pdfdoc-chip.on { border-color: var(--chip); background: color-mix(in srgb, var(--chip) 14%, transparent); color: inherit; text-decoration: none; opacity: 1; }
+.pdfdoc-chip:focus-visible { outline: 2px solid var(--link-color); outline-offset: 1px; }
+.pdfdoc-chip-n { font-variant-numeric: tabular-nums; color: var(--muted-color); }
+.pdfdoc-legend-all { display: inline-flex; gap: 2px; margin-left: 4px; }
+.pdfdoc-expand { gap: 2px; }
+.pdfdoc-xrefs { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.pdfdoc-xref { white-space: nowrap; }
+/* Spreadsheet viewer */
+.sheetdoc-sheets { display: flex; flex-wrap: wrap; gap: 4px; }
+.sheetdoc-sheets button { border: 1px solid var(--border-color); border-radius: 999px; background: none; padding: 3px 12px; font: inherit; font-size: .82rem; cursor: pointer; color: inherit; }
+.sheetdoc-sheets button.active { background: var(--accent-color-light); border-color: var(--accent-color-hover, var(--link-color)); font-weight: 600; }
+.sheetdoc-grid { position: relative; max-height: 70vh; overflow: auto; border: 1px solid var(--border-color); border-radius: var(--radius-md); }
+.sheetdoc-grid table { border-collapse: collapse; font-size: .82rem; }
+.sheetdoc-grid th, .sheetdoc-grid td { border: 1px solid var(--border-color); padding: 3px 6px; vertical-align: top; }
+.sheetdoc-grid td { max-width: 420px; min-width: 60px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheetdoc-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-2, #f3f4f6); font-weight: 500; color: var(--muted-color); }
+.sheetdoc-grid tbody th { position: sticky; left: 0; z-index: 1; background: var(--surface-2, #f3f4f6); font-weight: 500; color: var(--muted-color); text-align: right; }
+.sheetdoc-grid .sheetdoc-corner { left: 0; z-index: 3; }
+.sheetdoc-hl { background: color-mix(in srgb, var(--hl) 24%, transparent); box-shadow: inset 0 -2px 0 var(--hl); color: inherit; border-radius: 2px; padding: 0 1px; cursor: pointer; }
+.sheetdoc-hl:hover { background: color-mix(in srgb, var(--hl) 40%, transparent); }
 .pdfdoc-pop { width: 380px; max-width: calc(100% - 8px); max-height: 60vh; overflow: auto; }
 .pdfdoc-pop-entry { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border-color); }
 .pdfdoc-summary { line-height: 1.45; }
