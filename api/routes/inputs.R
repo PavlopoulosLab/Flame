@@ -127,6 +127,20 @@ function(req, res) {
   })
 }
 
+#* What a tagged entity is: a short summary from the database that defines it (MyGene.info,
+#* PubChem, ENA taxonomy or EBI OLS). Body: { kind, id } as returned by /textmining/annotate.
+#* @post /textmining/describe
+#* @serializer flamejson
+function(req, res) {
+  api_handle(res, {
+    b <- body_of(req)
+    kind <- as.character(b$kind %||% "")[1]; id <- trimws(as.character(b$id %||% "")[1])
+    if (!kind %in% names(EXTRACT_KINDS)) api_abort(400, "Unknown entity type.")
+    if (!grepl("^[A-Za-z0-9:._-]{1,80}$", id)) api_abort(400, "Invalid entity ID.")
+    fetch_async(res, quote(extract_entity_summary(kind, id)), list(kind = kind, id = id))
+  })
+}
+
 #* Parse a table and suggest column roles. Body: { text, fileName?, kind: volcano|reduction }
 #* @post /table/prepare
 #* @serializer flamejson

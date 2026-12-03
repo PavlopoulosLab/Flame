@@ -316,3 +316,86 @@ extract_document_entities <- function(text, species, kinds = names(EXTRACT_KINDS
   rownames(df) <- NULL
   df
 }
+
+
+# ---- What a tagged entity is: a short summary from the database that defines it -------------
+
+.entity_summary_cache <- new.env()
+ENTITY_SUMMARY_SOURCES <- c(genes = "NCBI Gene (via MyGene.info)", chemicals = "PubChem", organisms = "ENA taxonomy",
+                            process = "Gene Ontology (EBI OLS)", component = "Gene Ontology (EBI OLS)", `function` = "Gene Ontology (EBI OLS)",
+                            tissues = "BRENDA Tissue Ontology (EBI OLS)", diseases = "Disease Ontology (EBI OLS)",
+                            environments = "Environment Ontology (EBI OLS)", phenotypes = "EBI OLS")
+
+.json_get <- function(url, query = NULL) jsonlite::fromJSON(.http_text(url, query, timeout = 20), simplifyVector = FALSE)
+.first_text <- function(x) { x <- unlist(x); x <- x[!is.na(x) & nzchar(trimws(x))]; if (length(x)) trimws(x[[1]]) else "" }
+
+.summary_gene <- function(id) {
+  if (grepl("-miR-|-let-", id, ignore.case = TRUE)) return(list(title = id, summary = "A microRNA (see miRBase for its sequence and targets).", sourceUrl = ""))
+  pid <- sub("^[0-9]+\\.", "", id)                                       # STRING IDs carry the taxid: 10090.ENSMUSP...
+  q <- if (grepl("^ENS[A-Z]*P[0-9]", pid)) paste0("ensembl.protein:", pid) else pid
+  hit <- .json_get(MYGENE_API, list(q = q, fields = "symbol,name,summary,entrezgene", size = 1))$hits
+  if (!length(hit)) return(list(title = id, summary = "", sourceUrl = ""))
+  h <- hit[[1]]
+  list(title = paste0(h$symbol %||% id, if (!is.null(h$name)) paste0(" \u2014 ", h$name) else ""), summary = .first_text(h$summary),
+       sourceUrl = if (!is.null(h$entrezgene)) sprintf("https://www.ncbi.nlm.nih.gov/gene/%s", h$entrezgene) else "")
+}
+
+.summary_chemical <- function(id) {
+  cid <- suppressWarnings(as.integer(sub("^CID[ms]?0*", "", id)))
+  if (is.na(cid)) stop("Not a PubChem compound ID.")
+  info <- .json_get(sprintf("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/%d/description/JSON", cid))$InformationList$Information
+  title <- .first_text(lapply(info, `[[`, "Title"))
+  ds <- Filter(function(i) !is.null(i$Description), info)
+  src <- vapply(ds, function(i) i$DescriptionSourceName %||% "", "")
+  # ChEBI says what the compound is; other sources often give only a hazard or regulatory note.
+  pick <- c(which(src == "ChEBI"), grep("NCI Thesaurus|DrugBank|LiverTox|MeSH", src), seq_along(ds))[1]
+  list(title = if (nzchar(title)) title else id, summary = if (length(ds)) .first_text(ds[[pick]]$Description) else "",
+       source = if (length(ds)) paste0("PubChem (", src[pick], ")") else "PubChem",
+       sourceUrl = sprintf("https://pubchem.ncbi.nlm.nih.gov/compound/%d", cid))
+}
+
+.summary_organism <- function(id) {
+  if (!grepl("^[0-9]+$", id)) stop("Not an NCBI Taxonomy ID.")
+  t <- .json_get(sprintf("https://www.ebi.ac.uk/ena/taxonomy/rest/tax-id/%s", id))
+  lineage <- sub(";\\s*$", "", t$lineage %||% "")
+  list(title = paste0(t$scientificName %||% id, if (!is.null(t$commonName)) paste0(" (", t$commonName, ")") else ""),
+       summary = paste0(tools::toTitleCase(t$rank %||% "taxon"), if (nzchar(lineage)) paste0(" \u00b7 lineage: ", lineage) else ""),
+       sourceUrl = sprintf("https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=%s", id))
+}
+
+.summary_term <- function(id) {
+  prefix <- sub(":.*$", "", id)
+  if (!grepl("^[A-Za-z]+:[A-Za-z0-9_]+$", id)) stop("Not an ontology term ID.")
+  # The term from its own ontology (other ontologies import it, often without a definition).
+  terms <- tryCatch(.json_get(sprintf("https://www.ebi.ac.uk/ols4/api/ontologies/%s/terms", tolower(prefix)), list(obo_id = id))$`_embedded`$terms,
+                    error = function(e) NULL)
+  if (!length(terms)) {
+    all <- .json_get("https://www.ebi.ac.uk/ols4/api/terms", list(obo_id = id, size = 100))$`_embedded`$terms
+    def <- Filter(function(t) isTRUE(t$is_defining_ontology), all)
+    terms <- if (length(def)) def else all
+  }
+  if (!length(terms)) return(list(title = id, summary = "", sourceUrl = ""))
+  t <- terms[[1]]
+  list(title = t$label %||% id, summary = .first_text(t$description), source = paste0("EBI OLS (", toupper(t$ontology_prefix %||% prefix), ")"),
+       sourceUrl = sprintf("https://www.ebi.ac.uk/ols4/search?q=%s", utils::URLencode(id, reserved = TRUE)))
+}
+
+#' A short description of a tagged entity: genes from MyGene.info (NCBI Gene summary), chemicals
+#' from PubChem (ChEBI's description first), organisms from ENA taxonomy (rank and lineage), GO,
+#' disease, tissue, environment and phenotype terms from their ontology in EBI OLS. Returns
+#' list(kind, id, title, summary, source, sourceUrl); summary is "" when the source has none.
+extract_entity_summary <- function(kind, id) {
+  kind <- as.character(kind %||% "")[1]; id <- trimws(as.character(id %||% "")[1])
+  if (!kind %in% names(EXTRACT_KINDS)) stop("Unknown entity type.")
+  if (!grepl("^[A-Za-z0-9:._-]{1,80}$", id)) stop("Invalid entity ID.")
+  key <- paste(kind, id)
+  hit <- .entity_summary_cache[[key]]
+  if (!is.null(hit)) return(hit)
+  s <- switch(kind, genes = .summary_gene(id), chemicals = .summary_chemical(id), organisms = .summary_organism(id), .summary_term(id))
+  # [[ ]], not $: s$source would partially match s$sourceUrl.
+  out <- list(kind = kind, id = id, title = s[["title"]] %||% id, summary = substr(s[["summary"]] %||% "", 1, 2000),
+              source = s[["source"]] %||% ENTITY_SUMMARY_SOURCES[[kind]], sourceUrl = s[["sourceUrl"]] %||% "")
+  if (length(ls(.entity_summary_cache)) >= 5000) rm(list = ls(.entity_summary_cache), envir = .entity_summary_cache)
+  .entity_summary_cache[[key]] <- out
+  out
+}

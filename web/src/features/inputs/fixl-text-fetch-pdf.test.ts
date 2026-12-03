@@ -40,7 +40,7 @@ vi.mock('../../api/client', () => ({
   api: (path: string, opts: { body: any }) => new Promise((resolve, reject) => { h.calls.push({ path, body: opts.body, resolve, reject }) }),
   saveText: (text: string) => { h.saved.push(text) },
 }))
-vi.mock('../../components/ui', () => ({ BusyBar: () => null, ErrorNote: () => null, Note: () => null, OrganismPicker: () => null }))
+vi.mock('../../components/ui', () => ({ BusyBar: () => null, ErrorNote: () => null, Note: () => null, OrganismPicker: () => null, Segmented: () => null }))
 vi.mock('./InputModal', () => ({ SaveList: () => null }))
 
 const { PdfAnnotate } = await import('./PdfAnnotate')
@@ -55,18 +55,21 @@ const all = (n: any, out: any[] = []): any[] => {
 const find = (tree: any, ok: (e: any) => boolean) => all(tree).find(ok)
 const flat = (c: any): string => (Array.isArray(c) ? c.map(flat).join('') : c == null || typeof c === 'boolean' ? '' : typeof c === 'object' ? flat(c.props?.children) : String(c))
 const flush = async () => { for (let k = 0; k < 5; k++) await new Promise((r) => setTimeout(r, 0)) }
-/** One render of the page, its document and its pages, then their effects. */
+/** One render of the page, its document, the document's options row and its pages, then their effects. */
 const cycle = () => {
   h.i = 0
   const top = PdfAnnotate({ onCreated: () => {} }) as any
-  const doc = find(top, (e) => typeof e.type === 'function' && 'rerun' in e.props)
-  let docTree: any = null; const pages: any[] = []
+  const doc = find(top, (e) => typeof e.type === 'function' && 'onOptions' in e.props)
+  let docTree: any = null, options: any = null; const pages: any[] = []
   if (doc) {
     h.i = 1000; docTree = doc.type(doc.props)
+    // Each document has its own options (organism, types, Annotate again): a component without hooks.
+    const row = find(docTree, (e) => typeof e.type === 'function' && e.type.name === 'OptionsRow')
+    options = row.type(row.props)
     all(docTree).filter((e) => typeof e.type === 'function' && 'onHits' in e.props).forEach((p, m) => { h.i = 2000 + 1000 * m; pages.push(p.type(p.props)) })
   }
   const fx = h.fx; h.fx = []; fx.forEach((f) => f())
-  return { top, docTree, pages }
+  return { top, docTree, options, pages }
 }
 const settle = async () => { let r = cycle(); for (let k = 0; k < 8; k++) { await flush(); r = cycle() } return r }
 const ENTITIES = [
@@ -99,9 +102,10 @@ describe('L13: a name tagged as two kinds counts under both', () => {
     const legend = (label: string) => flat(find(docTree, (e) => e.type === 'label' && flat(e.props.children).includes(label)).props.children)
     expect(legend('Chemicals')).toContain('(2)')
     expect(legend('Genes / proteins')).toContain('(3)')
-    find(docTree, (e) => e.type === 'button' && flat(e.props.children) === 'Entities (CSV)').props.onClick()
-    expect(h.saved[0]).toContain('insulin,Chemicals,CID_INS,,2,')
-    expect(h.saved[0]).toContain('insulin,Genes / proteins,ENSP_INS,,2,')
+    find(docTree, (e) => e.type === 'button' && flat(e.props.children) === 'CSV').props.onClick()
+    // Name, Type, ID, Mentions, Pages, Ambiguous, Link
+    expect(h.saved[0]).toContain('insulin,Chemicals,CID_INS,2,1,,')
+    expect(h.saved[0]).toContain('insulin,Genes / proteins,ENSP_INS,2,1,,')
   })
 
   it('hiding genes keeps the chemical highlights', async () => {
@@ -114,13 +118,13 @@ describe('L13: a name tagged as two kinds counts under both', () => {
 
 describe('L24: genes are saved under the organism used to tag them', () => {
   it('a new organism applies after Annotate again', async () => {
-    const { top } = await openPdf()
+    const { options } = await openPdf()
     expect(h.calls.at(-1)!.body.organismTaxId).toBe(9606)
-    find(top, (e) => e.type === OrganismPicker).props.onChange(10090)
+    find(options, (e) => e.type === OrganismPicker).props.onChange(10090)
     let r = await settle()
     expect(find(r.docTree, (e) => e.type === SaveList).props.organism).toBe(9606)
-    expect(flat(find(r.docTree, (e) => e.type === Note && flat(e.props.children).includes('Annotate again'))?.props.children)).toContain('organism used before')
-    find(r.top, (e) => e.type === 'button' && flat(e.props.children).startsWith('Annotate again')).props.onClick()
+    expect(find(r.docTree, (e) => e.type === Note && flat(e.props.children).includes('organism used before'))).toBeDefined()
+    find(r.options, (e) => e.type === 'button' && flat(e.props.children).startsWith('Annotate again')).props.onClick()
     await settle()
     const c = h.calls.at(-1)!
     expect(c.body.organismTaxId).toBe(10090)

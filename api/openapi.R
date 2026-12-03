@@ -161,6 +161,8 @@ BODIES <- list(
   "POST /api/v1/inputs/textmining/annotate" = .obj(list(text = STR("A document's text."), organismTaxId = TAXID,
       kinds = STRS("Entity kinds (default all): genes, chemicals, organisms, process, component, function, tissues, diseases, environments, phenotypes.")), "text",
     example = list(text = "TP53 activates CDKN1A and MDM2 after DNA damage in liver cancer.", organismTaxId = 9606)),
+  "POST /api/v1/inputs/textmining/describe" = .obj(list(kind = STR("Entity kind, as returned by /textmining/annotate (genes, chemicals, organisms, process, component, function, tissues, diseases, environments, phenotypes)."),
+      id = STR("The entity's ID, as returned by /textmining/annotate.")), c("kind", "id"), example = list(kind = "process", id = "GO:0006915")),
   "POST /api/v1/inputs/table/prepare" = .obj(list(text = TEXT, fileName = STR(), kind = STR("volcano | reduction")), c("text", "kind")),
   "POST /api/v1/inputs/volcano/points" = .obj(list(text = TEXT, fileName = STR(), mapping = .obj(list(id = STR("Gene column"), logfc = STR("log2FC column"), pvalue = STR("p-value column"))),
                                                    pThreshold = NUM(), lfcThreshold = NUM()), c("text", "mapping")),

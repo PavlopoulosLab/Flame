@@ -251,7 +251,8 @@ export function IdFormatSelect({ value, onChange, label = 'ID format' }: { value
 /** Read a text file in the browser (size-checked before reading). */
 const fmtSize = (bytes: number) => (bytes >= 1024 * 1024 ? `${+(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`)
 
-export function FileDrop({ accept, onText, maxBytes = 1024 * 1024 }: { accept: string; onText: (text: string, name: string) => void; maxBytes?: number }) {
+/** `onText` gets the file read as text; with `onFile` the caller reads it (e.g. a binary .xlsx) instead. */
+export function FileDrop({ accept, onText, onFile, maxBytes = 1024 * 1024 }: { accept: string; onText?: (text: string, name: string) => void; onFile?: (file: File) => void; maxBytes?: number }) {
   const [error, setError] = useState<string | null>(null)
   const [drag, setDrag] = useState(false)
   const read = (file: File | undefined) => {
@@ -261,7 +262,8 @@ export function FileDrop({ accept, onText, maxBytes = 1024 * 1024 }: { accept: s
       return
     }
     setError(null)
-    file.text().then((t) => onText(t, file.name))
+    if (onFile) onFile(file)
+    else file.text().then((t) => onText?.(t, file.name))
   }
   return (
     <div

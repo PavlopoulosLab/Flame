@@ -12,6 +12,7 @@ import { PaletteSelect } from '../../components/PaletteSelect'
 import { METHODS, type InputKind } from './MethodPicker'
 import { FetchInput } from './FetchInput'
 import { saveXlsx } from '../../lib/xlsx'
+import { TEXT_FILE_ACCEPT, TEXT_MAX_CHARS, capText, fileToText } from '../../lib/textFile'
 import { usePlainSelection } from '../../lib/imageExport'
 import { ExportImageButton } from '../../components/ExportImage'
 import { htmlSource } from '../../components/viz'
@@ -331,7 +332,18 @@ function TextMining({ example, onClose, onCreated, title }: P) {
   const [sort, setSort] = useState<{ key: HitSortKey; dir: 1 | -1 }>({ key: 'order', dir: 1 })
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
-  const ex = useExample('textmining', example, (t) => setText(t))
+  // A text, CSV/TSV or Excel file: its text goes into the box (cut to what the tagger takes, and said so).
+  const [fromFile, setFromFile] = useState<{ name: string; total: number; capped: boolean } | null>(null)
+  const ex = useExample('textmining', example, (t) => { setText(t); setFromFile(null) })
+  const [fileErr, setFileErr] = useState<unknown>(null)
+  const loadFile = (f: File) => {
+    setFileErr(null)
+    fileToText(f).then((t) => {
+      const c = capText(t)
+      if (!c.text.trim()) throw new Error(`No text was found in ${f.name}.`)
+      setText(c.text); setFromFile({ name: f.name, total: c.total, capped: c.capped })
+    }).catch((e) => { setFileErr(e); setFromFile(null) })
+  }
   const extract = () => {
     setBusy(true)
     setErr(null)
@@ -365,6 +377,8 @@ function TextMining({ example, onClose, onCreated, title }: P) {
   return (
     <Modal title={title} onClose={onClose} size="xl" subtitle="Names are recognised with the EXTRACT tagger (JensenLab).">
       <Segmented label="Source" value={mode} onChange={setMode} options={[{ value: 'text', label: 'Paste text' }, { value: 'pdf', label: 'PDF document' }]} />
+      <p className="muted small pdfdoc-onthefly">For more advanced document annotation (named-entity recognition) and co-occurrence analysis, use{' '}
+        <a href="https://onthefly.pavlopouloslab.info" target="_blank" rel="noopener noreferrer">OnTheFly 2.0 ↗</a></p>
       {mode === 'pdf' && <PdfAnnotate onCreated={onCreated} />}
       {mode === 'text' && (<>
       <div className="row between">
@@ -372,7 +386,12 @@ function TextMining({ example, onClose, onCreated, title }: P) {
         <OrganismPicker value={organism} onChange={(t) => { if (t !== organism) { setRows(null); setHits([]); setChosen(new Set()) } setOrganism(t) }} label="Organism of the text" />
         <button className="btn btn-ghost btn-sm" onClick={ex.load}>Load example</button>
       </div>
-      <textarea className="input" rows={7} value={text} maxLength={500000} onChange={(e) => setText(e.target.value)} placeholder="Paste an abstract or any text…" aria-label="Text" />
+      <textarea className="input" rows={7} value={text} maxLength={TEXT_MAX_CHARS} onChange={(e) => setText(e.target.value)} placeholder="Paste an abstract or any text…" aria-label="Text" />
+      <FileDrop accept={TEXT_FILE_ACCEPT} maxBytes={20 * 1024 * 1024} onFile={loadFile} />
+      {fromFile && (fromFile.capped
+        ? <Note kind="warning">{fromFile.name} has {fromFile.total.toLocaleString('en-US')} characters of text; only the first {TEXT_MAX_CHARS.toLocaleString('en-US')} are used (the most the EXTRACT tagger takes at once). Split the file to look through the rest.</Note>
+        : <p className="muted small">Text of {fromFile.name}{/\.xlsx$/i.test(fromFile.name) ? ' (all sheets: one line per row, cells separated by |)' : ''}.</p>)}
+      <ErrorNote error={fileErr} />
       <div className="row between">
         <span className="muted small">{text.length.toLocaleString()} characters</span>
         <button className="btn btn-secondary" disabled={text.trim().length < 3 || busy} onClick={extract}>{busy ? 'Finding genes…' : 'Find genes'}</button>
