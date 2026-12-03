@@ -462,25 +462,36 @@ norma_payload_for_x2k <- function(r, name = "X2K network", withTargets = TRUE) {
     m <- intersect(unique(c(p$label[[kid]], as.character(unlist(k$overlap)))), inNet)
     if (is.null(k) || length(m) < 2) return(NULL)
     list(name = substr(paste("Substrates of", p$label[[kid]]), 1, 60), members = as.list(m),
-         description = sprintf("%s (rank %d, P = %s) and its substrates in the network (KEA)", p$label[[kid]], as.integer(k$rank), format(signif(k$score, 3))))
+         description = sprintf("%s (rank %s, P = %s) and its substrates in the network (KEA)", p$label[[kid]], .x2k_rank(k$rank), .x2k_fmt_p(k$score)))
   }))
-  tgt <- if (withTargets && nrow(p$targets)) Filter(Negate(is.null), lapply(unique(p$targets$tf), function(tf) {
-    m <- intersect(unique(c(p$label[[tf]], p$targets$gene[p$targets$tf == tf])), inNet)
-    if (length(m) < 2) NULL else list(name = substr(paste("Targets of", p$label[[tf]]), 1, 60), members = as.list(m), description = paste0(p$label[[tf]], " (", tf, ") and its targets in your list (ChEA)"))
+  # One group per factor name: X2K can list a factor twice (MYC_CHEA and MYC_ENCODE), and both sets of targets count.
+  tgt <- if (withTargets && nrow(p$targets)) Filter(Negate(is.null), lapply(unique(unname(p$label[p$targets$tf])), function(l) {
+    tfs <- unique(p$targets$tf[p$label[p$targets$tf] == l])
+    m <- intersect(unique(c(l, p$targets$gene[p$targets$tf %in% tfs])), inNet)
+    if (length(m) < 2) NULL else list(name = substr(paste("Targets of", l), 1, 60), members = as.list(m),
+                                      description = paste0(l, " (", paste(tfs, collapse = ", "), ") and its targets in your list (ChEA)"))
   })) else list()
   annotations <- Filter(function(a) length(a$groups) > 0, list(list(name = "Kinase substrates", groups = subs), list(name = "Transcription factor targets", groups = tgt)))
   # Node details: kind, P-value and rank, shown when a node is clicked and searchable.
+  # Nodes that share a label are one node in NORMA: it shows the strongest of them (kinase, then factor, then lowest P).
   nodes <- lapply(inNet, function(n) {
-    i <- names(p$label)[match(n, p$label)]
-    if (is.na(i)) return(list(id = n, Kind = "Gene of your list"))
-    out <- list(id = n, Kind = c(tf = "Transcription factor", other = "Connecting protein", kinase = "Kinase")[[p$type[[i]]]], Details = .x2k_describe(p, i))
+    ids <- names(p$label)[p$label == n]
+    if (!length(ids)) return(list(id = n, Kind = "Gene of your list"))
+    i <- .x2k_best(p, ids)
+    out <- list(id = n, Kind = c(tf = "Transcription factor", other = "Connecting protein", kinase = "Kinase")[[p$type[[i]]]], Details = .x2k_node_details(p, i))
     k <- p$kinases[[n]]
-    if (p$type[[i]] == "kinase" && !is.null(k)) { out$`P-value` <- signif(k$score, 3); out$Rank <- as.integer(k$rank) }
+    if (p$type[[i]] == "kinase" && !is.null(k)) {
+      if (!is.na(s <- .x2k_num(k$score))) out$`P-value` <- signif(s, 3)
+      if (length(r <- suppressWarnings(as.integer(k$rank))) == 1 && !is.na(r)) out$Rank <- r
+    }
     out
   })
+  # -log10 P per node, the strongest value when several kinases or factors share a label; a missing P is left out.
   expression <- list()
-  for (kid in p$id[p$type == "kinase"]) { k <- p$kinases[[p$label[[kid]]]]; if (!is.null(k) && is.finite(k$score)) expression[[p$label[[kid]]]] <- round(-log10(max(k$score, 1e-300)), 3) }
-  for (t in p$tfs) { l <- p$label[[as.character(t$source)]]; if (is.finite(t$pvalue %||% NA)) expression[[l]] <- round(-log10(max(t$pvalue, 1e-300)), 3) }
+  for (i in p$id[p$type %in% c("kinase", "tf")]) {
+    s <- .x2k_p(p, i); l <- p$label[[i]]
+    if (!is.na(s)) expression[[l]] <- max(expression[[l]] %||% -Inf, round(-log10(max(s, 1e-300)), 3))
+  }
   list(name = substr(name, 1, 80), edges = edges, nodes = nodes, groups = groups, annotations = annotations, expression = expression,
        settings = list(layout = "fr", showGroupHulls = TRUE, nodeFillSelect = "groups", edgeDirection = "data"))
 }

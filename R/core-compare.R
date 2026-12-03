@@ -42,7 +42,11 @@ compare_run_label <- function(m) m$label %||% m$runLabel %||% paste0(m$toolName,
 #' automatic label, gets its automatic label added: "Up genes · g:Profiler (3)".
 #' Run labels for Arena3D nodes and NORMA groups: kept to letters, digits and ()_.- (as before), never empty
 #' (a title in another script falls back to "Tool (n)") and all different.
+#' Runs from comparison_runs_meta carry their exportLabel, made over all runs of the comparison, and keep it:
+#' the export dialog shows those same labels, and they stay unique when only some runs are active.
 compare_export_labels <- function(runs) {
+  given <- vapply(runs, function(r) as.character(r$exportLabel %||% NA_character_)[1], "")
+  if (length(runs) && !anyNA(given)) return(given)
   clean <- function(x) trimws(substr(gsub("[^A-Za-z0-9 ()_.-]", "", as.character(x %||% "")[1]), 1, 60))
   lab <- vapply(runs, function(r) {
     l <- clean(r$label)
@@ -314,7 +318,7 @@ cmp_overview_chart <- function(cs, data, activeRunIds) {
 #' Run metadata for the client (labels, tools, organisms)
 comparison_runs_meta <- function(cs) {
   meta <- cs$getRunMetadata()
-  lapply(names(meta), function(id) {
+  out <- lapply(names(meta), function(id) {
     m <- meta[[id]]
     list(id = id, tool = m$toolName, displayNumber = m$displayNumber,
          label = compare_run_label(m), custom = length(m$runLabel) > 0 && nzchar(m$runLabel[1]),
@@ -322,6 +326,10 @@ comparison_runs_meta <- function(cs) {
          datasources = as.list(m$datasources), threshold = m$threshold, metric = m$metric,
          inputSize = m$inputSize, mappedSize = m$mappedSize)
   })
+  # The name the run gets as an Arena3D node or NORMA group (letters, digits and ()_.- only), shown in the export dialog.
+  ex <- compare_export_labels(out)
+  for (i in seq_along(out)) out[[i]]$exportLabel <- ex[i]
+  out
 }
 
 #' Build data for one comparison tab

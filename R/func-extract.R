@@ -463,34 +463,58 @@ chemical_xrefs_from_synonyms <- function(cid, synonyms, inchikey = NULL) {
   out
 }
 
-.chemical_xrefs <- function(ids) {
+#' Chemicals' other IDs from PubChem, in chunks of 100 CIDs. A chunk PubChem did not answer
+#' (HTTP error, throttling, timeout) still gets its PubChem CID, and its IDs are listed in
+#' attr(out, "failed") so they are neither cached nor reported as complete.
+.chemical_xrefs <- function(ids, json_get = .json_get) {
   cid <- suppressWarnings(as.integer(sub("^CID[ms]?0*", "", ids)))
   out <- stats::setNames(lapply(ids, function(i) list()), ids)
+  failed <- character(0)
   ok <- which(!is.na(cid))
   for (chunk in split(ok, ceiling(seq_along(ok) / 100))) {
     cids <- paste(unique(cid[chunk]), collapse = ",")
-    syn <- tryCatch(.json_get(sprintf("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/%s/synonyms/JSON", cids))$InformationList$Information, error = function(e) list())
-    key <- tryCatch(.json_get(sprintf("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/%s/property/InChIKey/JSON", cids))$PropertyTable$Properties, error = function(e) list())
-    synOf <- stats::setNames(lapply(syn, `[[`, "Synonym"), vapply(syn, function(s) as.character(s$CID %||% ""), ""))
-    keyOf <- stats::setNames(lapply(key, function(k) k$InChIKey %||% ""), vapply(key, function(k) as.character(k$CID %||% ""), ""))
+    ask <- function(url) tryCatch(list(ok = TRUE, value = json_get(url)), error = function(e) list(ok = FALSE, value = list()))
+    syn <- ask(sprintf("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/%s/synonyms/JSON", cids))
+    key <- ask(sprintf("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/%s/property/InChIKey/JSON", cids))
+    if (!syn$ok || !key$ok) failed <- c(failed, ids[chunk])
+    synList <- syn$value$InformationList$Information %||% list()
+    keyList <- key$value$PropertyTable$Properties %||% list()
+    synOf <- stats::setNames(lapply(synList, `[[`, "Synonym"), vapply(synList, function(s) as.character(s$CID %||% ""), ""))
+    keyOf <- stats::setNames(lapply(keyList, function(k) k$InChIKey %||% ""), vapply(keyList, function(k) as.character(k$CID %||% ""), ""))
     for (i in chunk) out[[ids[i]]] <- chemical_xrefs_from_synonyms(cid[i], synOf[[as.character(cid[i])]], keyOf[[as.character(cid[i])]])
   }
+  attr(out, "failed") <- failed
   out
 }
 
 #' Other IDs of tagged entities: { id: [ {db, id, url}, ... ] } for genes (of `taxid`) and chemicals;
 #' other kinds already carry their usual ID (GO, NCBI Taxonomy, DOID, BTO, ENVO, HP/MP) and get none.
-extract_entity_xrefs <- function(kind, ids, taxid = 9606L) {
+#' Only successful look-ups are cached; IDs whose look-up failed are in attr(out, "failed") and are
+#' asked again next time. `lookup` (kind, ids, taxid) replaces the web services in tests.
+extract_entity_xrefs <- function(kind, ids, taxid = 9606L, lookup = NULL) {
   ids <- unique(trimws(as.character(unlist(ids)))); ids <- ids[grepl("^[A-Za-z0-9:._-]{1,80}$", ids)]
-  if (!kind %in% c("genes", "chemicals") || !length(ids)) return(stats::setNames(list(), character(0)))
+  empty <- structure(stats::setNames(list(), character(0)), failed = character(0))
+  if (!kind %in% c("genes", "chemicals") || !length(ids)) return(empty)
   if (length(ids) > 5000) stop("At most 5,000 IDs at a time.")
   keys <- paste(kind, taxid, ids)
   have <- vapply(keys, function(k) !is.null(.entity_xref_cache[[k]]), TRUE)
+  got <- list(); failed <- character(0)
   if (any(!have)) {
     todo <- ids[!have]
-    got <- if (kind == "genes") .gene_xrefs(todo, taxid) else .chemical_xrefs(todo)
+    got <- if (!is.null(lookup)) lookup(kind, todo, taxid) else if (kind == "genes") .gene_xrefs(todo, taxid) else .chemical_xrefs(todo)
+    failed <- intersect(todo, as.character(attr(got, "failed")))
     if (length(ls(.entity_xref_cache)) >= 50000) rm(list = ls(.entity_xref_cache), envir = .entity_xref_cache)
-    for (id in todo) .entity_xref_cache[[paste(kind, taxid, id)]] <- got[[id]] %||% list()
+    for (id in setdiff(todo, failed)) .entity_xref_cache[[paste(kind, taxid, id)]] <- got[[id]] %||% list()
   }
-  stats::setNames(lapply(keys, function(k) .entity_xref_cache[[k]]), ids)
+  out <- stats::setNames(lapply(seq_along(ids), function(i) .entity_xref_cache[[keys[i]]] %||% got[[ids[i]]] %||% list()), ids)
+  attr(out, "failed") <- failed
+  out
+}
+
+#' The /textmining/xrefs answer: { xrefs: { id: [...] }, failed: [IDs whose other IDs could not be looked up] }.
+entity_xrefs_answer <- function(kind, ids, taxid = 9606L, lookup = NULL) {
+  x <- extract_entity_xrefs(kind, ids, taxid, lookup)
+  failed <- as.character(attr(x, "failed"))
+  attr(x, "failed") <- NULL
+  list(xrefs = x, failed = I(failed))
 }

@@ -1,13 +1,14 @@
 /**
  * Limits of "From text": how big an uploaded file may be, and how long one document may take
  * with the EXTRACT tagger. A long document goes to the tagger in parts; they share one time
- * budget, and when it runs out (or the user presses Stop) only this document's requests are
- * cancelled: the entities from the parts already done are kept, and the rest of Flame (other
- * tabs, other requests) is not affected. The server stops a single tagger request after the same
- * time (TEXTMINING_TIMEOUT_MS), freeing its worker.
+ * budget, and when it runs out (or the user presses Stop) Flame stops waiting for this document's
+ * requests: the entities from the parts already done are kept, and the rest of Flame (other tabs,
+ * other requests) is not affected. Only the browser stops waiting: a tagger job already running on
+ * the server is not cancelled (fetch_async's mirai task does not see the client leave). It ends by
+ * its own timeout (TEXTMINING_TIMEOUT_MS, the same 2 minutes), which frees its worker.
  */
 
-/** Largest Excel, CSV, TSV or text file "From text" opens. */
+/** Largest CSV file "From text" opens (Paste text and CSV table; PDFs have their own limit). */
 export const TEXT_FILE_MAX_BYTES = 10 * 1024 * 1024
 /** Time one document (all its parts) may take with the tagger. */
 export const ANNOTATE_LIMIT_MS = 2 * 60 * 1000
@@ -68,7 +69,7 @@ export async function annotateParts<E>(parts: string[], ask: (text: string, sign
 export function partsNote(r: PartsResult<unknown>, total: number, what: string): string | null {
   const rest = total - r.done
   if (r.stopped === 'time') {
-    return `The annotation was stopped after ${ANNOTATE_LIMIT_MS / 60000} minutes${total > 1 ? `: ${r.done} of ${total} parts of this ${what} were annotated` : ''}.` +
+    return `Flame stopped waiting for the tagger after ${ANNOTATE_LIMIT_MS / 60000} minutes${total > 1 ? `: ${r.done} of ${total} parts of this ${what} were annotated` : ''}.` +
       ` ${r.done ? 'The entities found so far are shown; the rest are missing.' : 'No entities were found in time.'} Try a smaller ${what} or fewer entity types, or press Annotate again later.`
   }
   if (r.stopped === 'user') {

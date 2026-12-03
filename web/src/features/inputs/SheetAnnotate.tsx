@@ -2,13 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, saveText } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
 import { BusyBar, ErrorNote, Note, Segmented } from '../../components/ui'
-import { isHttpUrl, toCsv } from '../../lib/format'
-import { findMentions, textChunks } from '../../lib/pdfText'
+import { csvCell, isHttpUrl } from '../../lib/format'
+import { findMentions, mentionMatcher, textChunks, type Mention } from '../../lib/pdfText'
 import { SHEET_FILE_ACCEPT, columnName, readSheetFile, rowPlaces, sheetTexts, sheetUnits, type ReadSheet, type SheetUnit } from '../../lib/sheetFile'
-import { notCsv } from '../../lib/textFile'
-import type { Sheet } from '../../lib/xlsx'
+import { legacyNote, notCsv } from '../../lib/textFile'
 import { DEFAULT_OPTIONS, EntitySummary, EntityTables, KIND, KINDS, OptionsRow, POPUP_SUMMARIES, ShowKinds, sameOptions, type Entity, type Kind, type Options } from './entityUi'
-import { countMentions, entityRows } from './pdfEntities'
+import { countMentions, entityRows, mentionsByKind } from './pdfEntities'
 import { ANNOTATE_LIMIT_MS, TEXT_FILE_MAX_BYTES, annotateParts, partsNote, tooBig } from './annotateRun'
 import { SHEET_EXAMPLES, fetchExampleSheet } from './sheetExamples'
 
@@ -21,8 +20,8 @@ const MAX_COLS = 80
 
 /** A cell's text split into plain parts and mentions of tagged names. */
 type Part = string | { text: string; name: string }
-function cellParts(text: string, names: string[]): Part[] {
-  const ms = findMentions(text, names)
+function cellParts(text: string, mentions: (text: string) => Mention[]): Part[] {
+  const ms = mentions(text)
   if (!ms.length) return [text]
   const out: Part[] = []
   let at = 0
@@ -31,35 +30,43 @@ function cellParts(text: string, names: string[]): Part[] {
   return out
 }
 
-/** The sheets with one more column naming the entities found in each row; the first row is the header. */
-function annotatedSheets(sheets: ReadSheet[], units: SheetUnit[], kindsOf: Map<string, Entity[]>, shown: Set<Kind>): Sheet[] {
+/** The highlighted parts of every drawn cell (null for an empty cell), computed once per sheet, range and names. */
+export function gridParts(rows: string[][], width: number, mentions: (text: string) => Mention[]): (Part[] | null)[][] {
+  return rows.map((r) => Array.from({ length: width }, (_, j) => (r[j] ? cellParts(r[j], mentions) : null)))
+}
+
+/** A plain number ("-1.50", "007", "1e3") as the file has it: it needs no formula guard, so it is written as is. */
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i
+const tableCell = (v: string) => (PLAIN_NUMBER.test(v) ? v : csvCell(v))
+
+/**
+ * The CSV file again, every cell exactly as read (no number conversion), with one more column naming
+ * the entities found in each row; the first row is the header. Text a spreadsheet would run as a
+ * formula (=, +, -, @ first) gets the usual leading apostrophe; plain numbers are left alone.
+ */
+export function annotatedCsv(sheet: ReadSheet, sheetIndex: number, units: SheetUnit[], kindsOf: Map<string, Entity[]>, shown: Set<Kind>): string {
   const names = [...kindsOf.keys()]
   const unitAt = new Map(units.map((u) => [`${u.sheet}:${u.row}`, u]))
-  return sheets.map((s, si) => {
-    const width = Math.max(1, ...s.rows.map((r) => r.length))
-    const head = s.rows[0] ?? []
-    const used = new Set<string>()
-    const cols = Array.from({ length: width }, (_, j) => {
-      let c = (head[j] ?? '').trim() || columnName(j), k = 2
-      while (used.has(c.toLowerCase())) c = `${(head[j] ?? '').trim() || columnName(j)} (${k++})`
-      used.add(c.toLowerCase()); return c
-    })
-    const extra = 'Entities found (Flame, EXTRACT)'
-    const rowsOut = s.rows.slice(1).map((r, i) => {
-      const o: Record<string, unknown> = {}
-      cols.forEach((c, j) => { const v = r[j] ?? ''; o[c] = v !== '' && /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(v) ? Number(v) : v })
-      const u = unitAt.get(`${si}:${i + 2}`)
-      if (u) {
-        const found = new Map<string, string>()
-        for (const m of findMentions(u.text, names)) for (const e of kindsOf.get(m.name) ?? []) {
-          if (shown.has(e.kind)) found.set(`${e.kind} ${e.id}`, `${m.name} (${KIND[e.kind].label}: ${e.id})`)
-        }
-        o[extra] = [...found.values()].join('; ')
-      }
-      return o
-    })
-    return { name: s.name, rows: rowsOut, columns: [...cols, extra] }
+  const width = Math.max(1, ...sheet.rows.map((r) => r.length))
+  const line = (cells: string[], extra: string) => [...Array.from({ length: width }, (_, j) => tableCell(cells[j] ?? '')), csvCell(extra)].join(',')
+  const out = [line(sheet.rows[0] ?? [], 'Entities found (Flame, EXTRACT)')]
+  sheet.rows.slice(1).forEach((r, i) => {
+    const u = unitAt.get(`${sheetIndex}:${i + 2}`)
+    const found = new Map<string, string>()
+    if (u) for (const m of findMentions(u.text, names)) for (const e of kindsOf.get(m.name) ?? []) {
+      if (shown.has(e.kind)) found.set(`${e.kind} ${e.id}`, `${m.name} (${KIND[e.kind].label}: ${e.id})`)
+    }
+    out.push(line(r, [...found.values()].join('; ')))
   })
+  return out.join('\n') + '\n'
+}
+
+/** What to say when a file has no text the tagger can take (null when it has). */
+export function nothingToAnnotate(units: SheetUnit[], parts: string[], max = MAX_CHARS): string | null {
+  if (parts.length) return null
+  const first = units[0]?.text.length ?? 0
+  if (first + 1 > max) return `The first row of this file has ${first.toLocaleString('en-US')} characters, more than the ${max.toLocaleString('en-US')} that can be annotated, so there is nothing to annotate. Split it into several rows.`
+  return 'This file has too little text in its cells (at least 3 letters are needed), so there is nothing to annotate.'
 }
 
 /**
@@ -82,11 +89,11 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
   const [used, setUsed] = useState<Options>(initial)
   const [view, setView] = useState<'viewer' | 'entities'>('viewer')
   const [shown, setShown] = useState<Set<Kind>>(new Set(KINDS.map((k) => k.id)))
-  const [sheetIx, setSheetIx] = useState(0)
   const [limit, setLimit] = useState(VIEW_ROWS)
   const [popup, setPopup] = useState<{ x: number; y: number; name: string } | null>(null)
   const box = useRef<HTMLDivElement>(null)
-  // The running annotation: Stop (or closing the tab) cancels its requests, and only those.
+  // The running annotation: Stop (or closing the tab) makes Flame stop waiting for its requests, and only
+  // those. The server does not notice: its tagger job ends by its own 2-minute timeout (see annotateRun.ts).
   const stopRef = useRef<AbortController | null>(null)
   const [partial, setPartial] = useState<string | null>(null)
   useEffect(() => () => stopRef.current?.abort(), [])
@@ -95,6 +102,13 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
   const units = useMemo(() => (sheets ? sheetUnits(sheets) : []), [sheets])
   const chars = useMemo(() => units.reduce((s, u) => s + u.text.length + 1, 0), [units])
   const sheetNames = useMemo(() => (sheets ?? []).map((s) => s.name), [sheets])
+  // Up to MAX_CHARS of text, in parts the tagger takes (500,000 characters each). No parts: nothing to send.
+  const parts = useMemo(() => {
+    if (!sheets) return []
+    let total = 0
+    return textChunks(sheetTexts(sheets, units.filter((u) => (total += u.text.length + 1) <= MAX_CHARS)))
+  }, [sheets, units])
+  const nothing = sheets ? nothingToAnnotate(units, parts) : null
 
   useEffect(() => {
     let cancelled = false
@@ -103,24 +117,20 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
     if (big) { setErr(new Error(big)); return }
     setBusy('Reading the CSV file')
     readSheetFile(source)
-      .then((s) => { if (!cancelled) { setSheets(s); setSheetIx(Math.max(0, s.findIndex((x) => x.rows.some((r) => r.some((c) => c.trim()))))) } })
+      .then((s) => { if (!cancelled) setSheets(s) })
       .catch((e) => { if (!cancelled) setErr(e) })
       .finally(() => { if (!cancelled) setBusy(null) })
     return () => { cancelled = true }
   }, [source])
 
   const annotate = async () => {
-    if (!sheets || !options.kinds.size) return
+    if (!sheets || !options.kinds.size || !parts.length) return
     const run = options
     const stop = new AbortController()
     stopRef.current?.abort(); stopRef.current = stop
     setBusy('Recognising entities with the EXTRACT tagger'); setErr(null); setPopup(null); setPartial(null)
     try {
-      // Up to MAX_CHARS of text, in parts the tagger takes (500,000 characters each), all within the
-      // 2-minute limit; same entities are merged, and a failed part does not lose the others.
-      let total = 0
-      const kept = units.filter((u) => (total += u.text.length + 1) <= MAX_CHARS)
-      const parts = textChunks(sheetTexts(sheets, kept))
+      // All parts within the 2-minute limit; same entities are merged, and a failed part does not lose the others.
       const r = await annotateParts(parts,
         (text, signal) => api<{ entities: Entity[] }>('/inputs/textmining/annotate', { body: { text, organismTaxId: run.organism, kinds: [...run.kinds] }, signal }).then((x) => x.entities),
         (e) => `${e.kind}\u0001${e.name}\u0001${e.id}`,
@@ -129,7 +139,7 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
       setEntities(r.found); setUsed(run); setShown(new Set(run.kinds)); setPartial(partsNote(r, parts.length, 'file'))
     } catch (e) { setErr(e) } finally { if (stopRef.current === stop) { stopRef.current = null; setBusy(null) } }
   }
-  useEffect(() => { if (sheets && chars >= 3) annotate() // annotate as soon as a sheet with text is open
+  useEffect(() => { if (sheets && parts.length) annotate() // annotate as soon as a sheet with text is open
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheets])
 
@@ -142,28 +152,27 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
   const names = useMemo(() => [...kindsOf.keys()], [kindsOf])
   const mentions = useMemo(() => (entities ? countMentions(units.map((u) => u.text), entities) : new Map<string, { count: number; pages: number[] }>()), [units, entities])
   const rows = useMemo(() => (entities ? entityRows(entities, mentions) : []), [entities, mentions])
-  const countByKind = useMemo(() => {
-    const c = new Map<Kind, number>()
-    for (const r of rows) c.set(r.kind as Kind, (c.get(r.kind as Kind) ?? 0) + r.mentions)
-    return c
-  }, [rows])
+  const countByKind = useMemo(() => mentionsByKind(mentions) as Map<Kind, number>, [mentions])
   const places = (n: number[]) => rowPlaces(units, sheetNames, n)
+  // One regular expression for every tagged name, and the drawn cells' highlights, computed again only when
+  // the names, the sheet or the drawn rows change (not on a click, a chip or a parent's status update).
+  const matcher = useMemo(() => mentionMatcher(names), [names])
 
   const onStatusRef = useRef(onStatus); onStatusRef.current = onStatus
   useEffect(() => { onStatusRef.current({ busy: !!busy, entities: entities ? rows.length : null, error: !!err }) }, [busy, entities, rows, err])
 
   const stem = source.name.replace(/\.csv$/i, '')
   const download = () => {
-    if (!sheets) return
-    // The table with one more column naming the entities found in each row.
-    const t = annotatedSheets(sheets, units, kindsOf, shown)[0]
-    saveText(toCsv(t.rows, (t.columns ?? []).map((c) => ({ key: c, label: c }))), `${stem}_annotated.csv`, 'text/csv')
+    if (!sheets?.[0]) return
+    // The table as read, with one more column naming the entities found in each row.
+    saveText(annotatedCsv(sheets[0], 0, units, kindsOf, shown), `${stem}_annotated.csv`, 'text/csv')
   }
 
   // The kind a mention is coloured by: the first shown kind of its name (insulin: gene before chemical).
   const kindOfName = (name: string) => (kindsOf.get(name) ?? []).map((e) => e.kind).find((k) => shown.has(k))
-  const sheet = sheets?.[sheetIx]
+  const sheet = sheets?.[0]
   const width = sheet ? Math.min(MAX_COLS, Math.max(1, ...sheet.rows.slice(0, limit).map((r) => r.length))) : 0
+  const grid = useMemo(() => (sheet && entities ? gridParts(sheet.rows.slice(0, limit), width, matcher) : null), [sheet, entities, limit, width, matcher])
   const pick = (e: React.MouseEvent, name: string) => {
     e.stopPropagation()
     const c = box.current, t = (e.currentTarget as HTMLElement).getBoundingClientRect()
@@ -178,19 +187,20 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
   return (
     <div className="stack-sm pdfdoc-doc" hidden={!active}>
       <OptionsRow value={options} onChange={setOptions} what="CSV file" action={(
-        <button className={`btn btn-sm ${changed && entities ? 'btn-secondary' : 'btn-ghost'}`} disabled={!options.kinds.size || !sheets || !!busy} onClick={annotate}
+        <button className={`btn btn-sm ${changed && entities ? 'btn-secondary' : 'btn-ghost'}`} disabled={!options.kinds.size || !sheets || !parts.length || !!busy} onClick={annotate}
           title={changed ? 'Annotate this file with the organism and types chosen now' : 'Annotate this file again'}>Annotate again</button>
       )} />
       {busy && (
         <div className="row annotate-busy">
           <BusyBar label={busy} expect={busy.startsWith('Recognising') ? Math.min(ANNOTATE_LIMIT_MS / 1000, 6 + Math.min(chars, MAX_CHARS) / 8000) : 4} />
           {busy.startsWith('Recognising') && <button className="btn btn-ghost btn-sm" onClick={() => stopRef.current?.abort()}
-            title="Stop annotating this file (the entities found so far are kept)">Stop</button>}
+            title="Stop waiting for the tagger on this file (the entities found so far are kept)">Stop</button>}
         </div>
       )}
       <ErrorNote error={err} />
       {partial && <Note kind="warning">{partial}</Note>}
-      {sheets && chars < 3 && <Note kind="warning">This file has no text in its cells, so there is nothing to annotate.</Note>}
+      {sheet?.legacy && <Note kind="info">{legacyNote(source.name)}</Note>}
+      {nothing && <Note kind="warning">{nothing}</Note>}
       {truncated && entities && <Note kind="warning">This file has {chars.toLocaleString('en-US')} characters of text; only the rows in the first {MAX_CHARS.toLocaleString('en-US')} were annotated. Split the file to annotate the rest.</Note>}
       {entities?.length === 0 && !busy && !err && !partial && <Note kind="warning">The EXTRACT tagger found no entities. If the cells should have some, the tagger may not have answered. Press Annotate again to retry.</Note>}
       {entities && changed && <Note kind="info">The organism or entity types have changed since this file was annotated: press <em>Annotate again</em> to use them.</Note>}
@@ -207,13 +217,6 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
 
       <div className="stack-sm pdfdoc-viewer" hidden={view !== 'viewer'}>
         {entities && <ShowKinds kinds={used.kinds} shown={shown} counts={countByKind} onChange={setShown} />}
-        {sheets && sheets.length > 1 && (
-          <div className="sheetdoc-sheets" role="tablist" aria-label="Sheets">
-            {sheets.map((s, i) => (
-              <button key={i} role="tab" aria-selected={i === sheetIx} className={i === sheetIx ? 'active' : ''} onClick={() => { setSheetIx(i); setLimit(VIEW_ROWS); setPopup(null) }}>{s.name}</button>
-            ))}
-          </div>
-        )}
         {sheet && active && (
           <div className="sheetdoc-grid" ref={box} onClick={(e) => { if (!(e.target as Element).closest('.sheetdoc-hl, .pdfdoc-pop')) setPopup(null) }}>
             <table>
@@ -224,8 +227,9 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
                     <th>{i + 1}</th>
                     {Array.from({ length: width }, (_, j) => {
                       const text = r[j] ?? ''
+                      const cell = grid?.[i]?.[j]
                       return (
-                        <td key={j}>{text && entities ? cellParts(text, names).map((p, k) => {
+                        <td key={j}>{cell ? cell.map((p, k) => {
                           if (typeof p === 'string') return p
                           const kind = kindOfName(p.name)
                           if (!kind) return p.text
@@ -336,7 +340,7 @@ export function SheetAnnotate({ onCreated }: { onCreated: (l: AnalyteList) => vo
       </div>
       {!docs.length && (<>
         <OptionsRow value={defaults} onChange={setDefaults} what="CSV file" />
-        <p className="muted small">Choose one or more CSV files (up to {MAX_FILES}), or <em>Load example CSV files</em>; each opens in its own tab, annotated with the organism and types above (you can change them per file). Excel workbooks are not read: save the sheet as CSV first. The <em>Viewer</em> shows the file as a table with each recognised name highlighted in its cell; <em>Entities</em> lists them in sortable tables with the rows they are in and their other IDs, to filter and export. Click a highlight or a name for a summary of what it is. The files stay in your browser: only the cells' text is sent to the EXTRACT tagger (JensenLab). Up to {TEXT_FILE_MAX_BYTES / 1024 / 1024} MB per file; annotating one file may take at most {ANNOTATE_LIMIT_MS / 60000} minutes (then it stops and keeps what was found).</p>
+        <p className="muted small">Choose one or more CSV files (up to {MAX_FILES}), or <em>Load example CSV files</em>; each opens in its own tab, annotated with the organism and types above (you can change them per file). Excel workbooks are not read: save the sheet as CSV first. The <em>Viewer</em> shows the file as a table with each recognised name highlighted in its cell; <em>Entities</em> lists them in sortable tables with the rows they are in and their other IDs, to filter and export. Click a highlight or a name for a summary of what it is. The files stay in your browser: only the cells' text is sent to the EXTRACT tagger (JensenLab). Up to {TEXT_FILE_MAX_BYTES / 1024 / 1024} MB per file; annotating one file may take at most {ANNOTATE_LIMIT_MS / 60000} minutes (then Flame stops waiting and keeps what was found).</p>
       </>)}
       {note && <Note kind="info">{note}</Note>}
       {example.loading && <BusyBar label="Loading the example CSV files" expect={3} />}

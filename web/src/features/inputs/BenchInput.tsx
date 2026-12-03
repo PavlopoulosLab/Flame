@@ -6,7 +6,7 @@ import { Plot } from '../../components/charts'
 import { BusyBar, CopyButton, ErrorNote, Field, FileDrop, Modal, Note, Segmented } from '../../components/ui'
 import { roleColors, usePaletteMode } from '../../lib/palette'
 import { PaletteSelect } from '../../components/PaletteSelect'
-import { autoFigWidth, benchFigure, DEFAULT_PLOT, minFigWidth, withChartText, type PlotOpts } from './benchPlot'
+import { benchFigure, DEFAULT_PLOT, figWidths, withChartText, type PlotOpts } from './benchPlot'
 import { useChartText } from '../../lib/chartText'
 import { PairPicker, PlotControls } from './BenchPlotControls'
 import { BenchTestControls } from './BenchTestControls'
@@ -56,6 +56,16 @@ export const keepGroupSetup = (prev: Parsed | null, p: Parsed) => !!prev && prev
 export const benchCompOf = (comps: string[], picked: string | undefined) => (picked !== undefined && comps.includes(picked) ? picked : comps[0])
 /** The test sent: 'auto' stays 'auto', so the server picks it for the groups it finds (an empty column is dropped there). */
 export const benchTestArgs = (st: StatOpts, k: number) => ({ test: st.test, posthoc: resolvePosthoc(st, k) ?? 'auto' })
+/** Test details: the post-hoc adjusted p, which follows from the row's own statistic and DF, and (several rows, Holm / BH)
+ *  the p corrected across rows. bench_analyse keeps the post-hoc p in pRaw when it overwrites p with the across-rows value. */
+export const benchDetailP = (c: { p: number; pRaw?: number }) => ({ post: c.pRaw ?? c.p, across: c.pRaw != null ? c.p : null })
+/** The statistic's name in Test details, from the comparisons themselves (q for Tukey and Games–Howell, t for the others). */
+export const benchStatNames = (cs: { stat?: number; statName?: 'q' | 't' }[]) => {
+  const s = [...new Set(cs.filter((c) => c.stat != null).map((c) => c.statName ?? 't'))]
+  return s.length ? s.join(' / ') : 't'
+}
+/** Prism's P value summary. */
+export const prismStars = (p: number) => (p < 0.0001 ? '****' : p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : 'ns')
 /** Stacked bars need two or more tested rows (not the reference genes or the normalising row). */
 export const benchCanStack = (rowNames: string[], helper: string, refs: string[], loading: string) =>
   rowNames.filter((r) => !(helper === 'qpcr' && refs.includes(r)) && r !== loading).length > 1
@@ -273,6 +283,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
   })()
   const acrossCol = tested.some((t) => t.omnibus?.pAcross != null || t.comparisons!.some((c) => c.pRaw != null))
   const acrossLabel = res?.across === 'bh' ? 'q (BH FDR, all rows)' : 'p (Holm, all rows)'
+  const statNames = benchStatNames(tested.flatMap((t) => t.comparisons!))
   const genesLike = !!res && res.layout === 'grouped' && res.helper !== 'facs' && !res.swapped
 
   return (
@@ -419,15 +430,16 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
                 <span className="muted small">One at a time: its own figure, comparisons, statistics and exports (stars: its smallest p).</span>
               </div>
             )}
-            {figure && applied && (() => { const ap = withChartText(applied.plot, chartText), nT = shown!.targets.filter((t) => t.values.length).length, w = ap.figW || autoFigWidth(nT, plotGroups.length, ap), minW = minFigWidth(nT, plotGroups.length, ap); return (
+            {figure && applied && (() => { const ap = withChartText(applied.plot, chartText), nT = shown!.targets.filter((t) => t.values.length).length, fw = figWidths(nT, plotGroups.length, ap), w = fw.width; return (
               <div className="stack-sm bench-figure">
                 <PairPicker o={plot} set={setPlot} pairs={plotPairs} />
                 {smallViolin && <Note kind="info">Some groups have fewer than 5 values: a violin then shows the smoothing more than the data. A scatter dot plot or box plot is clearer for small n.</Note>}
                 {ap.brk !== 'off' && !figure.broken && ap.kind !== 'stacked' && <p className="small muted">{ap.brk === 'auto' ? 'No axis break needed: the values are of similar height.' : 'Axis break: set from < to, both below the top of the axis.'}</p>}
                 {figure.broken && <p className="small muted">Axis broken from {figure.broken[0]} to {figure.broken[1]}.</p>}
-                {/* A small window scrolls the figure sideways instead of squeezing the groups into each other. */}
+                {fw.narrow && <Note kind="info">The figure is {ap.figW} px wide, as you set it. Groups may overlap below {fw.needed} px. Clear Figure width to let Flame keep them apart.</Note>}
+                {/* A small window scrolls the figure sideways instead of squeezing the groups into each other (automatic width only). */}
                 <div className="bench-figure-scroll">
-                  <div style={{ ...(w ? { width: w } : {}), maxWidth: '100%', minWidth: minW || undefined }}>
+                  <div style={{ ...(w ? { width: w } : {}), maxWidth: '100%', minWidth: fw.minWidth }}>
                     <Plot data={figure.data as never} layout={figure.layout as never} height={ap.figH} tools={false} textButton={false} exportName={`flame_bench_${ap.kind}`} />
                   </div>
                 </div>
@@ -452,18 +464,21 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
             </table></div>
             {tested.some((t) => t.comparisons!.some((c) => c.stat != null)) && (
               <details className="stack-sm">
-                <summary className="small"><strong>Test details</strong> (group means, SE of the difference, {res.posthoc?.includes('Tukey') || res.posthoc?.includes('Games') ? 'q' : 't'} and degrees of freedom, as in Prism)</summary>
+                <summary className="small"><strong>Test details</strong> (group means, SE of the difference, {statNames} and degrees of freedom, as in Prism)</summary>
                 <div className="table-scroll"><table className="table compact">
                   <thead><tr>{tested.length > 1 && <th>Gene / target</th>}<th>Comparison</th><th className="num">Mean 1</th><th className="num">Mean 2</th><th className="num">Mean diff.</th><th className="num">SE of diff.</th>
-                    <th className="num">n1</th><th className="num">n2</th><th className="num">{tested[0].comparisons![0]?.statName ?? 't'}</th><th className="num">DF</th><th className="num">Adjusted p</th><th>Summary</th></tr></thead>
-                  <tbody>{tested.flatMap((t) => t.comparisons!.filter((c) => c.stat != null).map((c) => (
+                    <th className="num">n1</th><th className="num">n2</th><th className="num">{statNames}</th><th className="num">DF</th><th className="num">Adjusted p (multiple comparisons)</th><th>Summary</th>
+                    {acrossCol && <th className="num">{acrossLabel}</th>}</tr></thead>
+                  <tbody>{tested.flatMap((t) => t.comparisons!.filter((c) => c.stat != null).map((c) => { const dp = benchDetailP(c); return (
                     <tr key={`d-${t.target}-${c.a}-${c.b}`}>{tested.length > 1 && <td>{t.target}</td>}<td className="small">{c.a} vs {c.b}</td>
                       <td className="num">{num(c.m1, 4)}</td><td className="num">{num(c.m2, 4)}</td><td className="num">{num(c.diff, 4)}</td><td className="num">{num(c.se, 4)}</td>
-                      <td className="num">{c.n1}</td><td className="num">{c.n2}</td><td className="num">{num(c.stat, 3)}</td><td className="num">{num(c.df, c.df != null && Number.isInteger(c.df) ? 0 : 2)}</td>
-                      <td className="num">{c.p < 0.0001 ? '<0.0001' : c.p.toFixed(4)}</td><td><strong>{c.p < 0.0001 ? '****' : c.stars}</strong></td></tr>
-                  )))}</tbody>
+                      <td className="num">{c.n1}</td><td className="num">{c.n2}</td><td className="num">{num(c.stat, 3)}{statNames.includes('/') ? ` (${c.statName ?? 't'})` : ''}</td><td className="num">{num(c.df, c.df != null && Number.isInteger(c.df) ? 0 : 2)}</td>
+                      <td className="num">{dp.post < 0.0001 ? '<0.0001' : dp.post.toFixed(4)}</td><td><strong>{prismStars(dp.post)}</strong></td>
+                      {acrossCol && <td className="num">{dp.across != null ? fmtP(dp.across) : ''}</td>}</tr>
+                  ) }))}</tbody>
                 </table></div>
-                <p className="muted small">The comparisons are {res.allPairs ? 'between all pairs of groups' : `each group against ${res.control}`}. Summary: ns p ≥ 0.05, * &lt; 0.05, ** &lt; 0.01, *** &lt; 0.001, **** &lt; 0.0001.</p>
+                <p className="muted small">The comparisons are {res.allPairs ? 'between all pairs of groups' : `each group against ${res.control}`}. Summary: ns p ≥ 0.05, * &lt; 0.05, ** &lt; 0.01, *** &lt; 0.001, **** &lt; 0.0001.
+                  {acrossCol ? ` The adjusted p and its summary follow from the ${statNames} and DF of each row. The stars in the figure and the table above use ${acrossLabel}.` : ''}</p>
               </details>
             )}
             {shown!.targets.filter((t) => t.error).map((t) => <Note key={t.target} kind="warning">{t.target} was not tested: {t.error}</Note>)}

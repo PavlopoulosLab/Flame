@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
-import { annotatePdf, findMentions, mergeBoxes } from './pdfText'
+import { annotatePdf, findMentions, mentionMatcher, mergeBoxes } from './pdfText'
 
 describe('findMentions', () => {
   const text = 'TP53 and the breast cancer\ngene BRCA1; cancer risk. ATP53X is not TP53.'
@@ -11,6 +11,22 @@ describe('findMentions', () => {
   it('matches a multi-word name broken over two lines', () => {
     const m = findMentions('the glucocorticoid\nreceptor binds', ['glucocorticoid receptor'])
     expect(m).toHaveLength(1)
+  })
+})
+
+describe('mentionMatcher', () => {
+  const text = 'TP53 and the breast cancer\ngene BRCA1; cancer risk. ATP53X is not TP53.'
+  it('finds what findMentions finds, with one regular expression for all names', () => {
+    const names = ['cancer', 'breast cancer', 'TP53', 'BRCA1', 'x', ' ', 'a.b']
+    expect(mentionMatcher(names)(text)).toEqual(findMentions(text, names))
+    expect(mentionMatcher(['glucocorticoid receptor'])('the glucocorticoid\nreceptor binds')).toEqual([{ start: 4, end: 27, name: 'glucocorticoid receptor' }])
+    // regular-expression characters in names are plain text; a name glued to letters is not a mention
+    expect(mentionMatcher(['a.b', 'IL-6'])('a.b axb IL-6 IL-6R')).toEqual([{ start: 0, end: 3, name: 'a.b' }, { start: 8, end: 12, name: 'IL-6' }])
+    expect(mentionMatcher([])('TP53')).toEqual([])
+  })
+  it('can be used on many cells in a row (no state carried between texts)', () => {
+    const m = mentionMatcher(['TP53'])
+    expect([m('TP53'), m('TP53 TP53'), m('none')].map((x) => x.length)).toEqual([1, 2, 0])
   })
 })
 

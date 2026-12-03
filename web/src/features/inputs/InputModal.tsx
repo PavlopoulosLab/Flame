@@ -12,7 +12,7 @@ import { PaletteSelect } from '../../components/PaletteSelect'
 import { METHODS, type InputKind } from './MethodPicker'
 import { FetchInput } from './FetchInput'
 import { saveXlsx } from '../../lib/xlsx'
-import { TEXT_FILE_ACCEPT, TEXT_MAX_CHARS, capText, fileToText, notCsv } from '../../lib/textFile'
+import { TEXT_FILE_ACCEPT, TEXT_MAX_CHARS, capText, fileToText, legacyNote, notCsv } from '../../lib/textFile'
 import { usePlainSelection } from '../../lib/imageExport'
 import { ExportImageButton } from '../../components/ExportImage'
 import { htmlSource } from '../../components/viz'
@@ -324,6 +324,12 @@ function groupById(rows: ExtractRow[]): ExtractHit[] {
   return [...byId.values()]
 }
 
+/**
+ * A "From text" source's box: `display: contents` while shown, so its children sit in the dialog's
+ * column (and its gaps) as before; `display: none` while hidden, so it stays mounted with its state.
+ */
+export const modeShown = (shown: boolean): React.CSSProperties => ({ display: shown ? 'contents' : 'none' })
+
 function TextMining({ example, onClose, onCreated, title }: P) {
   const [text, setText] = useState('')
   const [organism, setOrganism] = useState(9606)
@@ -335,7 +341,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
   // A CSV file: its text goes into the box (cut to what the tagger takes, and said so).
-  const [fromFile, setFromFile] = useState<{ name: string; total: number; capped: boolean } | null>(null)
+  const [fromFile, setFromFile] = useState<{ name: string; total: number; capped: boolean; legacy: boolean } | null>(null)
   const ex = useExample('textmining', example, (t) => { setText(t); setFromFile(null) })
   const [fileErr, setFileErr] = useState<unknown>(null)
   const loadFile = (f: File) => {
@@ -343,12 +349,13 @@ function TextMining({ example, onClose, onCreated, title }: P) {
     const refused = notCsv(f.name) ?? tooBig(f)   // checked before the file is read
     if (refused) { setFileErr(new Error(refused)); setFromFile(null); return }
     fileToText(f).then((t) => {
-      const c = capText(t)
+      const c = capText(t.text)
       if (!c.text.trim()) throw new Error(`No text was found in ${f.name}.`)
-      setText(c.text); setFromFile({ name: f.name, total: c.total, capped: c.capped })
+      setText(c.text); setFromFile({ name: f.name, total: c.total, capped: c.capped, legacy: t.legacy })
     }).catch((e) => { setFileErr(e); setFromFile(null) })
   }
-  // The running request: stopped after ANNOTATE_LIMIT_MS or by Stop (only this request; the rest of Flame keeps working).
+  // The running request: Flame stops waiting for it after ANNOTATE_LIMIT_MS or on Stop (only this request; the rest
+  // of Flame keeps working). The server's tagger job is not cancelled: it ends by its own timeout (see annotateRun.ts).
   const stopRef = useRef<{ ctrl: AbortController; timedOut: boolean } | null>(null)
   useEffect(() => () => stopRef.current?.ctrl.abort(), [])
   const extract = () => {
@@ -369,8 +376,8 @@ function TextMining({ example, onClose, onCreated, title }: P) {
       .catch((e) => {
         if ((e as Error)?.name !== 'AbortError') setErr(e)
         else setErr(new Error(run.timedOut
-          ? `The EXTRACT tagger did not answer within ${ANNOTATE_LIMIT_MS / 60000} minutes, so the request was stopped. Try a shorter text, or try again later.`
-          : 'You stopped the search. Press Find genes to start again.'))
+          ? `The EXTRACT tagger did not answer within ${ANNOTATE_LIMIT_MS / 60000} minutes, so Flame stopped waiting. Try a shorter text, or try again later.`
+          : 'You stopped waiting for the search. Press Find genes to start again.'))
       })
       .finally(() => { clearTimeout(timer); if (stopRef.current === run) { stopRef.current = null; setBusy(false) } })
   }
@@ -394,9 +401,10 @@ function TextMining({ example, onClose, onCreated, title }: P) {
       <Segmented label="Source" value={mode} onChange={setMode} options={[{ value: 'text', label: 'Paste text' }, { value: 'pdf', label: 'PDF document' }, { value: 'sheet', label: 'CSV table' }]} />
       <p className="muted small pdfdoc-onthefly">For more advanced document annotation (named-entity recognition) and co-occurrence analysis, use{' '}
         <a href="https://onthefly.pavlopouloslab.info" target="_blank" rel="noopener noreferrer">OnTheFly 2.0 ↗</a></p>
-      {mode === 'pdf' && <PdfAnnotate onCreated={onCreated} />}
-      {mode === 'sheet' && <SheetAnnotate onCreated={onCreated} />}
-      {mode === 'text' && (<>
+      {/* All three stay mounted (the inactive ones hidden), so open PDF and CSV tabs and running annotations survive a switch. */}
+      <div style={modeShown(mode === 'pdf')}><PdfAnnotate onCreated={onCreated} /></div>
+      <div style={modeShown(mode === 'sheet')}><SheetAnnotate onCreated={onCreated} /></div>
+      <div style={modeShown(mode === 'text')}>
       <div className="row between">
         {/* The IDs found are for this organism: a new organism drops them, so they cannot be saved under the wrong one. */}
         <OrganismPicker value={organism} onChange={(t) => { if (t !== organism) { setRows(null); setHits([]); setChosen(new Set()) } setOrganism(t) }} label="Organism of the text" />
@@ -407,6 +415,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
       {fromFile && (fromFile.capped
         ? <Note kind="warning">{fromFile.name} has {fromFile.total.toLocaleString('en-US')} characters of text; only the first {TEXT_MAX_CHARS.toLocaleString('en-US')} are used (the most the EXTRACT tagger takes at once). Split the file to look through the rest.</Note>
         : <p className="muted small">Text of {fromFile.name}.</p>)}
+      {fromFile?.legacy && <Note kind="info">{legacyNote(fromFile.name)}</Note>}
       <ErrorNote error={fileErr} />
       <div className="row between">
         <span className="muted small">{text.length.toLocaleString()} characters</span>
@@ -415,7 +424,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
       {busy && (
         <div className="row annotate-busy">
           <BusyBar label="Finding gene and protein names with the EXTRACT tagger" expect={12} />
-          <button className="btn btn-ghost btn-sm" onClick={() => stopRef.current?.ctrl.abort()} title="Stop this search">Stop</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => stopRef.current?.ctrl.abort()} title="Stop waiting for this search">Stop</button>
         </div>
       )}
       <ExampleSource text={ex.source} loading={ex.loading} error={ex.error} />
@@ -459,7 +468,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
       )}
       {rows && <SaveList ids={ids} defaultName="Genes from text" organism={foundOrg} idFormat="USERINPUT" showOrganism={false}
         showFormat={false} meta={{ method: 'textmining' }} onCreated={onCreated} />}
-      </>)}
+      </div>
     </Modal>
   )
 }
@@ -2062,9 +2071,21 @@ interface MirnaResult {
   fallback?: string
   /** Interactions miREvidence failed to serve (server errors on single rows), left out. */
   skipped?: number
+  /** Mature miRNAs with more interactions than miREvidence serves: read of total. */
+  truncated?: MirnaTruncated[]
   totalTargets: number; minMirnas: number
   mirnas: { input: string; matched: string[]; targets: number }[]; unmatched: string[]; noTargets?: string[]
-  genes: { gene: string; mirnas: string[]; count: number; score?: number }[]
+  /** mirnas: the inputs that hit the gene; matched: the distinct mature miRNAs, which count gives. */
+  genes: { gene: string; mirnas: string[]; matched?: string[]; count: number; score?: number }[]
+}
+interface MirnaTruncated { mirna: string; read: number; total: number }
+/** The note for interactions past miREvidence's deepest page: shown of total, per microRNA. */
+// eslint-disable-next-line react-refresh/only-export-components -- tiny pure helper, exported for its test
+export function mirnaTruncatedNote(t: MirnaTruncated[] | undefined): string | null {
+  if (!t?.length) return null
+  const n = (x: number) => x.toLocaleString('en-US')
+  const each = t.map((x) => `${x.mirna} (${n(x.read)} of ${n(x.total)})`).join(', ')
+  return `miREvidence serves at most ${n(t[0].read)} interactions per microRNA, so only part were read for ${each}. The rest are left out and cannot be fetched through Flame.`
 }
 type MirnaSourceId = 'mirevidence' | 'mirdb'
 type MirnaEvidence = 'all' | 'strong' | 'direct'
@@ -2154,7 +2175,8 @@ function MirnaInput({ example, onClose, onCreated, title }: P) {
         {res && (
           <>
             {res.fallback && <Note kind="warning">{res.fallback}</Note>}
-            {(res.skipped ?? 0) > 0 && <Note kind="info">{plural(res.skipped!, 'interaction')} could not be read from miREvidence (a server error on those rows) and {res.skipped === 1 ? 'is' : 'are'} left out.</Note>}
+            {(res.skipped ?? 0) > 0 && <Note kind="info">{plural(res.skipped!, 'interaction')} could not be read from miREvidence (a server error on those rows) and {res.skipped === 1 ? 'is' : 'are'} left out. Search again in 10 minutes to retry them.</Note>}
+            {mirnaTruncatedNote(res.truncated) && <Note kind="info">{mirnaTruncatedNote(res.truncated)}</Note>}
             {res.unmatched.length > 0 && <Note kind="warning">Not found in {resName}: {res.unmatched.join(', ')}. Check the names (e.g. hsa-miR-21-5p).</Note>}
             {(res.noTargets?.length ?? 0) > 0 && <Note kind="info">No targets with this evidence for {res.noTargets!.join(', ')}. A broader evidence level may find some.</Note>}
             {res.orthology && <Note kind="info">Targets for this organism are human miRDB predictions mapped through orthologs.</Note>}
@@ -2189,7 +2211,7 @@ function MirnaInput({ example, onClose, onCreated, title }: P) {
             <div className="table-scroll" style={{ maxHeight: 220 }}>
               <table className="table compact">
                 <thead><tr><th>Gene</th><th>Number of microRNAs</th>{validated && <th title="miREvidence evidence score of the best-supported interaction (higher: more methods, papers and experiments)">Evidence score</th>}<th>Targeted by</th></tr></thead>
-                <tbody>{chosen.slice(0, 1000).map((g) => <tr key={g.gene}><td>{g.gene}</td><td>{g.count}</td>{validated && <td>{g.score ?? ''}</td>}<td className="small">{g.mirnas.join(', ')}</td></tr>)}</tbody>
+                <tbody>{chosen.slice(0, 1000).map((g) => <tr key={g.gene}><td>{g.gene}</td><td>{g.count}</td>{validated && <td>{g.score ?? ''}</td>}<td className="small">{(g.matched?.length ? g.matched : g.mirnas).join(', ')}</td></tr>)}</tbody>
               </table>
             </div>
             {chosen.length > 0 && (

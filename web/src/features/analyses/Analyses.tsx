@@ -15,7 +15,7 @@ import { categorical, PaletteScope, usePaletteKey, usePaletteMode } from '../../
 import { SaveDerived } from '../utilities/QuickActions'
 import { saveXlsx, sheetsByCategory } from '../../lib/xlsx'
 import {
-  KINASE_METHODS, startTask, TASK_INFO, taskTool, useTask, useTasks, type DrugResult, type DrugRow, type KinaseMethod, type ModulesResult,
+  KINASE_METHODS, negLog10P, startTask, TASK_INFO, taskTool, useTask, useTasks, type DrugResult, type DrugRow, type KinaseMethod, type ModulesResult,
   type RegulatorResult, type RobustnessResult, type TaskType,
 } from './tasks'
 import { usePlainSelection } from '../../lib/imageExport'
@@ -221,8 +221,10 @@ export function TaskResultModal({ id, lists, onClose }: { id: string; lists: Ana
   const st = q.data
   const info = st ? TASK_INFO[st.type] : null
   const taxid = (st?.type === 'modules' || st?.type === 'robustness') ? lists.find((l) => l.id === summary?.listId)?.organismTaxId : 9606
+  // While it runs or after an error there is no result yet: the method it was started with names the tool (X2K, not KEA3).
+  const tool = (st?.result as { tool?: string } | null | undefined)?.tool ?? (st ? taskTool({ type: st.type, meta: st.meta ?? summary?.meta }) : undefined) ?? info?.tool
   return (
-    <Modal title={info?.title ?? 'Analysis'} subtitle={info ? `${(st?.result as { tool?: string } | null | undefined)?.tool ?? info.tool} · ${info.text}` : undefined} size="xl" onClose={onClose} palette={st?.status === 'complete'}>
+    <Modal title={info?.title ?? 'Analysis'} subtitle={info ? `${tool} · ${info.text}` : undefined} size="xl" onClose={onClose} palette={st?.status === 'complete'}>
       {q.error ? <ErrorNote error={q.error} /> : !st || st.status === 'running' ? (
         <div className="stack"><ProgressBar progress={st?.progress} status="running" /><p className="muted small">You can close this window; the analysis keeps running and appears under “Your analyses”.</p></div>
       ) : st.status === 'error' ? (
@@ -263,7 +265,8 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
   if (x2k && r.network?.edges.length) sheets.push({ name: 'Network', rows: r.network.edges.map((e) => ({ From: e.from, To: e.to })) as never })
   return (
     <div className="stack">
-      <p className="small">{r.note} {plural(r.queried, 'gene')} queried.</p>
+      <p className="small">{r.note} {r.queried.toLocaleString('en-US')} {r.queried === 1 ? 'gene' : 'genes'} queried{r.total != null && r.total > r.queried ? ` of ${r.total.toLocaleString('en-US')} entries in the list` : ''}.
+        {r.dropped?.length ? <> <CopyButton label={`Copy the ${r.dropped.length.toLocaleString('en-US')} left out`} text={r.dropped.join('\n')} /></> : null}</p>
       <div className="toolbar">
         <label>Show <select className="input input-sm" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[15, 25, 40, 60].map((n) => <option key={n} value={n}>top {n}</option>)}</select></label>
         <span className="muted small">Drag a box over bars (or click) to select {what}s; their {x2k ? 'substrates in the network' : 'target genes from your list'} appear below.</span>
@@ -273,7 +276,7 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
         <button className="btn btn-ghost btn-sm" onClick={() => saveText(toCsv(rows, cols), `flame_${r.tool.toLowerCase()}.csv`, 'text/csv')}>CSV</button>
       </div>
       <Plot colorKey="flame_analysis_top" height={Math.max(300, top.length * 20 + 80)} onSelect={(ids, add) => setSel((c) => (add ? [...new Set([...c, ...ids])] : ids))} data={[x2k ? {
-        type: 'bar', orientation: 'h', y: top.map((x) => x.name), x: top.map((x) => -Math.log10(Math.max(x.score, 1e-300))), customdata: top.map((x) => x.name),
+        type: 'bar', orientation: 'h', y: top.map((x) => x.name), x: top.map((x) => negLog10P(x.score)), customdata: top.map((x) => x.name),
         hovertext: top.map((x) => `${x.name}<br>P = ${formatP(x.score)} · ${x.overlap.length} substrates in the network`),
         marker: { color: top.map((x) => (selV.includes(x.name) ? '#e11d48' : x.overlap.length)), colorscale: 'Viridis', showscale: !selV.length, colorbar: { title: { text: 'substrates' } } },
         text: top.map((x) => `#${x.rank}`), textposition: 'outside',

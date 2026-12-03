@@ -116,6 +116,14 @@ export function minFigWidth(nTargets: number, nGroups: number, o: PlotOpts): num
   return Math.round(minStepPx * span / step + 100 + o.font * 2)
 }
 
+/** The figure's width (px, null = the window's), the min-width to apply and the width below which groups may overlap.
+ *  The minimum holds only for an automatic width: a width the user typed is kept, and `narrow` says it is below the minimum. */
+export function figWidths(nTargets: number, nGroups: number, o: PlotOpts): { width: number | null; minWidth: number | undefined; needed: number; narrow: boolean } {
+  const needed = minFigWidth(nTargets, nGroups, o)
+  if (o.figW) return { width: o.figW, minWidth: undefined, needed, narrow: needed > 0 && o.figW < needed }
+  return { width: autoFigWidth(nTargets, nGroups, o), minWidth: needed || undefined, needed, narrow: false }
+}
+
 /** What the figure needs from a bench result. */
 export interface FigTarget {
   target: string; error?: string

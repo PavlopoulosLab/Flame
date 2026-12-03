@@ -58,7 +58,9 @@ test_that("targets: both arms of an arm-less name, every page read, evidence lev
   expect_equal(r$skipped, 1L)
   expect_equal(unlist(r$unmatched), "hsa-miR-999")
   pten <- Filter(function(g) g$gene == "PTEN", r$genes)[[1]]
-  expect_equal(pten$count, 2); expect_equal(pten$score, 12)
+  expect_equal(pten$count, 3); expect_equal(pten$score, 12)   # three mature miRNAs: miR-21-5p, miR-21-3p and miR-155-5p
+  expect_setequal(unlist(pten$matched), c("hsa-miR-21-5p", "hsa-miR-21-3p", "hsa-miR-155-5p"))
+  expect_setequal(unlist(pten$mirnas), c("miR-21", "hsa-miR-155-5p"))
   expect_equal(r$genes[[1]]$gene, "PTEN")                  # most microRNAs first, then the best evidence
   expect_false("CONTRA" %in% vapply(r$genes, `[[`, "", "gene"))
   expect_equal(unlist(r$selected), "PTEN")

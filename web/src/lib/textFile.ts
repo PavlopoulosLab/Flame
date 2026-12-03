@@ -11,19 +11,35 @@ export const SAVE_AS_CSV = 'Excel files cannot be read here: save the sheet as C
 export const notCsv = (name: string) => (/\.csv$/i.test(name) ? null : `${name} is not a CSV file. ${/\.xlsx?$/i.test(name) ? SAVE_AS_CSV : 'Only .csv files can be uploaded here.'}`)
 
 /**
- * The text of an uploaded CSV file, as UTF-8 without a byte-order mark. A workbook renamed to
- * .csv is refused by its content. Tabs become " | ": across a tab or space EXTRACT joins a name
- * to the next cell ("MDM2<tab>0.91" is read as "MDM2 0"); commas and "|" keep them apart.
+ * Text of a file as UTF-8; a file that is not valid UTF-8 is read as Windows-1252 (what Excel on
+ * Windows writes for "CSV (Comma delimited)"), and `legacy` says so, so the user can be told.
  */
-export function bytesToText(bytes: Uint8Array): string {
-  if (isZip(bytes) || isOle(bytes)) throw new Error(SAVE_AS_CSV)
-  const text = new TextDecoder().decode(bytes)
-  if (text.slice(0, 2000).includes('\u0000')) throw new Error('This file is not a CSV text file.')
-  return text.replace(/^﻿/, '').replace(/[ ]*\t[ \t]*/g, ' | ')
+export function decodeText(bytes: Uint8Array): { text: string; legacy: boolean } {
+  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), legacy: false } }
+  catch { return { text: new TextDecoder('windows-1252').decode(bytes), legacy: true } }
 }
 
-export async function fileToText(file: File): Promise<string> {
-  return bytesToText(new Uint8Array(await file.arrayBuffer()))
+/** What to tell the user about a file read as Windows-1252. */
+export const legacyNote = (name: string) =>
+  `${name} is not saved as UTF-8, so it was read as Windows-1252 (Excel's "CSV (Comma delimited)"). If some letters look wrong, save it as "CSV UTF-8" and open it again.`
+
+/**
+ * The text of an uploaded CSV file, without a byte-order mark (UTF-8, or Windows-1252 when it is
+ * not UTF-8: see decodeText). A workbook renamed to .csv is refused by its content. Tabs become
+ * " | ": across a tab or space EXTRACT joins a name to the next cell ("MDM2<tab>0.91" is read as
+ * "MDM2 0"); commas and "|" keep them apart.
+ */
+export function bytesToTextInfo(bytes: Uint8Array): { text: string; legacy: boolean } {
+  if (isZip(bytes) || isOle(bytes)) throw new Error(SAVE_AS_CSV)
+  const { text, legacy } = decodeText(bytes)
+  if (text.slice(0, 2000).includes('\u0000')) throw new Error('This file is not a CSV text file.')
+  return { text: text.replace(/^﻿/, '').replace(/[ ]*\t[ \t]*/g, ' | '), legacy }
+}
+
+export const bytesToText = (bytes: Uint8Array): string => bytesToTextInfo(bytes).text
+
+export async function fileToText(file: File): Promise<{ text: string; legacy: boolean }> {
+  return bytesToTextInfo(new Uint8Array(await file.arrayBuffer()))
 }
 
 /** Text cut to what the tagger takes, and how long it was (to say what was left out). */

@@ -130,6 +130,9 @@ export interface WorkspaceSummary {
   lists: AnalyteList[]
   runs: Run[]
   sources: CustomSource[]
+  /** How many variant annotations and analyses (running ones too) the workspace holds. Absent from older servers. */
+  variantCount?: number
+  analysisCount?: number
 }
 
 export interface Term {
@@ -280,6 +283,8 @@ export interface ComparisonRunMeta {
   label: string
   /** True when the label is the user's own title. */
   custom?: boolean
+  /** The run's name as an Arena3D node or NORMA group: the label kept to letters, digits and ()_.-, or "Tool (n)". */
+  exportLabel?: string
   paradigm: string
   organism: string
   listName: string

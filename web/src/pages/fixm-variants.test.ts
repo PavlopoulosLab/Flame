@@ -47,4 +47,14 @@ describe('genome plots leave out alternative haplotypes and patches, and say how
     expect(r.shown.map((v) => v.input)).toEqual(['rs1'])
     expect([r.total, r.omitted]).toEqual([2, 1])
   })
+  it('counts a variant at two primary loci once in the note (shown and total are distinct variants)', () => {
+    const vs = [
+      { input: 'a', chr: '1', pos: 100 }, { input: 'a', chr: '2', pos: 200 },
+      { input: 'b', chr: 'HSCHR6_MHC_COX_CTG1', pos: 300 },
+    ]
+    const r = genomePlaced(vs)
+    expect(r.shown).toHaveLength(2)                  // both loci are drawn
+    expect([r.shownCount, r.total, r.omitted]).toEqual([1, 2, 1])
+    expect(genomeOmittedNote(r.shownCount, r.total)).toContain('Showing 1 of 2 variants: 1 maps only')
+  })
 })

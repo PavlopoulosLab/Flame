@@ -170,9 +170,27 @@ REACTOME_SPECIES <- c(
 #' GO-CAM species codes in gene product names ("NEDD4 Hsap") to NCBI taxids.
 GOCAM_SPECIES <- c(Hsap = 9606L, Mmus = 10090L, Rnor = 10116L, Drer = 7955L, Dmel = 7227L, Cele = 6239L,
                    Scer = 4932L, Atha = 3702L, Spom = 284812L, Xtro = 8364L, Ggal = 9031L)
+#' UniProt species codes (the end of entry names such as CASP9_HUMAN) of the Reactome species, as regular expressions.
+#' Reactome proteins whose entry name has another code (VEMP_SARS2) belong to another organism, such as a virus.
+REACTOME_UNIPROT_CODE <- c(
+  "Homo sapiens" = "^HUMAN$", "Mus musculus" = "^MOUSE$", "Rattus norvegicus" = "^RAT$", "Danio rerio" = "^DANRE$",
+  "Drosophila melanogaster" = "^DROME$", "Caenorhabditis elegans" = "^CAEEL$", "Saccharomyces cerevisiae" = "^YEAST$",
+  "Gallus gallus" = "^CHICK$", "Sus scrofa" = "^PIG$", "Bos taurus" = "^BOVIN$", "Canis familiaris" = "^CANLF$",
+  "Xenopus tropicalis" = "^XENTR$", "Dictyostelium discoideum" = "^DICDI$", "Plasmodium falciparum" = "^PLAF",
+  "Schizosaccharomyces pombe" = "^SCHPO$"
+)
 NDEX_MAX_NODES <- 20000L
 NDEX_MAX_EDGES <- 500000L
-QUICKGO_MAX_ROWS <- 50000L
+# QuickGO's largest download (it answers HTTP 400 above it). Flame first asks how many annotations match and reads all
+# of them up to this number.
+QUICKGO_MAX_ROWS <- 2000000L
+# Species whose GO genes come from reviewed (Swiss-Prot) proteins only: they are well covered there, and unreviewed
+# entries would add names that are not gene symbols. Other species also use unreviewed (TrEMBL) entries, since most of
+# their curated annotations are on those.
+GO_REVIEWED_ONLY_TAXA <- c(9606L, 10090L, 10116L)
+# Every GO evidence code except IEA maps to an ECO term under "evidence used in manual assertion" (ECO:0000352);
+# IEA maps under "evidence used in automatic assertion" (ECO:0000501). So manual evidence is asked from QuickGO by ECO term.
+GO_MANUAL_ECO <- "ECO:0000352"
 GO_EXPERIMENTAL_CODES <- "EXP,IDA,IPI,IMP,IGI,IEP,HTP,HDA,HMP,HGI,HEP"
 # QuickGO filters evidence by ECO terms (its goEvidence parameter is ignored): experimental evidence used in a
 # manual assertion (EXP, IDA, IPI, IMP, IGI, IEP) and high-throughput evidence (HTP, HDA, HMP, HGI, HEP), with their child terms.
@@ -220,6 +238,19 @@ PATHWAY_CITATIONS <- list(
   if (!length(hit)) return(taxid)
   if (as.character(taxid) %in% hit && .pw_is_known_taxid(taxid)) return(taxid)
   .pw_known_taxid(hit[1], taxid)
+}
+
+#' Which Reactome reference gene products belong to another organism than the pathway's: their UniProt entry name
+#' (first secondaryIdentifier, such as VEMP_SARS2) ends in another species code. Entries without an entry name, as in
+#' many inferred pathways, are kept, and so is everything when the pathway's species has no known code.
+.pw_reactome_foreign <- function(ents, speciesName) {
+  code <- REACTOME_UNIPROT_CODE[speciesName]
+  if (!length(ents) || !nzchar(speciesName) || is.na(code)) return(logical(length(ents)))
+  vapply(ents, function(e) {
+    en <- .pw_str(e$secondaryIdentifier)
+    if (!grepl("^[A-Za-z0-9]+_[A-Za-z0-9]+$", en)) return(FALSE)
+    !grepl(code, toupper(sub("^.*_", "", en)))
+  }, FALSE)
 }
 
 #' Reactome stable ID from user input (upper case, version suffix dropped), or NA.
@@ -357,6 +388,12 @@ pathway_search <- function(database, query, taxid = 9606L) {
   info <- tryCatch(.idb_http(paste0(REACTOME_CS, "/data/query/", stid)), error = not_found)
   ents <- tryCatch(.idb_http(paste0(REACTOME_CS, "/data/participants/", stid, "/referenceEntities")), error = not_found)
   ents <- Filter(function(e) is.list(e) && .pw_str(e$schemaClass) %in% c("ReferenceGeneProduct", "ReferenceIsoform"), ents)
+  sp <- info[["species"]]   # exact name: info$species would partly match speciesName
+  species <- if (is.list(sp) && length(sp) && is.list(sp[[1]])) .pw_str(sp[[1]]$displayName) else .pw_str(info[["speciesName"]])
+  # Proteins of other organisms (viral and bacterial proteins of infection pathways) are not genes of this one.
+  foreign <- .pw_reactome_foreign(ents, species)
+  n_foreign <- length(unique(sub("-[0-9]+$", "", vapply(ents[foreign], function(e) .pw_str(e$identifier), ""))))
+  ents <- ents[!foreign]
   gene <- vapply(ents, function(e) { g <- .pw_str(e$geneName); if (nzchar(g)) g else .pw_str(e$name) }, "")
   acc <- vapply(ents, function(e) .pw_str(e$identifier), "")
   # Reactome gives no gene name for many proteins of some species (yeasts, Plasmodium): list them by UniProt accession.
@@ -370,12 +407,14 @@ pathway_search <- function(database, query, taxid = 9606L) {
     a <- unique(acc[gene == g & nzchar(acc)])
     list(gene = g, name = "", value = NULL, note = if (length(a)) paste("UniProt", paste(a, collapse = ", ")) else "")
   })
-  sp <- info[["species"]]   # exact name: info$species would partly match speciesName
-  species <- if (is.list(sp) && length(sp) && is.list(sp[[1]])) .pw_str(sp[[1]]$displayName) else .pw_str(info[["speciesName"]])
   term <- .pw_str(info$displayName); if (!nzchar(term)) term <- stid
   n_acc <- length(unique(gene[by_acc]))
-  note <- if (!length(genes)) "This Reactome entry lists no proteins." else
+  note <- if (!length(genes)) sprintf("This Reactome entry lists no proteins%s.", if (n_foreign > 0) " of its own species" else "") else
     if (n_acc > 0) sprintf("Reactome gives no gene name for %s of these proteins, so they are listed by UniProt accession.", .pw_count(n_acc))
+  if (n_foreign > 0)
+    note <- c(note, sprintf("%s of other species (such as viral or bacterial proteins) %s left out.",
+                            if (n_foreign == 1) "1 protein" else paste(.pw_count(n_foreign), "proteins"), if (n_foreign == 1) "was" else "were"))
+  if (length(note)) note <- paste(note, collapse = " ")
   .pw_result(genes, .pw_reactome_taxid(species, taxid), "Reactome", term, NULL, FALSE, PATHWAY_CITATIONS$reactome,
              paste0("https://reactome.org/content/detail/", stid), note)
 }
@@ -493,39 +532,97 @@ ndex_cx2_genes <- function(cx) {
   t <- .pw_go_term(goId)
   if (is.null(t)) stop(sprintf("QuickGO has no term %s.", goId), call. = FALSE)
   if (isTRUE(t$isObsolete)) stop(sprintf("%s is obsolete in the Gene Ontology. Search for its name to find the current term.", goId), call. = FALSE)
-  fields <- c("geneProductId", "symbol", "goId", "goEvidence", "qualifier")
-  # Reviewed (Swiss-Prot) proteins only: unreviewed TrEMBL entries bring accessions and other names in place of gene symbols.
-  query <- c(list(goId = goId, taxonId = as.integer(taxid), goUsage = if (children) "descendants" else "exact"),
-             if (children) list(goUsageRelationships = GO_CHILD_RELATIONS),
-             list(geneProductType = "protein", geneProductSubset = "Swiss-Prot"),
-             stats::setNames(as.list(fields), rep("selectedFields", length(fields))),
-             list(downloadLimit = QUICKGO_MAX_ROWS),
-             if (evidence == "experimental") list(evidenceCode = GO_EXPERIMENTAL_ECO, evidenceCodeUsage = "descendants"))
-  tsv <- .idb_http(paste0(QUICKGO_API, "/annotation/downloadSearch"), query = query, accept = "text/tsv", as = "text", timeout = 180)
-  rows <- quickgo_annotations(tsv)
+  taxid <- as.integer(taxid)
+  reviewed <- taxid %in% GO_REVIEWED_ONLY_TAXA
+  # The evidence filter is sent to QuickGO, so it applies before any download limit.
+  filters <- c(list(goId = goId, taxonId = taxid, goUsage = if (children) "descendants" else "exact"),
+               if (children) list(goUsageRelationships = GO_CHILD_RELATIONS),
+               list(geneProductType = "protein"),
+               if (reviewed) list(geneProductSubset = "Swiss-Prot"),
+               if (evidence == "experimental") list(evidenceCode = GO_EXPERIMENTAL_ECO, evidenceCodeUsage = "descendants"),
+               if (evidence == "manual") list(evidenceCode = GO_MANUAL_ECO, evidenceCodeUsage = "descendants"))
+  # How many annotations match, so all of them are downloaded (up to QuickGO's maximum).
+  hits <- .pw_quickgo_hits(filters)
+  limit <- if (is.na(hits)) QUICKGO_MAX_ROWS else as.integer(min(max(hits, 1), QUICKGO_MAX_ROWS))
+  rows <- quickgo_annotations("")
+  if (is.na(hits) || hits > 0) {
+    fields <- c("geneProductId", "symbol", "goId", "goEvidence", "qualifier")
+    query <- c(filters, stats::setNames(as.list(fields), rep("selectedFields", length(fields))), list(downloadLimit = limit))
+    tsv <- .idb_http(paste0(QUICKGO_API, "/annotation/downloadSearch"), query = query, accept = "text/tsv", as = "text",
+                     timeout = min(600, 120 + ceiling(limit / 5000)))
+    rows <- quickgo_annotations(tsv)
+  }
   n_read <- nrow(rows)
-  # A symbol that is the accession itself is no gene name.
-  rows <- rows[!grepl("^NOT", toupper(rows$qualifier)) & nzchar(rows$symbol) & rows$symbol != rows$id &
-                 rows$symbol != sub("^[A-Za-z]+:", "", rows$id), , drop = FALSE]
-  if (evidence == "manual") rows <- rows[toupper(rows$evidence) != "IEA", , drop = FALSE]
+  n_products_read <- length(unique(rows$id))
+  capped <- (!is.na(hits) && hits > QUICKGO_MAX_ROWS) || (is.na(hits) && n_read >= QUICKGO_MAX_ROWS)
+  rows <- rows[!grepl("^NOT", toupper(rows$qualifier)), , drop = FALSE]
+  rows$symbol <- quickgo_symbol(rows$symbol, rows$id)
+  no_name <- !nzchar(rows$symbol)
+  n_no_name <- length(unique(rows$id[no_name]))
+  rows <- rows[!no_name, , drop = FALSE]
   # Also checked here, so the filter holds whatever QuickGO does with the request.
+  if (evidence == "manual") rows <- rows[toupper(rows$evidence) != "IEA", , drop = FALSE]
   if (evidence == "experimental") rows <- rows[toupper(rows$evidence) %in% strsplit(GO_EXPERIMENTAL_CODES, ",")[[1]], , drop = FALSE]
   genes <- list()
   if (nrow(rows)) {
     n <- table(rows$symbol)
     syms <- names(n)
     ord <- order(-as.integer(n), toupper(syms), syms, method = "radix")
+    ev_of <- split(rows$evidence, rows$symbol)
     genes <- lapply(syms[ord], function(g) {
-      ev <- sort(unique(rows$evidence[rows$symbol == g & nzchar(rows$evidence)]), method = "radix")
+      ev <- ev_of[[g]]; ev <- sort(unique(ev[nzchar(ev)]), method = "radix")
       list(gene = g, name = "", value = as.integer(n[[g]]), note = paste(ev, collapse = ", "))
     })
   }
-  note <- NULL
-  if (n_read >= QUICKGO_MAX_ROWS) note <- sprintf("QuickGO sent the maximum of %s annotations, so the list may be incomplete.", .pw_count(QUICKGO_MAX_ROWS))
+  note <- if (reviewed) "Only reviewed (Swiss-Prot) proteins are counted." else
+    paste0("Reviewed and unreviewed UniProt proteins are counted.",
+           if (n_no_name > 0) sprintf(" %s with no gene name (only an accession or a LOC id) %s left out.",
+                                      if (n_no_name == 1) "1 protein" else paste(.pw_count(n_no_name), "proteins"),
+                                      if (n_no_name == 1) "was" else "were"))
+  total_products <- NA_real_
+  if (capped) {
+    total_products <- .pw_quickgo_products(filters)
+    narrow <- c(switch(evidence, all = "choose manual or experimental evidence", manual = "choose experimental evidence", NULL),
+                if (children) "turn off child terms")
+    note <- c(note,
+      sprintf("QuickGO sends at most %s annotations, and this term has %s. The genes shown come from the first %s%s.",
+              .pw_count(QUICKGO_MAX_ROWS), if (is.na(hits)) "more" else .pw_count(hits), .pw_count(n_read),
+              if (!is.na(total_products)) sprintf(" (%s of %s annotated proteins)", .pw_count(n_products_read), .pw_count(total_products)) else ""),
+      if (length(narrow)) sprintf("To get a complete list, %s.", paste(narrow, collapse = " or ")))
+  }
   if (!length(genes)) note <- c(note, sprintf("No %sannotations to this term were found for this organism.",
                                               switch(evidence, all = "", manual = "manual (non-electronic) ", experimental = "experimental ")))
-  .pw_result(genes, taxid, "Gene Ontology", .pw_str(t$name), "annotations", TRUE, PATHWAY_CITATIONS$go,
-             paste0("https://www.ebi.ac.uk/QuickGO/term/", goId), if (length(note)) paste(note, collapse = " ") else NULL)
+  r <- .pw_result(genes, taxid, "Gene Ontology", .pw_str(t$name), "annotations", TRUE, PATHWAY_CITATIONS$go,
+                  paste0("https://www.ebi.ac.uk/QuickGO/term/", goId), paste(note, collapse = " "))
+  # A cut list: total is QuickGO's count of annotated proteins, so the gene picker shows shown/total.
+  if (capped && !is.na(total_products) && total_products > r$total) r$total <- as.integer(total_products)
+  r
+}
+
+#' Number of QuickGO annotations matching `filters` (annotation/search, one row asked), or NA when not given.
+.pw_quickgo_hits <- function(filters) {
+  d <- .idb_http(paste0(QUICKGO_API, "/annotation/search"), query = c(filters, list(limit = 1L)), accept = "application/json")
+  suppressWarnings(as.numeric(d$numberOfHits %||% NA)[1])
+}
+
+#' Number of distinct gene products QuickGO has for `filters` (annotation/stats), or NA when it cannot say.
+.pw_quickgo_products <- function(filters) {
+  d <- tryCatch(.idb_http(paste0(QUICKGO_API, "/annotation/stats"), query = filters, accept = "application/json", timeout = 180),
+                error = function(e) NULL)
+  for (g in d$results %||% list()) if (identical(.pw_str(g$groupName), "geneProduct")) return(suppressWarnings(as.numeric(g$totalHits)[1]))
+  NA_real_
+}
+
+#' Gene symbols of QuickGO rows: "" when the symbol is no gene name (the accession itself, a 10-character UniProt
+#' accession such as A0A288CFZ9, or an NCBI LOC id); FlyBase's "Dmel\CG4199" becomes CG4199. Six-character accessions
+#' are only caught when they are the row's own, since real symbols (B3GAT1) can look like them.
+quickgo_symbol <- function(symbol, id) {
+  s <- trimws(as.character(symbol)); id <- as.character(id)
+  s[is.na(s)] <- ""
+  s <- sub("^[A-Z][a-z]{3}\\\\", "", s)
+  bare <- sub("^[A-Za-z]+:", "", id)
+  s[s == id | s == bare | grepl("^A0A[A-Z0-9]{7}(-[0-9]+)?$", s) | grepl("^LOC[0-9]+$", s)] <- ""
+  s
 }
 
 #' QuickGO annotation TSV (with a header row) to a data frame with symbol, id, goId, evidence, qualifier.

@@ -200,7 +200,11 @@
   box-shadow: 0 12px 34px -8px rgba(192, 38, 211, 0.75); transition: transform 160ms ease, box-shadow 160ms ease; }
 .hm-video-play svg { margin-left: 4px; }
 .hm-video-poster:hover .hm-video-play { transform: scale(1.07); box-shadow: 0 16px 40px -8px rgba(192, 38, 211, 0.9); }
-.hm-video-poster:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--hm-orange); }
+/* The poster image covers the button's own background and .hm-video clips anything outside it, so the focus
+   ring is drawn on a layer above the image. */
+.hm-video-poster::after { content: ''; position: absolute; inset: 0; border-radius: 17px; pointer-events: none; }
+.hm-video-poster:focus-visible { outline: none; }
+.hm-video-poster:focus-visible::after { box-shadow: inset 0 0 0 4px var(--hm-orange), inset 0 0 0 6px #fff; }
 .hm-video-len { position: absolute; right: 12px; bottom: 12px; padding: 3px 9px; border-radius: 6px; font-size: 0.8rem; font-weight: 600;
   color: #fff; background: rgba(0, 0, 0, 0.62); }
 .hm-video-note { max-width: 880px; margin: 12px auto 0; text-align: center; }

@@ -52,14 +52,15 @@ export const chrOrder = (cs: Iterable<string>) => [...new Set(cs)].sort(chrCmp)
 export const isPrimaryChr = (c: string | null | undefined) => !!c && /^([0-9]{1,2}|X|Y|Z|W|MT)$/.test(c)
 /** Variants with a position that a genome plot can place, and how many it leaves out. A non-primary
  *  row of a variant that also has a primary one (analyses saved before the server dropped those) is a
- *  duplicate mapping, not a left-out variant. */
+ *  duplicate mapping, not a left-out variant. `shown` holds the rows to draw (a variant at two primary loci
+ *  gives two); `shownCount`, `omitted` and `total` count distinct variants, for the note. */
 export function genomePlaced<T extends { chr: string; pos: number; input?: string; id?: string }>(vs: T[]) {
   const key = (v: T) => v.input || v.id || ''
   const placed = vs.filter((v) => v.chr && v.pos)
   const shown = placed.filter((v) => isPrimaryChr(v.chr))
   const onPrimary = new Set(shown.map(key))
   const omitted = new Set(placed.filter((v) => !isPrimaryChr(v.chr) && !onPrimary.has(key(v))).map(key)).size
-  return { shown, total: shown.length + omitted, omitted }
+  return { shown, shownCount: onPrimary.size, total: onPrimary.size + omitted, omitted }
 }
 /** The note under a genome plot when variants were left out of it (shown / total). */
 export const genomeOmittedNote = (shown: number, total: number) => total > shown
@@ -279,8 +280,8 @@ function BarCard({ title, rows, vertical, color = '#f97316', onPick }: { title: 
 /** Manhattan plot for GWAS input: −log10 p by chromosome position, genome-wide line at 5e-8. */
 function Manhattan({ variants, selected, onSelect }: { variants: VariantRow[]; selected?: Set<string>; onSelect: (ids: string[], additive: boolean) => void }) {
   const series = roleColors(usePaletteMode()).series
-  const { shown: pts, total } = genomePlaced(variants.filter((v) => v.pvalue))
-  const omitted = genomeOmittedNote(pts.length, total)
+  const { shown: pts, shownCount, total } = genomePlaced(variants.filter((v) => v.pvalue))
+  const omitted = genomeOmittedNote(shownCount, total)
   const chrs = chrOrder(pts.map((p) => p.chr))
   const offsets = new Map<string, number>()
   let acc = 0
@@ -510,7 +511,7 @@ function GenomeCircos({ result, traitFilter, onTrait, selected, onPick }: { resu
       const pairs = vars.length <= 8 ? vars.flatMap((a, i) => vars.slice(i + 1).map((b) => [a, b])) : vars.slice(1).map((b, i) => [vars[i], b])
       return pairs.map(([a, b]) => ({ source: a, target: b, color, title: `${trait}: ${a} — ${b}` }))
     })
-    return { sectors, items, links, traits: top, omitted: genomeOmittedNote(vs.length, placed.total) }
+    return { sectors, items, links, traits: top, omitted: genomeOmittedNote(placed.shownCount, placed.total) }
   }, [result, pm, IMPACT_COLOR, gwas, nTraits, traitFilter])
   return (
     <div className="chart-card">

@@ -30,7 +30,9 @@ vi.mock('../../api/client', () => ({
 vi.mock('../../components/ui', () => ({ BusyBar: () => null, ErrorNote: () => null, Note: () => null, OrganismPicker: () => null, Segmented: () => null }))
 vi.mock('./InputModal', () => ({ SaveList: () => null }))
 
-const { SheetAnnotate } = await import('./SheetAnnotate')
+const { SheetAnnotate, annotatedCsv, gridParts, nothingToAnnotate } = await import('./SheetAnnotate')
+const { mentionMatcher } = await import('../../lib/pdfText')
+const { sheetUnits } = await import('../../lib/sheetFile')
 const { SaveList } = await import('./InputModal')
 
 const all = (n: any, out: any[] = []): any[] => {
@@ -70,6 +72,13 @@ const open = async () => {
   h.calls.filter((x) => x.path === '/inputs/textmining/annotate').at(-1)!.resolve({ entities: ENTITIES })
   return settle()
 }
+const openFile = async (text: string, entities: unknown[] = ENTITIES) => {
+  find(cycle().top, (e) => e.type === 'input' && e.props['aria-label'] === 'CSV files').props.onChange({
+    target: { files: [{ name: 'table.csv', size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer }], value: '' } })
+  await settle()
+  h.calls.filter((x) => x.path === '/inputs/textmining/annotate').at(-1)!.resolve({ entities })
+  return settle()
+}
 const marks = (tree: any) => all(tree).filter((e) => e.type === 'mark').map((e) => `${flat(e.props.children)}:${e.props.style['--hl']}`)
 
 beforeEach(() => { h.slots = []; h.calls = []; h.fx = []; h.saved = []; h.i = 0; h.xrefs = undefined })
@@ -91,7 +100,7 @@ describe('From text → CSV table', () => {
   })
 
   it('exports the rows each entity is in, and other IDs once they are known', async () => {
-    h.xrefs = new Map([['genes\u0001ENSP_TP53', [{ db: 'NCBI Gene', id: '7157', url: '' }]]])
+    h.xrefs = { xrefs: new Map([['genes\u0001ENSP_TP53', [{ db: 'NCBI Gene', id: '7157', url: '' }]]]), asked: { genes: 3 }, failed: {} }
     const { tree } = await open()
     find(tree, (e) => e.type === 'button' && flat(e.props.children) === 'CSV').props.onClick()
     const csv = h.saved[0].split('\n')
@@ -99,5 +108,66 @@ describe('From text → CSV table', () => {
     expect(csv).toContain('TP53,Genes / proteins,ENSP_TP53,7157,1,2,,')
     expect(csv).toContain('insulin,Chemicals,CID_INS,,2,4,,')
     expect(find(tree, (e) => e.type === SaveList).props.meta).toEqual({ method: 'textmining-sheet', source: 'genes.csv' })
+  })
+
+  it('downloads the annotated CSV with every cell exactly as in the file', async () => {
+    const text = 'ID,Conc,Note\n0012,1.50,TP53\n-2,1e3,=1+1\n12345678901234567890,2.0,"a, ""b"""\n'
+    const { tree } = await openFile(text)
+    find(tree, (e) => e.type === 'button' && flat(e.props.children) === 'Download annotated CSV').props.onClick()
+    expect(h.saved[0]).toBe([
+      'ID,Conc,Note,"Entities found (Flame, EXTRACT)"',
+      '0012,1.50,TP53,TP53 (Genes / proteins: ENSP_TP53)',
+      "-2,1e3,'=1+1,",
+      '12345678901234567890,2.0,"a, ""b""",',
+    ].join('\n') + '\n')
+  })
+
+  it('counts each mention once on its type chip, even when its name has several IDs', async () => {
+    const { tree } = await openFile('Gene\np53 binds DNA\np53 is a TF\n', [
+      { name: 'p53', kind: 'genes', id: 'A', url: '' }, { name: 'p53', kind: 'genes', id: 'B', url: '' }, { name: 'DNA', kind: 'chemicals', id: 'C', url: '' },
+    ])
+    const counts = find(tree, (e) => typeof e.type === 'function' && e.type.name === 'ShowKinds').props.counts as Map<string, number>
+    expect(counts.get('genes')).toBe(2)
+    expect(counts.get('chemicals')).toBe(1)
+  })
+
+  it('says there is nothing to annotate, and sends nothing, when the cells have too little text', async () => {
+    find(cycle().top, (e) => e.type === 'input' && e.props['aria-label'] === 'CSV files').props.onChange({
+      target: { files: [{ name: 'tiny.csv', size: 3, arrayBuffer: async () => new TextEncoder().encode('ab\n').buffer }], value: '' } })
+    const { tree } = await settle()
+    expect(h.calls.filter((x) => x.path === '/inputs/textmining/annotate')).toEqual([])
+    expect(all(tree).some((e) => e.props.kind === 'warning' && /nothing to annotate/.test(flat(e.props.children)))).toBe(true)
+    expect(all(tree).some((e) => /did not answer/.test(flat(e.props.children)))).toBe(false)
+  })
+
+  it('says when a file was read as Windows-1252', async () => {
+    const bytes = Uint8Array.of(...new TextEncoder().encode('Disease\nSj'), 0xf6, ...new TextEncoder().encode('gren syndrome\n'))
+    find(cycle().top, (e) => e.type === 'input' && e.props['aria-label'] === 'CSV files').props.onChange({
+      target: { files: [{ name: 'ansi.csv', size: bytes.length, arrayBuffer: async () => bytes.buffer }], value: '' } })
+    await settle()
+    expect(h.calls.find((x) => x.path === '/inputs/textmining/annotate')!.body.text).toBe('Disease\nSjögren syndrome')
+    const { tree } = await settle()
+    expect(all(tree).some((e) => /ansi\.csv is not saved as UTF-8/.test(flat(e.props.children)))).toBe(true)
+  })
+})
+
+describe('CSV table helpers', () => {
+  const kindsOf = new Map([['TP53', [{ name: 'TP53', kind: 'genes' as const, id: 'ENSP_TP53', url: '' }]]])
+  it('writes the annotated CSV from the cells as read (header unchanged, plain numbers without a guard)', () => {
+    const sheet = { name: 's', rows: [['', 'x'], ['007', '-1.50'], [], ['TP53', '+1']] }
+    const csv = annotatedCsv(sheet, 0, sheetUnits([sheet]), kindsOf, new Set(['genes'] as const))
+    expect(csv).toBe(',x,"Entities found (Flame, EXTRACT)"\n007,-1.50,\n,,\nTP53,\'+1,TP53 (Genes / proteins: ENSP_TP53)\n')
+  })
+  it('splits the drawn cells into highlighted parts once', () => {
+    const m = mentionMatcher(['TP53', 'MDM2'])
+    expect(gridParts([['TP53 binds MDM2', ''], ['none']], 2, m)).toEqual([
+      [[{ text: 'TP53', name: 'TP53' }, ' binds ', { text: 'MDM2', name: 'MDM2' }], null],
+      [['none'], null],
+    ])
+  })
+  it('says why there is nothing to annotate', () => {
+    expect(nothingToAnnotate([{ sheet: 0, row: 1, text: 'ab' }], [])).toMatch(/too little text .* nothing to annotate/)
+    expect(nothingToAnnotate([{ sheet: 0, row: 1, text: 'x'.repeat(30) }], [], 20)).toMatch(/^The first row of this file has 30 characters, more than the 20/)
+    expect(nothingToAnnotate([{ sheet: 0, row: 1, text: 'TP53' }], ['TP53'])).toBeNull()
   })
 })

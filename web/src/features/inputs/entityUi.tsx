@@ -114,28 +114,47 @@ export function EntitySummary({ kind, id }: { kind: Kind; id: string }) {
 /** Kinds whose IDs get other identifiers (the rest already carry their usual ontology or taxonomy ID). */
 const XREF_KINDS: Kind[] = ['genes', 'chemicals']
 
+/** Other IDs found, and per kind how many IDs were asked and how many of those failed (the service did not answer). */
+export interface XrefResult { xrefs: XrefMap; asked: Partial<Record<Kind, number>>; failed: Partial<Record<Kind, number>> }
+
+/** Ask /textmining/xrefs for each kind's IDs (2,000 per request); IDs the server lists as failed are counted. */
+export async function fetchXrefs(ids: Partial<Record<Kind, string[]>>, organism: number,
+  ask: (body: { kind: Kind; ids: string[]; organismTaxId: number }) => Promise<{ xrefs?: Record<string, Xref[]>; failed?: string[] }>): Promise<XrefResult> {
+  const out: XrefResult = { xrefs: new Map(), asked: {}, failed: {} }
+  for (const k of XREF_KINDS) {
+    const all = ids[k] ?? []
+    if (!all.length) continue
+    out.asked[k] = all.length
+    for (let i = 0; i < all.length; i += 2000) {
+      const r = await ask({ kind: k, ids: all.slice(i, i + 2000), organismTaxId: organism })
+      for (const [id, xs] of Object.entries(r.xrefs ?? {})) out.xrefs.set(xrefKey(k, id), xs)
+      if (r.failed?.length) out.failed[k] = (out.failed[k] ?? 0) + r.failed.length
+    }
+  }
+  return out
+}
+
+/** What to say when some other IDs could not be looked up (null when all were). */
+export function xrefsFailedNote(r: Pick<XrefResult, 'asked' | 'failed'>): string | null {
+  const parts = XREF_KINDS.filter((k) => r.failed[k]).map((k) => `${r.failed[k]!.toLocaleString('en-US')} of ${(r.asked[k] ?? 0).toLocaleString('en-US')} ${k}`)
+  if (!parts.length) return null
+  return `The other IDs of ${parts.join(' and ')} could not be looked up (the service did not answer), so they have the tagger's ID only. Press Look up again to retry.`
+}
+
 /**
  * Other IDs of the genes and chemicals found (NCBI Gene, symbol, Ensembl gene, UniProt, HGNC... ;
  * ChEBI, ChEMBL, DrugBank, CAS, InChIKey), asked once per set of IDs and kept for the session.
+ * An answer with failed look-ups is not kept: it is asked again on the next view, or with retry().
  */
-export function useXrefs(entities: Entity[] | null, organism: number): { xrefs: XrefMap; loading: boolean; error: unknown } {
+export function useXrefs(entities: Entity[] | null, organism: number): { xrefs: XrefMap; loading: boolean; error: unknown; failedNote: string | null; retry: () => void } {
   const ids = useMemo(() => Object.fromEntries(XREF_KINDS.map((k) => [k, [...new Set((entities ?? []).filter((e) => e.kind === k).map((e) => e.id))].sort()])) as Record<string, string[]>, [entities])
   const q = useQuery({
     queryKey: ['entity-xrefs', organism, ids],
     enabled: !!entities && XREF_KINDS.some((k) => ids[k].length),
-    queryFn: async () => {
-      const out: XrefMap = new Map()
-      for (const k of XREF_KINDS) {
-        for (let i = 0; i < ids[k].length; i += 2000) {
-          const r = await api<{ xrefs: Record<string, Xref[]> }>('/inputs/textmining/xrefs', { body: { kind: k, ids: ids[k].slice(i, i + 2000), organismTaxId: organism } })
-          for (const [id, xs] of Object.entries(r.xrefs ?? {})) out.set(xrefKey(k, id), xs)
-        }
-      }
-      return out
-    },
-    staleTime: Infinity, gcTime: 60 * 60_000, retry: 1,
+    queryFn: () => fetchXrefs(ids, organism, (body) => api<{ xrefs?: Record<string, Xref[]>; failed?: string[] }>('/inputs/textmining/xrefs', { body })),
+    staleTime: (query) => (query.state.data && Object.keys(query.state.data.failed).length ? 0 : Infinity), gcTime: 60 * 60_000, retry: 1,
   })
-  return { xrefs: q.data ?? new Map(), loading: q.isFetching, error: q.error }
+  return { xrefs: q.data?.xrefs ?? new Map(), loading: q.isFetching, error: q.error, failedNote: q.data ? xrefsFailedNote(q.data) : null, retry: () => { void q.refetch() } }
 }
 
 /** Other IDs of one entity, as short links ("NCBI Gene 7157 · UniProt P04637"). The symbol is shown plain. */
@@ -222,7 +241,7 @@ export function EntityTables({ rows, entities, organism, organismNow, stem, plac
   const [filter, setFilter] = useState('')
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(rows.filter((r) => r.kind === 'genes' && !r.ambiguous).map((r) => r.id)))
   const [closed, setClosed] = useState<Set<Kind>>(new Set())
-  const { xrefs, loading, error } = useXrefs(entities, organism)
+  const { xrefs, loading, error, failedNote, retry } = useXrefs(entities, organism)
   // Genes found under an unambiguous name are selected for the gene list (again after a new annotation).
   const [rowsSeen, setRowsSeen] = useState(rows)
   if (rowsSeen !== rows) { setRowsSeen(rows); setChosen(new Set(rows.filter((r) => r.kind === 'genes' && !r.ambiguous).map((r) => r.id))) }
@@ -250,6 +269,9 @@ export function EntityTables({ rows, entities, organism, organismNow, stem, plac
       </div>
       <p className="muted small">{intro} Genes and chemicals also get their other IDs (NCBI Gene, UniProt, HGNC…; ChEBI, ChEMBL, DrugBank…), from MyGene.info and PubChem.</p>
       {!!error && <Note kind="warning">The other IDs could not be looked up ({error instanceof Error ? error.message : 'the service did not answer'}); the tables and exports have the tagger's IDs only.</Note>}
+      {!error && failedNote && !loading && (
+        <Note kind="warning">{failedNote} <button className="btn btn-ghost btn-sm" onClick={retry}>Look up again</button></Note>
+      )}
       {kindsFound.map((k) => {
         const kr = visibleRows.filter((r) => r.kind === k.id)
         if (!kr.length) return null

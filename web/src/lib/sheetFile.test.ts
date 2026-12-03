@@ -11,6 +11,24 @@ describe('reading spreadsheet files', () => {
     expect(parseDelimited('﻿no newline at end', ',')).toEqual([['no newline at end']])
   })
 
+  it('reads a quoted cell after spaces (", " between cells) without splitting it', () => {
+    expect(parseDelimited('TP53, "tumor suppressor, binds MDM2"\n', ',')).toEqual([['TP53', 'tumor suppressor, binds MDM2']])
+    expect(parseDelimited('a, "b,c" ,d\n', ',')).toEqual([['a', 'b,c', 'd']])
+    expect(parseDelimited('a;  "x; y"  ;z', ';')).toEqual([['a', 'x; y', 'z']])
+    // spaces in unquoted cells are kept, and a quote inside a cell is still literal
+    expect(parseDelimited(' a , b"c" ,"d" e', ',')).toEqual([[' a ', ' b"c" ', 'd e']])
+  })
+
+  it('reads UTF-8, and a file that is not UTF-8 as Windows-1252 (Excel on Windows), saying so', () => {
+    const utf8 = readSheetBytes(enc('Disease\nSjögren syndrome\nMénière disease\n'), 'd.csv')
+    expect(utf8[0].rows).toEqual([['Disease'], ['Sjögren syndrome'], ['Ménière disease']])
+    expect(utf8[0].legacy).toBeUndefined()
+    // "Sjögren, 5µg" as Excel's "CSV (Comma delimited)" writes it: ö = 0xF6, µ = 0xB5
+    const ansi = readSheetBytes(Uint8Array.of(0x53, 0x6a, 0xf6, 0x67, 0x72, 0x65, 0x6e, 0x2c, 0x35, 0xb5, 0x67, 0x0a), 'w.csv')
+    expect(ansi[0].rows).toEqual([['Sjögren', '5µg']])
+    expect(ansi[0].legacy).toBe(true)
+  })
+
   it('guesses the separator', () => {
     expect(guessDelimiter('a\tb\tc\n1\t2\t3')).toBe('\t')
     expect(guessDelimiter('a;b;c\n1,5;2;3')).toBe(';')

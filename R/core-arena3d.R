@@ -262,17 +262,45 @@ X2K_COLORS <- c(tf = "#2563eb", other = "#a1a1aa", kinase = "#e11d48", gene = "#
   list(id = id, label = label, type = type, kinases = kin, tfs = tfs, edges = edges, targets = targets)
 }
 
+# A stored P-value as one finite number, or NA (X2K may leave it out; JSON null reads back as NULL).
+.x2k_num <- function(x) if (is.numeric(x) && length(x) == 1 && is.finite(x)) x else NA_real_
+.x2k_fmt_p <- function(x) { x <- .x2k_num(x); if (is.na(x)) "n/a" else format(signif(x, 3)) }
+.x2k_rank <- function(x) { x <- suppressWarnings(as.integer(x)); if (length(x) == 1 && !is.na(x)) as.character(x) else "n/a" }
+
+# The P-value of node i: the kinase's (KEA) or the factor's (ChEA); NA for connecting proteins or when missing.
+.x2k_p <- function(p, i) {
+  t <- p$type[[i]]
+  if (t == "kinase") return(.x2k_num((p$kinases[[p$label[[i]]]] %||% p$kinases[[i]])$score))
+  if (t == "tf") { tf <- Filter(function(x) identical(as.character(x$source), i), p$tfs); if (length(tf)) return(.x2k_num(tf[[1]]$pvalue)) }
+  NA_real_
+}
+
+# Of the nodes `ids` (that share a label), the one with the strongest evidence: kinase, then factor, then the lowest P.
+.x2k_best <- function(p, ids) {
+  if (length(ids) < 2) return(ids)
+  ids[order(match(p$type[ids], c("kinase", "tf", "other")), vapply(ids, function(i) .x2k_p(p, i), 0), na.last = TRUE)][1]
+}
+
 .x2k_describe <- function(p, i) {
   t <- p$type[[i]]
   if (t == "kinase" && !is.null(k <- p$kinases[[p$label[[i]]]] %||% p$kinases[[i]]))
-    return(sprintf("Kinase · rank %d · P = %s · %d substrates in the network (KEA)", as.integer(k$rank), format(signif(k$score, 3)), length(unlist(k$overlap))))
+    return(sprintf("Kinase · rank %s · P = %s · %d substrates in the network (KEA)", .x2k_rank(k$rank), .x2k_fmt_p(k$score), length(unlist(k$overlap))))
   if (t == "tf") {
     tf <- Filter(function(x) identical(as.character(x$source), i), p$tfs)
-    if (length(tf)) return(sprintf("Transcription factor (%s) · P = %s · %d target genes in your list (ChEA)", tf[[1]]$source, format(signif(tf[[1]]$pvalue, 3)), length(unlist(tf[[1]]$targets))))
+    if (length(tf)) return(sprintf("Transcription factor (%s) · P = %s · %d target genes in your list (ChEA)", tf[[1]]$source, .x2k_fmt_p(tf[[1]]$pvalue), length(unlist(tf[[1]]$targets))))
     return("Transcription factor (ChEA)")
   }
   if (t == "kinase") return("Kinase (KEA)")
   "Protein connecting the transcription factors (Genes2Networks)"
+}
+
+# Details of one drawn node: the factors X2K lists twice under one gene name (MYC_CHEA and MYC_ENCODE) become one
+# node, described by the stronger one, with the other named.
+.x2k_node_details <- function(p, i) {
+  same <- p$id[p$label == p$label[[i]] & p$type == p$type[[i]]]
+  best <- .x2k_best(p, same)
+  others <- setdiff(same, best)
+  paste0(.x2k_describe(p, best), if (length(others)) paste0(" · also listed as ", paste(others, collapse = ", ")))
 }
 
 #' The X2K network in Arena3D: one layer each for transcription factors, connecting proteins and kinases, plus
@@ -286,11 +314,11 @@ arena3d_payload_for_x2k <- function(r, withTargets = TRUE) {
                                                        target_layer = X2K_LAYERS[["gene"]], channel = "regulates (ChEA)", stringsAsFactors = FALSE)
   edges <- rbind(e1, e2)
   edges <- edges[!duplicated(paste(pmin(edges$source, edges$target), pmax(edges$source, edges$target), edges$source_layer, edges$target_layer, edges$channel)), , drop = FALSE]
-  score <- function(i) { k <- p$kinases[[p$label[[i]]]]; if (!is.null(k) && is.finite(k$score)) min(3, 0.8 + -log10(max(k$score, 1e-300)) / 4) else if (p$type[[i]] == "other") 0.8 else 1.4 }
+  score <- function(i) { s <- .x2k_num(p$kinases[[p$label[[i]]]]$score); if (!is.na(s)) min(3, 0.8 + -log10(max(s, 1e-300)) / 4) else if (p$type[[i]] == "other") 0.8 else 1.4 }
   nodes <- rbind(
     data.frame(name = unname(p$label), layer = unname(X2K_LAYERS[p$type]), color = unname(X2K_COLORS[p$type]), size = vapply(p$id, score, 0),
                url = paste0("https://www.genecards.org/cgi-bin/carddisp.pl?gene=", utils::URLencode(unname(p$label), reserved = TRUE)),
-               description = vapply(p$id, function(i) .x2k_describe(p, i), ""), stringsAsFactors = FALSE),
+               description = vapply(p$id, function(i) .x2k_node_details(p, i), ""), stringsAsFactors = FALSE),
     if (!is.null(e2)) data.frame(name = unique(p$targets$gene), layer = X2K_LAYERS[["gene"]], color = X2K_COLORS[["gene"]], size = 1,
                                  url = paste0("https://www.genecards.org/cgi-bin/carddisp.pl?gene=", utils::URLencode(unique(p$targets$gene), reserved = TRUE)),
                                  description = "Gene of your list targeted by a transcription factor (ChEA)", stringsAsFactors = FALSE))

@@ -85,19 +85,26 @@ mirna_targets <- function(text, taxid = 9606L, minMirnas = 1L, source = NULL, ev
   idx <- mirna_index(taxid)
   per <- lapply(ids, function(id) {
     k <- mirna_key(id)
-    hit <- idx$long$set[idx$long$key == k]
-    if (!length(hit) && !grepl("-(5p|3p)$", k)) hit <- idx$long$set[idx$long$key %in% paste0(k, c("-5p", "-3p"))]
-    hit <- unique(hit)
+    keys <- if (any(idx$long$key == k) || grepl("-(5p|3p)$", k)) k else paste0(k, c("-5p", "-3p"))
+    rows <- idx$long[idx$long$key %in% keys, , drop = FALSE]   # the mature miRNAs matched and their miRDB sets
+    hit <- unique(rows$set)
     genes <- unique(unlist(idx$sets[hit]))
-    list(input = id, matched = as.list(hit), targets = length(genes), genes = genes)
+    list(input = id, matched = as.list(hit), targets = length(genes), genes = genes, rows = rows)
   })
   ok <- vapply(per, function(p) p$targets > 0, logical(1))
   if (!any(ok)) stop("None of the microRNAs were found in miRDB. Use miRBase names such as hsa-miR-21-5p or hsa-let-7a-5p.")
-  pairs <- do.call(rbind, lapply(per[ok], function(p) data.frame(gene = p$genes, mirna = p$input, stringsAsFactors = FALSE)))
-  byGene <- split(pairs$mirna, pairs$gene)
-  n <- lengths(byGene)
+  # Gene -> the inputs that hit it (to pick one input's targets) and the distinct mature miRNAs (what is counted,
+  # so two spellings of one microRNA count once, while two microRNAs that share a miRDB set count twice).
+  pairs <- do.call(rbind, lapply(per[ok], function(p) {
+    s <- p$rows$set
+    data.frame(gene = unlist(idx$sets[s], use.names = FALSE), mature = rep(sub("^mir-", "miR-", p$rows$key), lengths(idx$sets[s])),
+               mirna = p$input, stringsAsFactors = FALSE)
+  }))
+  byGene <- lapply(split(pairs$mirna, pairs$gene), unique)
+  sets <- lapply(split(pairs$mature, pairs$gene), unique)
+  n <- lengths(sets)[names(byGene)]
   o <- order(-n, names(byGene))
-  genes <- lapply(o, function(i) list(gene = names(byGene)[i], mirnas = as.list(byGene[[i]]), count = n[[i]]))
+  genes <- lapply(o, function(i) { g <- names(byGene)[i]; list(gene = g, mirnas = as.list(byGene[[g]]), matched = as.list(sets[[g]]), count = n[[i]]) })
   minMirnas <- max(1L, as.integer(minMirnas))
   list(
     organismTaxId = as.integer(taxid), orthology = idx$orthology, sourceId = "mirdb",

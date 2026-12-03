@@ -330,6 +330,29 @@ describe('text-mining IDs keep the organism they were found for (L7)', () => {
   })
 })
 
+// ---- From text: switching Source keeps the PDF and CSV tabs (and their running annotations) ----
+describe('From text keeps every source mounted when Source changes', () => {
+  const boxOf = (tree: unknown, C: string) => {
+    const box = one(tree, (e) => e.type === 'div' && all(e.props.children, named(C)).length > 0 && !!e.props.style)
+    return (box.props.style as { display: string }).display
+  }
+  it('hides the inactive sources instead of unmounting them', () => {
+    const t = open({ kind: 'textmining' })
+    const pdf = one(t.tree, named('PdfAnnotate')), sheet = one(t.tree, named('SheetAnnotate'))
+    expect([boxOf(t.tree, 'PdfAnnotate'), boxOf(t.tree, 'SheetAnnotate')]).toEqual(['none', 'none'])
+    const source = one(t.tree, named('Segmented'))
+    ;(source.props.onChange as (v: string) => void)('sheet'); t.render()
+    expect([boxOf(t.tree, 'PdfAnnotate'), boxOf(t.tree, 'SheetAnnotate')]).toEqual(['none', 'contents'])
+    ;(one(t.tree, named('Segmented')).props.onChange as (v: string) => void)('pdf'); t.render()
+    expect([boxOf(t.tree, 'PdfAnnotate'), boxOf(t.tree, 'SheetAnnotate')]).toEqual(['contents', 'none'])
+    ;(one(t.tree, named('Segmented')).props.onChange as (v: string) => void)('text'); t.render()
+    // the same components stay in the tree in every mode (React keeps their state, tabs and requests)
+    expect(one(t.tree, named('PdfAnnotate')).type).toBe(pdf.type)
+    expect(one(t.tree, named('SheetAnnotate')).type).toBe(sheet.type)
+    expect(one(t.tree, (e) => e.type === 'textarea')).toBeTruthy()
+  })
+})
+
 // ---- L9, L18, L19: Combine lists (UpSet) ----
 const upsetRes = { mode: 'distinct', modeLabel: 'Only in', organismTaxId: 9606, idFormat: 'SYMBOL', sets: [{ name: 'A', size: 3 }, { name: 'B', size: 2 }],
   combinations: [{ id: 'c1', label: 'A only', sourceNames: ['A'], degree: 1, count: 2, ids: ['X', 'Y'] }, { id: 'c2', label: 'A ∩ B', sourceNames: ['A', 'B'], degree: 2, count: 1, ids: ['Z'] }] }

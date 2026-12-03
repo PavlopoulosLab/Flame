@@ -38,6 +38,16 @@ export function countMentions(pageTexts: string[], entities: TaggedEntity[]): Ma
   return out
 }
 
+/**
+ * Mentions per kind, from countMentions' map (keys are kind + name, so each mention counts once even
+ * when its name has several IDs; summing the per-ID rows would count it once per ID).
+ */
+export function mentionsByKind(mentions: Map<string, { count: number }>): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const [k, m] of mentions) { const kind = k.slice(0, k.indexOf('\u0001')); out.set(kind, (out.get(kind) ?? 0) + m.count) }
+  return out
+}
+
 /** One row per kind + ID, in the order the tagger found them. */
 export function entityRows(entities: TaggedEntity[], mentions: Map<string, { count: number; pages: number[] }>): EntityRow[] {
   const idsOfName = new Map<string, Set<string>>()

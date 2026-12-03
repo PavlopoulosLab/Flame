@@ -29,7 +29,8 @@ export function historyItems(runs: readonly Run[], tasks: readonly TaskSummary[]
       name: r.name ?? null, autoTitle: r.autoTitle,
       detail: `${r.paradigm === 'GSEA' ? 'GSEA' : 'Enrichment'} · ${r.listName}${r.status === 'complete' && r.resultCount != null ? ` · ${plural(r.resultCount, 'term')}` : ''}`,
     })),
-    ...tasks.map((t) => ({
+    // A finished metabolite analysis became a run (runId): that run row stands for it, so it is not listed twice.
+    ...tasks.filter((t) => !t.runId).map((t) => ({
       key: `analysis:${t.id}`, kind: 'analysis' as const, id: t.id, title: t.label, status: statusOf(t.status), time: t.started,
       name: t.name ?? null, autoTitle: t.autoLabel,
       detail: `${TASK_INFO[t.type]?.title ?? t.type} · ${taskTool(t) ?? ''}`,

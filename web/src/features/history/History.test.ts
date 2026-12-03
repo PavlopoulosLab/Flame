@@ -22,6 +22,13 @@ describe('historyItems', () => {
       .map((x) => x.detail)).toEqual(['Kinases · X2K', 'GSEA · Up'])
   })
   it('is empty for a new workspace', () => { expect(historyItems([], [], [])).toEqual([]) })
+  it('lists a metabolite analysis that became a run once, as that run', () => {
+    const h = historyItems([run({ id: 'metabolites_3', tool: 'KEGG compounds', title: 'Prostate', created: 400 })],
+      [task({ id: 'm1', type: 'metabolites', label: 'Metabolite pathways of X', started: 390, runId: 'metabolites_3' }),
+        task({ id: 'm2', type: 'metabolites', label: 'Metabolite pathways of Y', status: 'running', started: 410 })], [])
+    expect(h.map((x) => x.key)).toEqual(['analysis:m2', 'run:metabolites_3'])
+    expect(h[1].title).toBe('Prostate')
+  })
 })
 
 describe('whenText', () => {

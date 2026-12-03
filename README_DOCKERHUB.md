@@ -138,7 +138,8 @@ Set any of these with `-e VAR=value` on `docker run`, or under `environment:` in
 
 Run the container behind an HTTPS reverse proxy (nginx, Apache, Caddy, …) on port 443 and forward to `FLAME_PORT`
 (`8000` by default). The server sets security headers and a strict Content-Security-Policy; the web app loads no
-third-party scripts, fonts or cookies.
+third-party scripts, fonts or cookies. The only exception is the promotional video on the Home page, which loads YouTube's
+privacy-enhanced player (`youtube-nocookie.com`, allowed by `frame-src`) only after the visitor presses play.
 
 ## Learn more
 

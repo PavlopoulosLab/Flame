@@ -48,7 +48,8 @@ describe('annotateParts', () => {
     expect(r).toMatchObject({ done: 1, failed: 0, stopped: 'time' })
     expect(r.found.map(key)).toEqual(['1'])
     expect(ask).toHaveBeenCalledTimes(2)         // part c is never asked
-    expect(partsNote(r, 3, 'PDF')).toMatch(/stopped after 2 minutes: 1 of 3 parts of this PDF were annotated/)
+    expect(partsNote(r, 3, 'PDF')).toMatch(/^Flame stopped waiting for the tagger after 2 minutes: 1 of 3 parts of this PDF were annotated/)
+    expect(partsNote(r, 3, 'PDF')).not.toMatch(/cancel/)
   })
 
   it('stops when the user presses Stop', async () => {

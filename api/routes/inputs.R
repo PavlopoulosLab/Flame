@@ -130,7 +130,8 @@ function(req, res) {
 }
 
 #* Other identifiers of tagged genes and chemicals (NCBI Gene, UniProt, HGNC, ... ; ChEBI, ChEMBL, ...).
-#* Body: { kind: "genes" | "chemicals", ids: [...], organismTaxId }. Answer: { xrefs: { id: [{db, id, url}] } }.
+#* Body: { kind: "genes" | "chemicals", ids: [...], organismTaxId }. Answer: { xrefs: { id: [{db, id, url}] }, failed: [ids] }.
+#* `failed` lists the IDs whose look-up failed (PubChem did not answer): they have the tagger's ID only and are asked again next time.
 #* @post /textmining/xrefs
 #* @serializer flamejson
 function(req, res) {
@@ -142,7 +143,7 @@ function(req, res) {
     if (length(ids) > 5000) api_abort(400, "At most 5,000 IDs at a time.")
     taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L))
     if (is.na(taxid)) api_abort(400, "Unknown organism.")
-    fetch_async(res, quote(list(xrefs = extract_entity_xrefs(kind, ids, taxid))), list(kind = kind, ids = ids, taxid = taxid))
+    fetch_async(res, quote(entity_xrefs_answer(kind, ids, taxid)), list(kind = kind, ids = ids, taxid = taxid))
   })
 }
 
@@ -345,7 +346,9 @@ function() mirna_sources()
 #* @serializer flamejson
 function(req, res) {
   b <- body_of(req)
-  text <- .text_arg(b)
+  # an oversized text is a 413 with its message (outside api_handle it would become a bare 500)
+  text <- tryCatch(.text_arg(b), flame_api_error = function(e) e)
+  if (inherits(text, "flame_api_error")) return(api_handle(res, stop(text)))
   taxid <- suppressWarnings(as.integer(b$organismTaxId %||% 9606L)); if (is.na(taxid)) taxid <- 9606L
   minMirnas <- b$minMirnas %||% 1L
   source <- if (is.null(b$source)) NULL else as.character(b$source)[1]

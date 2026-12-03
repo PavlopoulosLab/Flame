@@ -9,7 +9,7 @@ import { annotatePdf, findMentions, locate, mergeBoxes, textChunks, textLayerStr
 import { DEFAULT_OPTIONS, EntitySummary, EntityTables, KIND, KINDS, OptionsRow, POPUP_SUMMARIES, ShowKinds, sameOptions, type Entity, type Kind, type Options } from './entityUi'
 import { ANNOTATE_LIMIT_MS, annotateParts, partsNote } from './annotateRun'
 import { PDF_EXAMPLES, fetchExamplePdf } from './pdfExamples'
-import { countMentions, entityRows, pageRanges } from './pdfEntities'
+import { countMentions, entityRows, mentionsByKind, pageRanges } from './pdfEntities'
 
 const rgb = (hex: string): RGB => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as RGB
 const MAX_PAGES = 150
@@ -45,7 +45,8 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
   const [popup, setPopup] = useState<{ page: number; x: number; y: number; key: string } | null>(null)
   const [width, setWidth] = useState(860)
   const wrap = useRef<HTMLDivElement>(null)
-  // The running annotation: Stop (or closing the tab) cancels its requests, and only those.
+  // The running annotation: Stop (or closing the tab) makes Flame stop waiting for its requests, and only
+  // those. The server does not notice: its tagger job ends by its own 2-minute timeout (see annotateRun.ts).
   const stopRef = useRef<AbortController | null>(null)
   const [partial, setPartial] = useState<string | null>(null)
   useEffect(() => () => stopRef.current?.abort(), [])
@@ -118,11 +119,7 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
   }, [entities])
   const mentions = useMemo(() => (pageTexts && entities ? countMentions(pageTexts, entities) : new Map<string, { count: number; pages: number[] }>()), [pageTexts, entities])
   const rows = useMemo(() => (entities ? entityRows(entities, mentions) : []), [entities, mentions])
-  const countByKind = useMemo(() => {
-    const c = new Map<Kind, number>()
-    for (const r of rows) c.set(r.kind as Kind, (c.get(r.kind as Kind) ?? 0) + r.mentions)
-    return c
-  }, [rows])
+  const countByKind = useMemo(() => mentionsByKind(mentions) as Map<Kind, number>, [mentions])
 
   const onStatusRef = useRef(onStatus); onStatusRef.current = onStatus
   useEffect(() => { onStatusRef.current({ busy: !!busy, entities: entities ? rows.length : null, error: !!err }) }, [busy, entities, rows, err])
@@ -161,7 +158,7 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
         <div className="row annotate-busy">
           <BusyBar label={busy} expect={busy.startsWith('Recognising') ? Math.min(ANNOTATE_LIMIT_MS / 1000, 6 + chars / 8000) : 6} />
           {busy.startsWith('Recognising') && <button className="btn btn-ghost btn-sm" onClick={() => stopRef.current?.abort()}
-            title="Stop annotating this PDF (the entities found so far are kept)">Stop</button>}
+            title="Stop waiting for the tagger on this PDF (the entities found so far are kept)">Stop</button>}
         </div>
       )}
       <ErrorNote error={err} />
@@ -221,6 +218,15 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
 
 interface Doc { id: string; file: File; initial: Options }
 
+/** What to say about a selection of `chosen` files with `pdfs` PDFs and room for `room` more tabs: skipped non-PDFs and the cap, both when both apply. */
+export function addNote(chosen: number, pdfs: number, room: number): string | null {
+  const notes = [
+    pdfs < chosen ? `Only PDF files can be annotated here; ${chosen - pdfs} other ${chosen - pdfs === 1 ? 'file was' : 'files were'} skipped.` : '',
+    pdfs > room ? `At most ${MAX_FILES} PDFs at a time; ${pdfs - Math.max(0, room)} of ${pdfs} were not opened. Close a tab to open more.` : '',
+  ].filter(Boolean)
+  return notes.length ? notes.join(' ') : null
+}
+
 /**
  * Annotate PDFs with EXTRACT, one tab per document, each with its own options and its viewer and
  * entity tables. New documents start with the options last used.
@@ -237,8 +243,7 @@ export function PdfAnnotate({ onCreated }: { onCreated: (l: AnalyteList) => void
     const pdfs = files.filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf')
     const room = MAX_FILES - docs.length
     const taken = pdfs.slice(0, Math.max(0, room)).map((file, i) => ({ id: `${Date.now()}-${i}-${file.name}`, file, initial: defaults }))
-    setNote(pdfs.length < files.length ? 'Only PDF files can be annotated here; the others were skipped.'
-      : pdfs.length > room ? `At most ${MAX_FILES} PDFs at a time; ${pdfs.length - Math.max(0, room)} of ${pdfs.length} were not opened.` : null)
+    setNote(addNote(files.length, pdfs.length, room))
     if (!taken.length) return
     setDocs((d) => [...d, ...taken])
     setActive(taken[0].id)

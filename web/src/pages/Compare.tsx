@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { api, getWorkspaceId, saveText } from '../api/client'
 import { useConfig } from '../api/hooks'
 import { ListsPanel } from '../components/ListsPanel'
-import type { ComparisonData, ComparisonFilters, ComparisonTerm } from '../api/types'
+import type { ComparisonData, ComparisonFilters, ComparisonRunMeta, ComparisonTerm } from '../api/types'
 import { NetworkGraph, Plot, type NetworkHandle, type PlotHandle } from '../components/charts'
 import { LayoutSelect, NetworkOptions } from '../components/NetworkOptions'
 import { useNetworkStyle } from '../lib/networkStyle'
@@ -62,6 +62,13 @@ export function heatmapRowLabels<T extends { id: string; source: string }>(terms
 export default function ComparePage() {
   return <PaletteScope id="compare"><ComparePageBody /></PaletteScope>
 }
+
+/**
+ * The names the active runs get as Arena3D nodes or NORMA groups: the server's exportLabel (letters, digits and
+ * ()_.- only, "Tool (n)" for a title in another script), so the dialog shows what the export will use.
+ */
+export const exportRunLabels = (runs: readonly Pick<ComparisonRunMeta, 'id' | 'label' | 'exportLabel'>[], active: readonly string[]) =>
+  runs.filter((r) => active.includes(r.id)).map((r) => r.exportLabel ?? r.label)
 
 /**
  * Asks what to send before opening the comparison in Arena3D or NORMA.
@@ -230,7 +237,7 @@ function ComparePageBody() {
       {exportTo && (
         <ExportNetworkDialog target={exportTo} onClose={() => setExportTo(null)} runIds={runIds} filters={f} sortBy={sortBy}
           sources={allSources} counts={sourceCounts} shown={filters.sources?.length ? filters.sources : allSources}
-          runLabels={runs.filter((r) => activeRuns.includes(r.id)).map((r) => r.label)} />
+          runLabels={exportRunLabels(runs, activeRuns)} />
       )}
       <nav className="view-tabs" aria-label="Comparison views">
         {(['table', 'top', 'ranks', 'themes', 'overview', 'stats', 'upset', 'network', 'chord', 'circos', 'bubble', 'heatmap'] as View[]).map((v) => (

@@ -20,6 +20,11 @@ const SPRING = 0.1
 const THRESHOLD = 0.35      // edges less compatible than this do not attract each other (Holten's 0.6 hardly bundles force-directed layouts)
 const MAX_PARTNERS = 60     // the most compatible partners kept per edge (bounds the work)
 const BOX = 1000
+/** Edges shorter than this (in the 1000-unit box, well under a pixel) stay straight: their spring would be too
+ *  stiff for the explicit update, and a partner's pull would blow them up into a loop. */
+const MIN_LEN = 0.5
+/** The spring moves a point at most half way to its neighbours' midpoint per step, so the update stays stable. */
+const MAX_SPRING_STEP = 0.5
 
 interface Edge { id: string | number; ax: number; ay: number; bx: number; by: number; len: number }
 
@@ -72,8 +77,8 @@ function resample(pts: Float64Array, n: number): Float64Array {
 
 /**
  * Bundle edges laid out at the given end points. Returns each edge's bundled polyline (17
- * points), or null when there are more than MAX_BUNDLE_EDGES edges. Self-loops and zero-length
- * edges come back straight.
+ * points), or null when there are more than MAX_BUNDLE_EDGES edges. Self-loops and edges shorter
+ * than MIN_LEN (nodes almost on top of each other) come back straight.
  */
 export interface BundleSettings { cycles: number; iterations: number; step: number; spring: number; threshold: number }
 export const BUNDLE_SETTINGS: BundleSettings = { cycles: CYCLES, iterations: ITERATIONS, step: STEP, spring: SPRING, threshold: THRESHOLD }
@@ -89,7 +94,7 @@ export function bundleEdges(input: BundleInput[], settings: Partial<BundleSettin
     const ax = (e.x1 - x0) * k, ay = (e.y1 - y0) * k, bx = (e.x2 - x0) * k, by = (e.y2 - y0) * k
     return { id: e.id, ax, ay, bx, by, len: Math.hypot(bx - ax, by - ay) }
   })
-  const live = edges.map((e, i) => (e.len > 1e-6 ? i : -1)).filter((i) => i >= 0)
+  const live = edges.map((e, i) => (e.len > MIN_LEN ? i : -1)).filter((i) => i >= 0)
 
   // Compatible partners per edge, the most compatible first; `flip` pairs an edge with one drawn the other way.
   const partners: { j: number; flip: boolean }[][] = edges.map(() => [])
@@ -115,17 +120,17 @@ export function bundleEdges(input: BundleInput[], settings: Partial<BundleSettin
     for (let it = 0; it < iterations; it++) {
       const next = pts.map((p) => p.slice())
       for (const i of live) {
-        const p = pts[i], kp = cfg.spring / (edges[i].len * (inner + 1))
+        const p = pts[i], ks = Math.min(MAX_SPRING_STEP, (step * cfg.spring) / (edges[i].len * (inner + 1)))
         for (let s = 1; s <= inner; s++) {
           const x = p[2 * s], y = p[2 * s + 1]
-          let fx = kp * (p[2 * s - 2] + p[2 * s + 2] - 2 * x), fy = kp * (p[2 * s - 1] + p[2 * s + 3] - 2 * y)
+          let fx = 0, fy = 0
           for (const { j, flip } of partners[i]) {
             const q = pts[j], t = flip ? inner + 1 - s : s
             const dx = q[2 * t] - x, dy = q[2 * t + 1] - y, d = Math.hypot(dx, dy)
             if (d > 1e-6) { fx += dx / d; fy += dy / d }
           }
-          next[i][2 * s] = x + step * fx
-          next[i][2 * s + 1] = y + step * fy
+          next[i][2 * s] = x + ks * (p[2 * s - 2] + p[2 * s + 2] - 2 * x) + step * fx
+          next[i][2 * s + 1] = y + ks * (p[2 * s - 1] + p[2 * s + 3] - 2 * y) + step * fy
         }
       }
       pts = next

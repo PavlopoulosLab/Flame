@@ -146,26 +146,41 @@ export function PlotControls({ o, set, hasComparisons, canStack, colours, colour
   )
 }
 
+/** The PairPicker's buttons and tick boxes. "Only significant" hides the ns comparisons in every gene / readout
+ *  (hideNs is checked per comparison), so a pair that is significant in one row and ns in another keeps only its star.
+ *  Ticking a single pair leaves hideNs as it is. */
+export const pairActions = {
+  all: (x: PlotOpts): PlotOpts => ({ ...x, hideNs: false, hiddenPairs: [] }),
+  significant: (x: PlotOpts): PlotOpts => ({ ...x, hideNs: true, hiddenPairs: [] }),
+  none: (x: PlotOpts, keys: string[]): PlotOpts => ({ ...x, hiddenPairs: [...keys] }),
+  hideNs: (x: PlotOpts, on: boolean): PlotOpts => ({ ...x, hideNs: on }),
+  toggle: (x: PlotOpts, key: string, on: boolean): PlotOpts =>
+    ({ ...x, hiddenPairs: on ? (x.hiddenPairs ?? []).filter((k) => k !== key) : [...(x.hiddenPairs ?? []).filter((k) => k !== key), key] }),
+}
+
 /** Which comparisons are drawn on the figure (the tables and exports keep all of them). Shown above the figure. */
 export function PairPicker({ o, set, pairs }: { o: PlotOpts; set: (f: (o: PlotOpts) => PlotOpts) => void; pairs: { key: string; label: string; stars: string }[] }) {
   if (o.pvals === 'off' || !pairs.length) return null
+  // stars here: the smallest p of the pair over the rows, so 'ns' means ns in every row
+  const nShown = pairs.filter((c) => !(o.hiddenPairs ?? []).includes(c.key) && !(o.hideNs && c.stars === 'ns')).length
   return (
 
             <details className="bench-pairs">
-              <summary className="bench-pairs-summary"><strong>Comparisons on the plot</strong> <span className="bench-pairs-count">({pairs.filter((c) => !(o.hiddenPairs ?? []).includes(c.key)).length}/{pairs.length} shown)</span><span className="muted small"> — click to choose</span></summary>
+              <summary className="bench-pairs-summary"><strong>Comparisons on the plot</strong> <span className="bench-pairs-count">({nShown}/{pairs.length} shown{o.hideNs ? ', ns hidden' : ''})</span><span className="muted small"> — click to choose</span></summary>
               <div className="stack-sm">
                 <div className="row wrap small">
-                  <button type="button" className="btn btn-sm" onClick={() => set((x) => ({ ...x, hideNs: false, hiddenPairs: [] }))}>All</button>
-                  <button type="button" className="btn btn-sm" onClick={() => set((x) => ({ ...x, hideNs: false, hiddenPairs: pairs.filter((c) => c.stars === 'ns').map((c) => c.key) }))}>Only significant</button>
-                  <button type="button" className="btn btn-sm" onClick={() => set((x) => ({ ...x, hideNs: false, hiddenPairs: pairs.map((c) => c.key) }))}>None</button>
-                  <span className="muted">Only the figure changes: the tables and exports keep every comparison.</span>
+                  <button type="button" className="btn btn-sm" onClick={() => set(pairActions.all)}>All</button>
+                  <button type="button" className="btn btn-sm" onClick={() => set(pairActions.significant)}>Only significant</button>
+                  <button type="button" className="btn btn-sm" onClick={() => set((x) => pairActions.none(x, pairs.map((c) => c.key)))}>None</button>
+                  <label className="check small"><input type="checkbox" checked={o.hideNs} onChange={(e) => { const on = e.target.checked; set((x) => pairActions.hideNs(x, on)) }} /> Hide ns</label>
+                  <span className="muted">Hide ns works per gene or readout. Only the figure changes: the tables and exports keep every comparison.</span>
                 </div>
                 {pairs.map((c) => (
                   <label key={c.key} className="check small"><input type="checkbox" checked={!(o.hiddenPairs ?? []).includes(c.key)}
-                    onChange={(e) => set((x) => ({ ...x, hideNs: false, hiddenPairs: e.target.checked ? (x.hiddenPairs ?? []).filter((k) => k !== c.key) : [...(x.hiddenPairs ?? []), c.key] }))} /> {c.label} <span className="muted">({c.stars})</span></label>
+                    onChange={(e) => { const on = e.target.checked; set((x) => pairActions.toggle(x, c.key, on)) }} /> {c.label} <span className="muted">({c.stars})</span></label>
                 ))}
               </div>
             </details>
-          
+
   )
 }

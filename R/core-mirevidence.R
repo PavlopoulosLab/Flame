@@ -28,14 +28,18 @@ MIREVIDENCE_PAGE <- 1000L          # rows per request (the API's largest page; a
 MIREVIDENCE_MAX_OFFSET <- 100000L  # the API's deepest offset: at most ~100,000 targets per mature miRNA
 MIREVIDENCE_PARALLEL <- 6L         # requests in flight at once
 MIREVIDENCE_CACHE_DAYS <- 30
+MIREVIDENCE_PARTIAL_CACHE_MINUTES <- 10   # a table with rows the server failed on is kept only this long, then read again
 MIREVIDENCE_HEALTH_TIMEOUT <- 5    # seconds for the health check
 MIREVIDENCE_HEALTH_TTL <- 120      # seconds a health result is trusted
 MIREVIDENCE_TIMEOUT <- 30          # seconds per data request
 MIREVIDENCE_BUDGET <- as.numeric(Sys.getenv("FLAME_MIREVIDENCE_BUDGET", "120"))   # seconds for a whole search, then miRDB
 
-# miREvidence cannot be used now (down, unreachable, token refused, organism not covered):
+# miREvidence cannot be used now (down, unreachable, busy, token refused, organism not covered):
 # the caller falls back to miRDB.
 .mirevidence_down <- function(message) stop(structure(class = c("mirevidence_down", "error", "condition"), list(message = message, call = NULL)))
+# The search's time budget is spent: stop (the tables finished so far are already cached).
+.mirevidence_late <- function(deadline)
+  if (Sys.time() > deadline) .mirevidence_down(sprintf("miREvidence took longer than %d seconds to answer.", as.integer(MIREVIDENCE_BUDGET)))
 
 # Flame organism -> miREvidence species group and miRBase prefix. "Other_species" mixes several
 # species, so their rows are kept by the prefix of the miRNA name (rno-, dre-, ...).
@@ -78,11 +82,14 @@ mirevidence_name <- function(x, prefix = "hsa") {
   if (inherits(resp, "error")) { .mirevidence_status_set(FALSE, "unreachable"); .mirevidence_down("miREvidence could not be reached.") }
   code <- httr2::resp_status(resp)
   if (code == 401L) { .mirevidence_status_set(FALSE, "token"); .mirevidence_down("miREvidence did not accept the server's API token (FLAME_MIREVIDENCE_TOKEN).") }
+  if (code == 403L) { .mirevidence_status_set(FALSE, "token"); .mirevidence_down("miREvidence refused access with the server's API token (HTTP 403).") }
+  if (code == 429L) .mirevidence_down("miREvidence is busy (too many requests). Try again in a few minutes.")
   if (code >= 500L) { .mirevidence_status_set(FALSE, "down"); .mirevidence_down(sprintf("miREvidence is not available right now (HTTP %d).", code)) }
-  if (code >= 400L) {
+  if (code %in% c(400L, 422L)) {   # the request itself (the names sent) is wrong
     detail <- tryCatch(httr2::resp_body_json(resp)$detail, error = function(e) NULL)
     stop(sprintf("miREvidence rejected the request (HTTP %d)%s.", code, if (is.character(detail)) paste0(": ", detail) else ""))
   }
+  if (code >= 400L) .mirevidence_down(sprintf("miREvidence could not answer the request (HTTP %d).", code))
   httr2::resp_body_json(resp, simplifyVector = FALSE)
 }
 
@@ -138,8 +145,13 @@ MIREVIDENCE_DOWN_TEXT <- c(notoken = "miREvidence is not set up on this server (
 }
 .mirevidence_cache_get <- function(group, name) {
   f <- .mirevidence_cache_file(group, name)
-  if (!file.exists(f) || difftime(Sys.time(), file.mtime(f), units = "days") > MIREVIDENCE_CACHE_DAYS) return(NULL)
-  tryCatch(readRDS(f), error = function(e) NULL)
+  if (!file.exists(f)) return(NULL)
+  age <- as.numeric(difftime(Sys.time(), file.mtime(f), units = "mins"))
+  if (age > MIREVIDENCE_CACHE_DAYS * 1440) return(NULL)
+  d <- tryCatch(readRDS(f), error = function(e) NULL)
+  # rows the server failed on are asked again after a few minutes, not left out for 30 days
+  if (!is.null(d) && as.integer(attr(d, "skipped") %||% 0L) > 0L && age > MIREVIDENCE_PARTIAL_CACHE_MINUTES) return(NULL)
+  d
 }
 .mirevidence_cache_set <- function(group, name, d) {
   f <- .mirevidence_cache_file(group, name)
@@ -148,13 +160,17 @@ MIREVIDENCE_DOWN_TEXT <- c(notoken = "miREvidence is not set up on this server (
   saveRDS(d, tmp); file.rename(tmp, f)
 }
 
-# Interaction objects -> one compact row per miRNA-gene pair.
+# Interaction objects -> one compact row per miRNA-gene pair. Should the API return several rows for one
+# pair (e.g. two gene ids with the same symbol), they are merged, so no evidence is lost: the evidence
+# counts are added up, the best score is kept and the papers and sources are pooled.
 .mirevidence_rows <- function(items) {
   num <- function(x) if (is.null(x)) 0 else as.numeric(x)
   if (!length(items)) return(data.frame(mirna = character(0), gene = character(0), score = numeric(0), publications = numeric(0),
                                         experiments = numeric(0), lowThroughput = numeric(0), direct = numeric(0), functional = numeric(0),
                                         weak = numeric(0), nonFunctional = numeric(0), papers = integer(0), sources = character(0), stringsAsFactors = FALSE))
-  data.frame(
+  pmids <- lapply(items, function(i) unique(as.character(unlist(i$pmids))))
+  srcs <- lapply(items, function(i) unique(as.character(unlist(i$sources))))
+  d <- data.frame(
     mirna = vapply(items, function(i) as.character(i$mirna_name %||% ""), ""),
     gene = vapply(items, function(i) as.character(i$gene_name %||% ""), ""),
     score = vapply(items, function(i) num(i$score), 0),
@@ -165,31 +181,47 @@ MIREVIDENCE_DOWN_TEXT <- c(notoken = "miREvidence is not set up on this server (
     functional = vapply(items, function(i) num(i$mtb_functional), 0),
     weak = vapply(items, function(i) num(i$mtb_weak), 0),
     nonFunctional = vapply(items, function(i) num(i$mtb_non_functional), 0),
-    papers = vapply(items, function(i) length(i$pmids), 0L),
-    sources = vapply(items, function(i) paste(unlist(i$sources), collapse = "+"), ""),
+    papers = lengths(pmids),
+    sources = vapply(srcs, paste, "", collapse = "+"),
     stringsAsFactors = FALSE)
+  key <- paste(tolower(d$mirna), d$gene, sep = "\r")
+  dup <- duplicated(key)
+  if (!any(dup)) return(d)
+  for (ix in split(seq_along(key), key)[unique(key[dup])]) {   # one pass over the keys, not one per duplicate
+    f <- ix[1]
+    d$score[f] <- max(d$score[ix]); d$publications[f] <- max(d$publications[ix])
+    for (col in c("experiments", "lowThroughput", "direct", "functional", "weak", "nonFunctional")) d[[col]][f] <- sum(d[[col]][ix])
+    d$papers[f] <- length(unique(unlist(pmids[ix])))
+    d$sources[f] <- paste(unique(unlist(srcs[ix])), collapse = "+")
+  }
+  d[!dup, , drop = FALSE]
 }
 
 #' Resolve input names (up to 50 per request): input -> the mature names it matched.
-mirevidence_resolve <- function(names, group) {
+mirevidence_resolve <- function(names, group, deadline = Sys.time() + MIREVIDENCE_BUDGET) {
   batches <- split(names, ceiling(seq_along(names) / 50))
   reqs <- lapply(batches, function(b) .mirevidence_request("/interactions", list(mirna = paste(b, collapse = ","), species_group = group, limit = 1L)))
   out <- list()
-  for (body in .mirevidence_perform(reqs))
-    for (r in body$resolved) out[[r$query]] <- unique(as.character(unlist(r$mirna_names)))
+  # one round of parallel requests at a time, so the time budget is checked between rounds
+  for (g in split(seq_along(reqs), ceiling(seq_along(reqs) / MIREVIDENCE_PARALLEL))) {
+    .mirevidence_late(deadline)
+    for (body in .mirevidence_perform(reqs[g]))
+      for (r in body$resolved) out[[r$query]] <- unique(as.character(unlist(r$mirna_names)))
+  }
   lapply(stats::setNames(names, names), function(n) out[[n]] %||% character(0))
 }
 
 # One request per chunk (offset, limit); the answers, or NULL for a chunk the server could not serve.
-# A failing 5xx answer is not fatal here: the caller splits that chunk (see mirevidence_interactions).
+# Only HTTP 500 (a row the API fails on) is not fatal here: the caller splits that chunk (see
+# mirevidence_interactions). A gateway error (502, 504) or 503 means the API is down: stop, miRDB instead.
 .mirevidence_chunks <- function(mature, group, chunks) {
   if (!nrow(chunks)) return(list())
   reqs <- lapply(seq_len(nrow(chunks)), function(i) .mirevidence_request("/interactions", list(mirna = chunks$name[i], species_group = group,
                                                                    limit = as.integer(chunks$limit[i]), offset = as.integer(chunks$offset[i]))))
   resps <- httr2::req_perform_parallel(reqs, on_error = "continue", progress = FALSE, max_active = MIREVIDENCE_PARALLEL)
   lapply(resps, function(r) {
-    if (!inherits(r, "error") && httr2::resp_status(r) >= 500L && httr2::resp_status(r) != 503L) return(NULL)   # this chunk only
-    .mirevidence_body(r)                                                                                         # down / token: stop
+    if (!inherits(r, "error") && httr2::resp_status(r) == 500L) return(NULL)   # this chunk only
+    .mirevidence_body(r)                                                         # down / busy / token: stop
   })
 }
 
@@ -197,6 +229,9 @@ mirevidence_resolve <- function(names, group) {
 #' Read in pages of MIREVIDENCE_PAGE. Should a row make the API fail with HTTP 500 (as some did until
 #' December 2026), so does the whole page it is in: a failing page is split in halves and asked again,
 #' down to single rows; rows that still fail are left out and counted (attribute "skipped" of each table).
+#' Rows past the API's deepest offset cannot be read: attributes "total" (rows the API has) and
+#' "truncated" (rows left out for that reason). Each table is cached as soon as all its pages are in,
+#' so when the time budget runs out the next search starts from the microRNAs already read.
 mirevidence_interactions <- function(mature, group, deadline = Sys.time() + MIREVIDENCE_BUDGET) {
   mature <- unique(mature)
   have <- lapply(stats::setNames(mature, mature), function(m) .mirevidence_cache_get(group, m))
@@ -204,21 +239,37 @@ mirevidence_interactions <- function(mature, group, deadline = Sys.time() + MIRE
   if (!length(todo)) return(have)
   items <- stats::setNames(rep(list(list()), length(todo)), todo)
   skipped <- stats::setNames(integer(length(todo)), todo)
-  # How many rows each has: one row at offset 0 (or the next ones, if that row is one that fails).
+  # How many rows each has: one row at offset 0 (or the next ones, if that row is one that fails),
+  # asked 60 at a time so the time budget is checked often.
   total <- stats::setNames(rep(NA_real_, length(todo)), todo)
   for (o in 0:4) {
     need <- todo[is.na(total)]
     if (!length(need)) break
-    ans <- .mirevidence_chunks(need, group, data.frame(name = need, offset = o, limit = 1L))
-    for (k in seq_along(need)) if (!is.null(ans[[k]])) total[[need[k]]] <- as.numeric(ans[[k]]$total %||% 0)
+    for (g in split(need, ceiling(seq_along(need) / 60))) {
+      .mirevidence_late(deadline)
+      ans <- .mirevidence_chunks(g, group, data.frame(name = g, offset = o, limit = 1L))
+      for (k in seq_along(g)) if (!is.null(ans[[k]])) total[[g[k]]] <- as.numeric(ans[[k]]$total %||% 0)
+    }
   }
   if (anyNA(total)) .mirevidence_down("miREvidence could not serve these microRNAs (server error).")
-  total <- pmin(total, MIREVIDENCE_MAX_OFFSET + MIREVIDENCE_PAGE)
+  readable <- pmin(total, MIREVIDENCE_MAX_OFFSET + MIREVIDENCE_PAGE)
+  # A finished microRNA: its table, cached at once.
+  finish <- function(m) {
+    d <- .mirevidence_rows(items[[m]])
+    d <- d[nzchar(d$gene), , drop = FALSE]   # a few rows have no gene symbol
+    d$mirna[!nzchar(d$mirna)] <- m
+    attr(d, "skipped") <- skipped[[m]]
+    attr(d, "total") <- total[[m]]
+    attr(d, "truncated") <- total[[m]] - readable[[m]]
+    .mirevidence_cache_set(group, m, d)
+    d
+  }
+  for (m in todo[readable == 0]) have[[m]] <- finish(m)
   chunks <- do.call(rbind, c(list(data.frame(name = character(0), offset = numeric(0), limit = numeric(0))),
-    lapply(todo, function(m) if (total[[m]] > 0) { o <- seq(0, total[[m]] - 1, by = MIREVIDENCE_PAGE); data.frame(name = m, offset = o, limit = pmin(MIREVIDENCE_PAGE, total[[m]] - o)) })))
+    lapply(todo, function(m) if (readable[[m]] > 0) { o <- seq(0, readable[[m]] - 1, by = MIREVIDENCE_PAGE); data.frame(name = m, offset = o, limit = pmin(MIREVIDENCE_PAGE, readable[[m]] - o)) })))
   # A queue of chunks, asked 60 at a time, so the time budget is checked often; halves of a failed chunk go first.
   while (nrow(chunks)) {
-    if (Sys.time() > deadline) .mirevidence_down(sprintf("miREvidence took longer than %d seconds to answer.", as.integer(MIREVIDENCE_BUDGET)))
+    .mirevidence_late(deadline)
     batch <- chunks[seq_len(min(60L, nrow(chunks))), , drop = FALSE]
     chunks <- chunks[-seq_len(nrow(batch)), , drop = FALSE]
     ans <- .mirevidence_chunks(batch$name, group, batch)
@@ -231,13 +282,7 @@ mirevidence_interactions <- function(mature, group, deadline = Sys.time() + MIRE
       retry[[length(retry) + 1]] <- data.frame(name = m, offset = batch$offset[i] + c(0, h), limit = c(h, batch$limit[i] - h))
     }
     chunks <- do.call(rbind, c(retry, list(chunks)))
-  }
-  for (m in todo) {
-    d <- .mirevidence_rows(items[[m]])
-    d <- d[nzchar(d$gene) & !duplicated(paste(d$mirna, d$gene)), , drop = FALSE]   # a few rows have no gene symbol
-    attr(d, "skipped") <- skipped[[m]]
-    .mirevidence_cache_set(group, m, d)
-    have[[m]] <- d
+    for (m in setdiff(unique(batch$name), chunks$name)) { have[[m]] <- finish(m); items[[m]] <- list() }
   }
   have
 }
@@ -259,29 +304,38 @@ mirevidence_targets <- function(ids, taxid = 9606L, minMirnas = 1L, evidence = "
   h <- mirevidence_health()
   if (!h$ok) .mirevidence_down(MIREVIDENCE_DOWN_TEXT[[h$reason]])
   evidence <- if (evidence %in% MIREVIDENCE_EVIDENCE) evidence else "strong"
+  deadline <- Sys.time() + MIREVIDENCE_BUDGET
   query <- unique(mirevidence_name(ids, sp[2]))
   names(query) <- NULL
-  res <- mirevidence_resolve(query, sp[1])
+  res <- mirevidence_resolve(query, sp[1], deadline)
   # Other_species: only this species' names (rno-, dre-, ...)
   res <- lapply(res, function(m) m[startsWith(tolower(m), paste0(tolower(sp[2]), "-"))])
-  tabs <- mirevidence_interactions(unlist(res, use.names = FALSE), sp[1])
+  used <- unique(unlist(res, use.names = FALSE))
+  tabs <- mirevidence_interactions(used, sp[1], deadline)
   per <- lapply(seq_along(ids), function(i) {
     m <- res[[mirevidence_name(ids[i], sp[2])]] %||% character(0)
-    d <- do.call(rbind, c(list(.mirevidence_rows(list())), tabs[m]))
+    d <- do.call(rbind, c(list(.mirevidence_rows(list())), unname(tabs[m])))
     d <- d[nzchar(d$gene) & .mirevidence_keep(d, evidence), , drop = FALSE]
-    list(input = ids[i], matched = as.list(m), targets = length(unique(d$gene)), d = d,
-         skipped = sum(vapply(tabs[m], function(t) as.integer(attr(t, "skipped") %||% 0L), 0L)))
+    list(input = ids[i], matched = as.list(m), targets = length(unique(d$gene)), d = d)
   })
   ok <- vapply(per, function(p) p$targets > 0, logical(1))
   found <- vapply(per, function(p) length(p$matched) > 0, logical(1))
   if (!any(found)) stop("None of the microRNAs were found in miREvidence. Use miRBase names such as hsa-miR-21-5p or hsa-let-7a-5p.")
-  pairs <- do.call(rbind, lapply(per[ok], function(p) data.frame(gene = p$d$gene, mirna = p$input, score = p$d$score, papers = p$d$papers, stringsAsFactors = FALSE)))
-  if (is.null(pairs)) pairs <- data.frame(gene = character(0), mirna = character(0), score = numeric(0), papers = integer(0))
+  # Each mature miRNA once, however many inputs matched it.
+  num_attr <- function(t, a) as.numeric(attr(t, a) %||% 0)
+  skipped <- as.integer(sum(vapply(tabs[used], num_attr, 0, "skipped")))
+  truncated <- unname(Filter(Negate(is.null), lapply(used, function(m) {
+    cut <- num_attr(tabs[[m]], "truncated")
+    if (cut > 0) list(mirna = m, read = num_attr(tabs[[m]], "total") - cut, total = num_attr(tabs[[m]], "total"))
+  })))
+  # Gene -> the inputs that hit it (to pick one input's targets) and the distinct mature miRNAs (what is counted).
+  pairs <- do.call(rbind, lapply(per[ok], function(p) data.frame(gene = p$d$gene, mature = p$d$mirna, mirna = p$input, score = p$d$score, stringsAsFactors = FALSE)))
+  if (is.null(pairs)) pairs <- data.frame(gene = character(0), mature = character(0), mirna = character(0), score = numeric(0))
   pairs <- pairs[order(-pairs$score), , drop = FALSE]
-  pairs <- pairs[!duplicated(paste(pairs$gene, pairs$mirna)), , drop = FALSE]
-  byGene <- split(pairs$mirna, pairs$gene)
+  byGene <- lapply(split(pairs$mirna, pairs$gene), unique)
+  matured <- lapply(split(pairs$mature, pairs$gene), function(x) x[!duplicated(tolower(x))])
   best <- tapply(pairs$score, pairs$gene, max)
-  n <- lengths(byGene)
+  n <- lengths(matured)[names(byGene)]
   o <- order(-n, -best[names(byGene)], names(byGene))
   minMirnas <- max(1L, as.integer(minMirnas))
   label <- c(all = "all experimentally supported", strong = "strong evidence (reporter, western blot, qPCR)", direct = "direct binding (reporter or CLIP)")[[evidence]]
@@ -290,8 +344,9 @@ mirevidence_targets <- function(ids, taxid = 9606L, minMirnas = 1L, evidence = "
     mirnas = lapply(per, function(p) list(input = p$input, matched = p$matched, targets = p$targets)),
     unmatched = as.list(vapply(per[!found], `[[`, "", "input")),
     noTargets = as.list(vapply(per[found & !ok], `[[`, "", "input")),
-    skipped = sum(vapply(per, `[[`, 0L, "skipped")),
-    genes = lapply(o, function(i) list(gene = names(byGene)[i], mirnas = as.list(byGene[[i]]), count = n[[i]], score = round(best[[names(byGene)[i]]], 2))),
+    skipped = skipped, truncated = truncated,
+    genes = lapply(o, function(i) { g <- names(byGene)[i]
+      list(gene = g, mirnas = as.list(byGene[[g]]), matched = as.list(matured[[g]]), count = n[[i]], score = round(best[[g]], 2)) }),
     totalTargets = length(byGene),
     selected = as.list(names(byGene)[n >= minMirnas]), minMirnas = minMirnas,
     source = sprintf("miREvidence: TarBase v9 and miRTarBase, %s", label)

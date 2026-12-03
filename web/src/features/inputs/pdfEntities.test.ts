@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXPORT_COLUMNS, countMentions, entityRows, exportColumns, exportRows, exportSheets, pageRanges, sortRows, xrefKey, type TaggedEntity } from './pdfEntities'
+import { EXPORT_COLUMNS, countMentions, entityRows, exportColumns, exportRows, exportSheets, mentionsByKind, pageRanges, sortRows, xrefKey, type TaggedEntity } from './pdfEntities'
 
 const KINDS = [{ id: 'genes', label: 'Genes / proteins' }, { id: 'chemicals', label: 'Chemicals' }, { id: 'process', label: 'GO processes' }]
 const e = (name: string, kind: string, id: string): TaggedEntity => ({ name, kind, id, url: `https://example.org/${id}` })
@@ -27,6 +27,16 @@ describe('mentions per page', () => {
     expect(m.get('genes\u0001Insulin')).toEqual({ count: 1, pages: [1] })
     expect(m.get('chemicals\u0001Insulin')).toEqual({ count: 1, pages: [1] })
     expect(m.get('process\u0001apoptosis')).toEqual({ count: 1, pages: [3] })
+  })
+
+  it('counts mentions per type once each, not once per ID of an ambiguous name', () => {
+    const m = countMentions(pages, entities)
+    // genes: TP53 3 + p53 1 + MDM2 2 + Insulin 1 = 7 (p53 and MDM2 have two IDs each: the per-ID rows would give 10)
+    expect(mentionsByKind(m)).toEqual(new Map([['genes', 7], ['chemicals', 1], ['process', 1]]))
+    const rows = entityRows(entities, m)
+    expect(rows.filter((r) => r.kind === 'genes').reduce((s, r) => s + r.mentions, 0)).toBe(10)
+    const two = [e('p53', 'genes', 'A'), e('p53', 'genes', 'B')]
+    expect(mentionsByKind(countMentions(['p53 binds DNA. p53 is a TF.'], two)).get('genes')).toBe(2)
   })
 })
 

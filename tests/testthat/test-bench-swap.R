@@ -65,10 +65,13 @@ test_that("Tukey all pairs gives Prism's q, SE and DF", {
   expect_equal(round(cm[[1]]$stat, 2), 27.81); expect_equal(round(cm[[1]]$se, 2), 93.93); expect_equal(cm[[1]]$df, 21); expect_equal(cm[[1]]$statName, "q")
 })
 
-test_that("normality: a control with the same value everywhere gets the ordinary ANOVA (as Prism), not Welch ANOVA", {
+test_that("normality: a control with the same value everywhere gets Brown-Forsythe ANOVA, not ordinary or Welch ANOVA", {
   txt <- "0\tTGF-b\tTGF-bDP\n100\t2443.8826\t443.10741\n100\t2178.0892\t210.61133\n100\t2056.3825\t346.70687\n100\t1904.4742\t262.78896\n100\t1629.8708\t698.22816\n100\t1839.1264\t654.5609\n100\t1880.8857\t352.88186\n100\t1642.8609\t511.81089"
   n <- bench_normality(txt)
-  expect_equal(n$recommendation$test, "anova")
+  expect_equal(n$recommendation$test, "bf_anova")
   expect_null(n$rows[[1]]$equalSD)
+  expect_true(n$rows[[1]]$groups[[1]]$flat)
   expect_true(any(grepl("every value is the same", unlist(n$recommendation$why))))
+  expect_true(any(grepl("Brown–Forsythe", unlist(n$recommendation$why))))
+  expect_null(bench_analyse(txt, test = n$recommendation$test)$targets[[1]]$error)   # the suggested test runs
 })

@@ -371,7 +371,8 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
     tt <- function(r, minN) { st <- if (n < minN) "small" else if (flat && !is.finite(r$stat)) "invalid" else "ok"
       list(stat = if (is.finite(r$stat)) signif(r$stat, 6) else NA_real_, p = if (is.finite(r$p)) r$p else NA_real_, status = st) }
     t <- list(anderson = tt(.norm_anderson(x), 8), dagostino = tt(.norm_dagostino(x), 8), shapiro = tt(.norm_shapiro(x), 3), ks = tt(.norm_lilliefors(x), 5))
-    list(n = n, shapiro = t$shapiro$p, dagostino = t$dagostino$p, anderson = t$anderson$p, ks = t$ks$p, tests = t,
+    # flat: SD 0 (e.g. a control set to 100), read from the values, so that duplicates (n = 2) count too
+    list(n = n, flat = n >= 2 && flat, shapiro = t$shapiro$p, dagostino = t$dagostino$p, anderson = t$anderson$p, ks = t$ks$p, tests = t,
          lognormal = if (isTRUE(log)) NA_real_ else .prob_lognormal(x))
   }
   # the test Prism suggests reading: D'Agostino-Pearson from n = 8, Shapiro-Wilk below
@@ -382,7 +383,7 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
       qq <- if (length(x) >= 3) { o <- sort(x); list(theoretical = signif(stats::qnorm(stats::ppoints(length(o))), 4), sample = signif(o, 6)) } else NULL
       r$qq <- qq; r })
     dt$y <- dt$value
-    flatRow <- any(vapply(gr, function(g) g$n >= 2 && identical(g$tests$shapiro$status, "invalid"), TRUE))   # SD 0 in a group: equal SDs cannot be tested
+    flatRow <- any(vapply(gr, function(g) isTRUE(g$flat), TRUE))   # SD 0 in a group: equal SDs cannot be tested
     list(target = tg, groups = gr, equalSD = if (flatRow) NULL else .bench_assumptions(dt, groups)$equalSD)
   })
   flat <- unlist(lapply(rows, function(r) lapply(r$groups, function(g) g$passed)))
@@ -403,6 +404,7 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
     # The test is then run on log2 values: check the SDs on that scale too.
     if (logSuggest) sdOK <- all(vapply(unique(lg$target), function(tg) {
       dt <- lg[lg$target == tg, , drop = FALSE]; dt$y <- dt$value
+      if (any(vapply(groups, function(g) { x <- dt$y[dt$group == g]; length(x) >= 2 && length(unique(x)) == 1 }, TRUE))) return(TRUE)   # SD 0: not comparable
       e <- .bench_assumptions(dt, groups)$equalSD
       is.null(e) || !is.finite(e$p) || e$p >= 0.05
     }, TRUE))
@@ -411,20 +413,28 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
   test <- if (k == 2) { if (!parametric) (if (matched) "wilcoxon" else "mann_whitney") else if (matched) (if (logSuggest) "t_ratio" else "t_paired") else if (sdOK) "t_unpaired" else "t_welch" }
           else { if (!parametric) (if (matched) "friedman" else "kruskal") else if (matched) "rm_anova" else if (sdOK) "anova" else "welch_anova" }
   # A group with the same value in every replicate (a control set to 100 or 1): its SD is 0, so equal SDs cannot be
-  # tested (Prism: "Bartlett's test cannot be computed") and Welch ANOVA cannot weigh it. As Prism, the equal-SD
-  # check is left out and the ordinary test is suggested; the groups that vary decide parametric or not.
-  flatGroups <- unique(unlist(lapply(rows, function(r) vapply(Filter(function(g) g$n >= 2 && identical(g$tests$shapiro$status, "invalid"), r$groups), function(g) g$group, ""))))
+  # tested in that row (Prism: "Bartlett's test cannot be computed") and Welch ANOVA cannot weigh it. The pooled tests
+  # (Student's t, ordinary ANOVA) would count its zero-spread values as error df and give p-values that are too small.
+  # So: two groups, Welch's t (with one SD at 0 it is the one-sample t of the other group against the constant);
+  # three or more, Brown-Forsythe ANOVA, which accepts a zero-SD group. Other rows' equal-SD tests still count (sdOK).
+  flatGroups <- unique(unlist(lapply(rows, function(r) vapply(Filter(function(g) isTRUE(g$flat), r$groups), function(g) g$group, ""))))
   flatCtl <- length(flatGroups) > 0 && length(flatGroups) < k
-  if (flatCtl && parametric && !matched && test %in% c("t_welch", "welch_anova")) test <- if (k == 2) "t_unpaired" else "anova"
+  flatRec <- flatCtl && parametric && !matched
+  if (flatRec) test <- if (k == 2) "t_welch" else "bf_anova"
   ratioLog <- logSuggest && test == "t_ratio"
   if (ratioLog) logSuggest <- FALSE                    # the ratio paired t test logs the values itself
 if (allNormal) why <- c(why, "Every group passed the normality test (p ≥ 0.05), so a parametric test fits.")
   else if (ratioLog) why <- c(why, "Some groups failed the normality test, but the values look lognormal and pass on a log scale. The ratio paired t test compares the log ratios with a parametric test.")
   else if (logSuggest) why <- c(why, "Some groups failed the normality test, but the values look lognormal and pass on a log scale: test them on a log2 scale with a parametric test.")
   else if (length(tested)) why <- c(why, "At least one group failed the normality test (p < 0.05): a non-parametric test does not assume Gaussian data.")
-  if (flatCtl && parametric && !matched) why <- c(why, sprintf("%s: every value is the same (e.g. a control set to 100), so the SDs cannot be compared (as in Prism) and the ordinary test is used.", paste(flatGroups, collapse = ", ")))
+  if (flatRec) {
+    why <- c(why, sprintf("%s: every value is the same (e.g. a control set to 100), so its SD is 0 and the SDs cannot be compared.", paste(flatGroups, collapse = ", ")),
+             if (k == 2) "Welch's t test does not pool the SDs. With one SD at 0 it equals a one-sample t test of the other group against that value. Student's t would give a p-value that is too small."
+             else "Brown–Forsythe ANOVA does not assume equal SDs and accepts a group with SD 0. Ordinary ANOVA would give p-values that are too small, and Welch ANOVA cannot weigh that group.")
+    if (!sdOK) why <- c(why, "In the other rows the SDs differ (equal-SD test p < 0.05), which this test also allows for.")
+  }
   else if (parametric && !matched && test %in% c("t_unpaired", "anova")) why <- c(why, "The SDs look similar (equal-SD test p ≥ 0.05).")
-  if (parametric && !matched && test %in% c("t_welch", "welch_anova")) why <- c(why, "The SDs differ (equal-SD test p < 0.05): Welch's version does not assume equal SDs.")
+  else if (parametric && !matched && test %in% c("t_welch", "welch_anova")) why <- c(why, "The SDs differ (equal-SD test p < 0.05): Welch's version does not assume equal SDs.")
   if (matched) why <- c(why, "The samples are matched (the same experiment or donor in every group), so a paired / repeated-measures test is used.")
   warn <- character(0)
   if (minN < 8) warn <- c(warn, sprintf("With %d value%s per group, D'Agostino–Pearson and Anderson–Darling need at least 8, and normality tests in general have little power: a pass does not prove the data are Gaussian. With so few values, decide from what is known about this kind of data (e.g. qPCR ΔCt and log fold changes are usually close to Gaussian).", minN, if (minN == 1) "" else "s"))

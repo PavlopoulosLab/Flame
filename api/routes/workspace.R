@@ -15,13 +15,17 @@ function(req, res) {
   })
 }
 
-#* Workspace summary: lists, runs and custom sources
+#* Workspace summary: lists, runs and custom sources, with how many variant annotations and analyses it holds
 #* @get /
 #* @serializer flamejson
 function(req, res) {
   api_handle(res, {
     ws <- require_workspace(req)
     w <- db_query("SELECT created, last_seen, email FROM workspaces WHERE id = ?", list(ws))
+    # Counts only (GET /variants and GET /analyses list them): the web app reuses a workspace for an example
+    # only when nothing at all is in it, a running analysis included.
+    n <- db_query("SELECT (SELECT COUNT(*) FROM variant_analyses WHERE ws = ?1) AS v,
+                          (SELECT COUNT(*) FROM analyses WHERE ws = ?1) AS a", list(ws))
     lists <- db_query("SELECT * FROM lists WHERE ws = ? ORDER BY created DESC", list(ws))
     runs <- db_query("SELECT id, ws, seq, display, tool, paradigm, list_id, list_name, bg_list_name, taxid,
                              params_json, status, error, result_count, messages_json, created, finished, name
@@ -33,6 +37,7 @@ function(req, res) {
       lists = lapply(seq_len(nrow(lists)), function(i) list_row_to_obj(lists[i, ])),
       runs = lapply(seq_len(nrow(runs)), function(i) run_row_to_obj(runs[i, ])),
       sources = lapply(seq_len(nrow(sources)), function(i) as.list(sources[i, ])),
+      variantCount = as.integer(n$v), analysisCount = as.integer(n$a),
       status = workspace_status(ws)
     )
   })

@@ -37,6 +37,31 @@ export function findMentions(text: string, names: string[]): Mention[] {
   return out.sort((a, b) => a.start - b.start)
 }
 
+/**
+ * findMentions for many short texts (the cells of a table): every name is compiled once into one
+ * regular expression, longest first, so each text is scanned once instead of once per name. The
+ * rules are those of findMentions, except where two different names overlap: here the one that
+ * starts first wins (findMentions prefers the longer one wherever it is).
+ */
+export function mentionMatcher(names: string[]): (text: string) => Mention[] {
+  const uniq = [...new Set(names.filter((n) => n && n.trim().length > 1))].sort((a, b) => b.length - a.length)
+  if (!uniq.length) return () => []
+  const norm = (s: string) => s.trim().split(/\s+/).join(' ')
+  const nameOf = new Map<string, string>()
+  for (const n of uniq) if (!nameOf.has(norm(n))) nameOf.set(norm(n), n)
+  const alts = [...nameOf.keys()].map((n) => n.split(' ').map(escapeRe).join('\\s+'))
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${alts.join('|')})(?![\\p{L}\\p{N}])`, 'gu')
+  return (text) => {
+    const out: Mention[] = []
+    re.lastIndex = 0
+    for (const m of text.matchAll(re)) {
+      const name = nameOf.get(norm(m[0]))
+      if (name) out.push({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length, name })
+    }
+    return out
+  }
+}
+
 const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length
 
 /**

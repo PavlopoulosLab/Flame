@@ -3,7 +3,7 @@ import { api } from '../../api/client'
 import { Plot } from '../../components/charts'
 import { BusyBar, ErrorNote, Field, Note } from '../../components/ui'
 import type { TestId } from './benchTests'
-import { delimited, download } from './benchReports'
+import { delimited, download, type Table } from './benchReports'
 import { normalityDelimited, normalityMarkdown, normalityTables, normalityText, normalityXlsx, passMark as pass, pPrism, PRISM_TESTS, stars, statTxt, type NormResult } from './normalityReports'
 
 export interface Recommendation { test: TestId; log: boolean }
@@ -125,7 +125,11 @@ export function BenchNormality({ text, fileName, swap = false, groupsBody, color
 }
 
 
-/** Export the normality tables (as on screen) to Excel, CSV, TSV, text or Markdown, or copy one to paste into Excel or Prism. */
+/** "Copy as table" (tab-separated): one table as it is; several (All tables) each under its title, with a blank line between. */
+export const normalityClipboard = (tables: Table[]) =>
+  tables.length === 1 ? delimited(tables[0], '\t') : tables.map((t) => `${t.title.replace(/[\t\r\n]+/g, ' ')}\r\n${delimited(t, '\t')}`).join('\r\n')
+
+/** Export the normality tables (as on screen) to Excel, CSV, TSV, text or Markdown, or copy them to paste into Excel or Prism. */
 function NormalityExport({ res }: { res: NormResult }) {
   const tables = useMemo(() => normalityTables(res), [res])
   const [pick, setPick] = useState('all')
@@ -145,7 +149,8 @@ function NormalityExport({ res }: { res: NormResult }) {
     else download(normalityMarkdown(chosen), `${base}.md`, 'text/markdown;charset=utf-8')
   }
   const copy = async () => {
-    try { await navigator.clipboard.writeText(delimited(chosen[0], '\t')); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* clipboard blocked */ }
+    if (!chosen.length) return
+    try { await navigator.clipboard.writeText(normalityClipboard(chosen)); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* clipboard blocked */ }
   }
   return (
     <div className="row wrap bench-normality-export">
@@ -163,8 +168,9 @@ function NormalityExport({ res }: { res: NormResult }) {
         <button type="button" className="btn btn-secondary btn-sm" title="Plain text with aligned tables" onClick={() => save('txt')}>TXT</button>
         <button type="button" className="btn btn-secondary btn-sm" title="Markdown tables (e.g. for an electronic lab notebook)" onClick={() => save('md')}>Markdown</button>
       </span>
-      <button type="button" className="btn btn-ghost btn-sm" title="Copy the table (tab-separated) to paste into Excel, Prism or a lab notebook" onClick={copy}>{copied ? 'Copied' : 'Copy as table'}</button>
-      {copied && <span className="sr-only" role="status">Copied</span>}
+      <button type="button" className="btn btn-ghost btn-sm" title={chosen.length > 1 ? `Copy all ${chosen.length} tables (tab-separated, each under its title) to paste into Excel, Prism or a lab notebook` : 'Copy the table (tab-separated) to paste into Excel, Prism or a lab notebook'}
+        onClick={copy}>{copied ? (chosen.length > 1 ? `Copied ${chosen.length} tables` : 'Copied') : chosen.length > 1 ? `Copy as tables (${chosen.length})` : 'Copy as table'}</button>
+      {copied && <span className="sr-only" role="status">{chosen.length > 1 ? `Copied ${chosen.length} tables` : 'Copied'}</span>}
     </div>
   )
 }

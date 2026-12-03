@@ -149,6 +149,8 @@ test_that("Reactome genes: proteins only, one per gene, sorted, with UniProt not
 
 test_that("Reactome genes: isoforms merge with their gene, the species of the pathway sets the organism", {
   ents <- jsonlite::fromJSON(.pw_fx("idb_reactome_participants.json"), simplifyVector = FALSE)[1:2]
+  # Human entries used as the proteins of a mouse pathway: without entry names (CASP9_HUMAN), as in inferred pathways
+  ents <- lapply(ents, function(e) { e$secondaryIdentifier <- NULL; e })
   ents[[3]] <- list(schemaClass = "ReferenceIsoform", geneName = list("CASP9"), name = list("CASP9"), identifier = "P55211-2")
   ents[[4]] <- list(schemaClass = "ReferenceGeneProduct", geneName = list(), name = list("Zz9"), identifier = "Q00001")
   ents[[5]] <- list(schemaClass = "ReferenceDNASequence", geneName = list("NOTME"), identifier = "ENSG1")
@@ -240,6 +242,7 @@ test_that("NDEx genes: very large networks are refused before downloading", {
 
 test_that("GO genes: QuickGO annotations counted per gene, with evidence codes and the request built as specified", {
   web <- .pw_web(list("ontology/go/terms/GO:0043293" = .pw_fx("idb_quickgo_term.json"),
+                      "annotation/search" = .pw_json(list(numberOfHits = 11L, results = list())),
                       "annotation/downloadSearch" = .pw_resp(.pw_fx("idb_quickgo_annotations.tsv"), type = "text/tsv")))
   r <- pathway_genes("go", "GO:0043293", 9606L)
   expect_equal(.pw_genes_of(r), c("APAF1", "CASP9", "CYCS"))
@@ -249,28 +252,40 @@ test_that("GO genes: QuickGO annotations counted per gene, with evidence codes a
   expect_true(r$ranked); expect_equal(r$valueLabel, "annotations"); expect_equal(r$organismTaxId, 9606L)
   expect_equal(r$link, "https://www.ebi.ac.uk/QuickGO/term/GO:0043293")
   expect_match(r$citation, "Consortium \\(2026\\) Nucleic Acids Res 54:D1779"); expect_match(r$citation, "Binns D et al. \\(2009\\)")
-  expect_null(r$note)
-  dl <- web$calls[[2]]
+  expect_equal(r$note, "Only reviewed (Swiss-Prot) proteins are counted.")
+  expect_equal(r$total, 3L)
+  # First the number of matching annotations (same filters, one row), then the download of all of them
+  cnt <- web$calls[[2]]; dl <- web$calls[[3]]
+  expect_equal(cnt$url, "https://www.ebi.ac.uk/QuickGO/services/annotation/search")
+  expect_equal(cnt$query$limit, 1L); expect_null(cnt$query$downloadLimit); expect_null(cnt$query$selectedFields)
   expect_equal(dl$url, "https://www.ebi.ac.uk/QuickGO/services/annotation/downloadSearch")
+  expect_equal(cnt$query[setdiff(names(cnt$query), "limit")], dl$query[!names(dl$query) %in% c("selectedFields", "downloadLimit")])
   expect_equal(dl$query$goId, "GO:0043293"); expect_equal(dl$query$taxonId, 9606L)
   expect_equal(dl$query$goUsage, "descendants"); expect_equal(dl$query$geneProductType, "protein")
   expect_equal(unname(unlist(dl$query[names(dl$query) == "selectedFields"])), c("geneProductId", "symbol", "goId", "goEvidence", "qualifier"))
-  expect_equal(dl$query$downloadLimit, 50000L)
-  expect_null(dl$query$goEvidence)
+  expect_equal(dl$query$downloadLimit, 11L)
+  expect_null(dl$query$goEvidence); expect_null(dl$query$evidenceCode)
   # httr writes repeated parameters
   expect_match(httr::modify_url("https://x.org/a", query = dl$query), "selectedFields=geneProductId&selectedFields=symbol")
 
   r <- pathway_genes("go", "GO:0043293", 9606L, list(evidence = "manual", children = FALSE))
   expect_equal(vapply(r$genes, `[[`, 0L, "value"), c(3L, 2L, 1L))
   expect_equal(r$genes[[1]]$note, "IDA, IPI, TAS")
-  expect_equal(web$calls[[4]]$query$goUsage, "exact")
+  expect_equal(web$calls[[6]]$query$goUsage, "exact")
+  # Manual evidence is asked from QuickGO (ECO "used in manual assertion"), before the count and the download limit
+  for (i in 5:6) {
+    expect_equal(web$calls[[i]]$query$evidenceCode, "ECO:0000352")
+    expect_equal(web$calls[[i]]$query$evidenceCodeUsage, "descendants")
+  }
   rx <- pathway_genes("go", "0043293", 10090L, list(evidence = "experimental"))
   # QuickGO ignores goEvidence: experimental evidence is asked by ECO terms, and checked again on the rows
-  expect_null(web$calls[[6]]$query$goEvidence)
-  expect_equal(web$calls[[6]]$query$evidenceCode, "ECO:0000269,ECO:0006056")
-  expect_equal(web$calls[[6]]$query$evidenceCodeUsage, "descendants")
+  expect_null(web$calls[[9]]$query$goEvidence)
+  expect_equal(web$calls[[9]]$query$evidenceCode, "ECO:0000269,ECO:0006056")
+  expect_equal(web$calls[[8]]$query$evidenceCode, "ECO:0000269,ECO:0006056")
+  expect_equal(web$calls[[9]]$query$evidenceCodeUsage, "descendants")
   expect_false(any(grepl("IEA|TAS|IBA", vapply(rx$genes, `[[`, "", "note"))))
-  expect_equal(web$calls[[6]]$query$taxonId, 10090L)
+  expect_equal(web$calls[[9]]$query$taxonId, 10090L)
+  expect_equal(web$calls[[9]]$query$geneProductSubset, "Swiss-Prot")
 })
 
 test_that("GO genes: NOT qualifiers are dropped, empty results and truncated downloads say so", {
@@ -279,22 +294,55 @@ test_that("GO genes: NOT qualifiers are dropped, empty results and truncated dow
                "UniProtKB\tP2\tBBB\tGO:0043293\tIDA\tNOT|part_of",
                "UniProtKB\tP3\tAAA\tGO:0043294\tIEA\tpart_of",
                "UniProtKB\tP4\tCCC\tGO:0043293\tIEA\tpart_of", sep = "\n")
-  .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "downloadSearch" = .pw_resp(tsv, type = "text/tsv")))
+  .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "annotation/search" = .pw_json(list(numberOfHits = 4L)),
+               "downloadSearch" = .pw_resp(tsv, type = "text/tsv")))
   expect_equal(.pw_genes_of(pathway_genes("go", "GO:0043293")), c("AAA", "CCC"))
   expect_equal(.pw_genes_of(pathway_genes("go", "GO:0043293", params = list(evidence = "manual"))), "AAA")
 
-  .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"),
-               "downloadSearch" = .pw_resp("GENE PRODUCT DB\tGENE PRODUCT ID\tSYMBOL\tGO TERM\tGO EVIDENCE CODE\tQUALIFIER\n", type = "text/tsv")))
+  # No matching annotations: nothing is downloaded
+  web <- .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "annotation/search" = .pw_json(list(numberOfHits = 0L))))
   r <- pathway_genes("go", "GO:0043293", 7955L, list(evidence = "experimental"))
   expect_equal(r$genes, list()); expect_equal(r$total, 0L)
   expect_match(r$note, "No experimental annotations to this term were found for this organism.", fixed = TRUE)
+  expect_false(any(grepl("downloadSearch", vapply(web$calls, `[[`, "", "url"))))
+})
 
+test_that("GO genes: every matching annotation is downloaded, and a term over QuickGO's maximum reports shown/total and how to narrow it", {
   big <- paste(c("GENE PRODUCT DB\tGENE PRODUCT ID\tSYMBOL\tGO TERM\tGO EVIDENCE CODE\tQUALIFIER",
-                 sprintf("UniProtKB\tP%d\tG%d\tGO:0043293\tIEA\tpart_of", 1:50000, 1:50000 %% 7)), collapse = "\n")
-  .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "downloadSearch" = .pw_resp(big, type = "text/tsv")))
+                 sprintf("UniProtKB\tP%d\tG%d\tGO:0043293\tIEA\tpart_of", 1:60000, 1:60000 %% 7)), collapse = "\n")
+  # 60,000 annotations: more than the old cap of 50,000, all read
+  web <- .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "annotation/search" = .pw_json(list(numberOfHits = 60000L)),
+                      "downloadSearch" = .pw_resp(big, type = "text/tsv")))
   r <- pathway_genes("go", "GO:0043293")
-  expect_length(r$genes, 7)
-  expect_match(r$note, "maximum of 50,000 annotations, so the list may be incomplete")
+  expect_length(r$genes, 7); expect_equal(sum(vapply(r$genes, `[[`, 0L, "value")), 60000L)
+  expect_equal(web$calls[[3]]$query$downloadLimit, 60000L)
+  expect_equal(r$note, "Only reviewed (Swiss-Prot) proteins are counted.")
+  expect_equal(r$total, 7L)
+
+  # Over 2,000,000: QuickGO's maximum is read, the note gives shown/total and the remedy, total is QuickGO's protein count
+  web <- .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "annotation/search" = .pw_json(list(numberOfHits = 2500000L)),
+                      "annotation/stats" = .pw_json(list(results = list(list(groupName = "annotation", totalHits = 2500000L),
+                                                                        list(groupName = "geneProduct", totalHits = 100000L)))),
+                      "downloadSearch" = .pw_resp(big, type = "text/tsv")))
+  r <- pathway_genes("go", "GO:0043293")
+  dl <- Filter(function(x) grepl("downloadSearch", x$url), web$calls)[[1]]
+  expect_equal(dl$query$downloadLimit, 2000000L)
+  expect_match(r$note, "QuickGO sends at most 2,000,000 annotations, and this term has 2,500,000.", fixed = TRUE)
+  expect_match(r$note, "(60,000 of 100,000 annotated proteins)", fixed = TRUE)
+  expect_match(r$note, "To get a complete list, choose manual or experimental evidence or turn off child terms.", fixed = TRUE)
+  expect_equal(r$total, 100000L); expect_length(r$genes, 7)
+  st <- Filter(function(x) grepl("annotation/stats", x$url), web$calls)[[1]]
+  expect_equal(st$query$goId, "GO:0043293"); expect_null(st$query$downloadLimit)
+  # Experimental evidence without child terms: no narrower choice is left, so no remedy is offered
+  r <- pathway_genes("go", "GO:0043293", params = list(evidence = "experimental", children = FALSE))
+  expect_false(grepl("complete list", r$note))
+  # The stats call failing still gives the counts of annotations
+  .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "annotation/search" = .pw_json(list(numberOfHits = 2500000L)),
+               "downloadSearch" = .pw_resp(gsub("\tIEA\t", "\tIDA\t", big), type = "text/tsv")))
+  r <- pathway_genes("go", "GO:0043293", params = list(evidence = "manual"))
+  expect_match(r$note, "The genes shown come from the first 60,000.", fixed = TRUE)
+  expect_match(r$note, "To get a complete list, choose experimental evidence or turn off child terms.", fixed = TRUE)
+  expect_equal(r$total, 7L)
 })
 
 test_that("GO genes: bad, unknown and obsolete terms give plain errors", {
@@ -499,16 +547,46 @@ test_that("GO genes: child terms follow is_a, part_of and occurs_in only, Swiss-
                "UniProtKB\tP1\tAAA\tGO:0043293\tIDA\tpart_of",
                "UniProtKB\tA0A024R161\tA0A024R161\tGO:0043293\tIEA\tpart_of",
                "UniProtKB\tUniProtKB:Q9XYZ1\tQ9XYZ1\tGO:0043293\tIEA\tpart_of", sep = "\n")
-  web <- .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "downloadSearch" = .pw_resp(tsv, type = "text/tsv")))
+  web <- .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "annotation/search" = .pw_json(list(numberOfHits = 3L)),
+                      "downloadSearch" = .pw_resp(tsv, type = "text/tsv")))
   r <- pathway_genes("go", "GO:0043293")
   expect_equal(.pw_genes_of(r), "AAA")
   expect_equal(r$defaultTop, 1L)
-  q <- web$calls[[2]]$query
+  q <- web$calls[[3]]$query
   expect_equal(q$goUsage, "descendants"); expect_equal(q$goUsageRelationships, "is_a,part_of,occurs_in")
   expect_equal(q$geneProductSubset, "Swiss-Prot"); expect_equal(q$geneProductType, "protein")
   pathway_genes("go", "GO:0043293", params = list(children = FALSE))
-  q <- web$calls[[4]]$query
+  q <- web$calls[[6]]$query
   expect_equal(q$goUsage, "exact"); expect_null(q$goUsageRelationships); expect_equal(q$geneProductSubset, "Swiss-Prot")
+})
+
+test_that("GO genes: reviewed proteins only for human, mouse and rat; other species also use unreviewed entries, without accession or LOC names", {
+  tsv <- paste("GENE PRODUCT DB\tGENE PRODUCT ID\tSYMBOL\tGO TERM\tGO EVIDENCE CODE\tQUALIFIER",
+               "UniProtKB\tP1\tcasp3a\tGO:0006915\tIDA\tinvolved_in",
+               "UniProtKB\tA0A8M1QR63\tLOC100148479\tGO:0006915\tIBA\tinvolved_in",
+               "UniProtKB\tA0A288CFZ9\tA0A288CFZ9\tGO:0006915\tIEA\tinvolved_in",
+               "UniProtKB\tA0A288CFZ8\tA0A288CFZ7\tGO:0006915\tIEA\tinvolved_in",
+               "UniProtKB\tA1Z9Q9\tDmel\\CG10104\tGO:0006915\tIEA\tinvolved_in",
+               "UniProtKB\tF1QXX1\tbaxb\tGO:0006915\tIEA\tinvolved_in",
+               "UniProtKB\tF1QXX2\tbaxb\tGO:0006915\tIBA\tinvolved_in", sep = "\n")
+  web <- .pw_web(list("ontology/go/terms/" = .pw_fx("idb_quickgo_term.json"), "annotation/search" = .pw_json(list(numberOfHits = 7L)),
+                      "downloadSearch" = .pw_resp(tsv, type = "text/tsv")))
+  for (tx in c(9606L, 10090L, 10116L)) {
+    pathway_genes("go", "GO:0006915", tx)
+    q <- web$calls[[length(web$calls)]]$query
+    expect_equal(q$geneProductSubset, "Swiss-Prot")
+  }
+  for (tx in c(7955L, 9823L, 8364L, 7227L)) {
+    r <- pathway_genes("go", "GO:0006915", tx)
+    cnt <- web$calls[[length(web$calls) - 1]]$query; dl <- web$calls[[length(web$calls)]]$query
+    expect_null(cnt$geneProductSubset); expect_null(dl$geneProductSubset)
+    expect_equal(.pw_genes_of(r), c("baxb", "casp3a", "CG10104"))
+    expect_equal(r$genes[[1]]$value, 2L)
+    expect_equal(r$note, "Reviewed and unreviewed UniProt proteins are counted. 3 proteins with no gene name (only an accession or a LOC id) were left out.")
+  }
+  expect_equal(quickgo_symbol(c("TP53", "P04637", "A0A024R161", "LOC1", "LOCUS1", "Dmel\\Ark", "", "B3GAT1", "Q9XYZ1"),
+                              c("P04637", "P04637", "X", "X", "X", "X", "X", "X", "UniProtKB:Q9XYZ1")),
+               c("TP53", "", "", "", "LOCUS1", "Ark", "", "B3GAT1", ""))
 })
 
 test_that("Reactome genes: proteins without a gene name are listed by UniProt accession", {
@@ -523,6 +601,38 @@ test_that("Reactome genes: proteins without a gene name are listed by UniProt ac
   expect_equal(r$genes[[2]]$note, "UniProt P40370, P40370-2")
   expect_match(r$note, "no gene name for 1 of these proteins")
   expect_equal(r$organismTaxId, 284812L)
+})
+
+test_that("Reactome genes: proteins of other species (viral proteins of infection pathways) are left out and counted", {
+  # As in R-HSA-9694516 "SARS-CoV-2 Infection": human proteins plus viral ones (entry names *_SARS2)
+  ents <- list(list(schemaClass = "ReferenceGeneProduct", identifier = "P55211", geneName = list("CASP9"), secondaryIdentifier = list("CASP9_HUMAN", "B4E1A3")),
+               list(schemaClass = "ReferenceGeneProduct", identifier = "P0DTC2", geneName = list("S", "2"), secondaryIdentifier = list("SPIKE_SARS2")),
+               list(schemaClass = "ReferenceGeneProduct", identifier = "P0DTC6", geneName = list("6"), secondaryIdentifier = list("NS6_SARS2")),
+               list(schemaClass = "ReferenceGeneProduct", identifier = "P0DTD1", geneName = list("rep"), secondaryIdentifier = list("R1AB_SARS2")),
+               list(schemaClass = "ReferenceIsoform", identifier = "P0DTD1-2", geneName = list("rep"), secondaryIdentifier = list("R1AB_SARS2")),
+               list(schemaClass = "ReferenceGeneProduct", identifier = "Q00001", geneName = list("NONAME")))   # no entry name: kept
+  info <- list(stId = "R-HSA-9694516", displayName = "SARS-CoV-2 Infection", speciesName = "Homo sapiens",
+               species = list(list(displayName = "Homo sapiens", taxId = "9606")))
+  .pw_web(list("referenceEntities$" = .pw_json(ents), "data/query/" = .pw_json(info)))
+  r <- pathway_genes("reactome", "R-HSA-9694516")
+  expect_equal(.pw_genes_of(r), c("CASP9", "NONAME"))
+  expect_equal(r$organismTaxId, 9606L); expect_equal(r$total, 2L)
+  expect_equal(r$note, "3 proteins of other species (such as viral or bacterial proteins) were left out.")
+  # Only viral proteins: an empty list that says why
+  .pw_web(list("referenceEntities$" = .pw_json(ents[2]), "data/query/" = .pw_json(info)))
+  r <- pathway_genes("reactome", "R-HSA-9694516")
+  expect_equal(r$genes, list())
+  expect_equal(r$note, "This Reactome entry lists no proteins of its own species. 1 protein of other species (such as viral or bacterial proteins) was left out.")
+  # Mouse pathway: MOUSE entries kept, a HUMAN one left out
+  ents2 <- list(list(schemaClass = "ReferenceGeneProduct", identifier = "P1", geneName = list("Casp9"), secondaryIdentifier = list("CASP9_MOUSE")),
+                list(schemaClass = "ReferenceGeneProduct", identifier = "P2", geneName = list("CASP9"), secondaryIdentifier = list("CASP9_HUMAN")))
+  info$speciesName <- "Mus musculus"; info$species[[1]]$displayName <- "Mus musculus"
+  .pw_web(list("referenceEntities$" = .pw_json(ents2), "data/query/" = .pw_json(info)))
+  r <- pathway_genes("reactome", "R-MMU-1", 10090L)
+  expect_equal(.pw_genes_of(r), "Casp9"); expect_match(r$note, "^1 protein of other species")
+  # Plasmodium entry names end in a strain code (PLAF7)
+  expect_false(.pw_reactome_foreign(list(list(secondaryIdentifier = list("HXK_PLAF7"))), "Plasmodium falciparum"))
+  expect_equal(.pw_reactome_foreign(list(list(secondaryIdentifier = list("X_HUMAN"))), "Unknown species"), FALSE)
 })
 
 test_that("searches report how many results the database found, beyond the ones listed", {

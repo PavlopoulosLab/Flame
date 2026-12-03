@@ -17,14 +17,44 @@ REGULATOR_APIS <- list(
                 cite = "Kuleshov MV et al. KEA3: improved kinase enrichment analysis via data integration. Nucleic Acids Res 2021;49:W304-W316.")
 )
 
+REGULATOR_MAX_GENES <- 3000L
+
+# A gene list cleaned for the regulator services (ChEA3, KEA3, X2K): upper-case symbols, at most `cap` of them.
+# Returns the genes sent, how many entries the list had (total), every entry left out (dropped: not a symbol,
+# or past the cap) and a sentence for the result note that says what was left out and how to query it.
+.regulator_genes <- function(genes, tool, cap = REGULATOR_MAX_GENES) {
+  all <- unique(toupper(trimws(as.character(unlist(genes)))))
+  all <- all[!is.na(all) & nzchar(all)]
+  ok <- grepl("^[A-Z0-9][A-Z0-9.-]*$", all)
+  valid <- all[ok]; invalid <- all[!ok]
+  if (length(valid) < 5) stop("At least 5 gene symbols are needed.")
+  sent <- valid[seq_len(min(length(valid), cap))]
+  over <- valid[-seq_len(length(sent))]
+  n <- function(x) format(x, big.mark = ",")
+  note <- c(
+    if (length(over)) sprintf("%s takes at most %s genes: the first %s of your %s gene symbols were sent and %s were left out. Split the list to query the rest (20 to 500 genes work best).",
+                              tool, n(cap), n(length(sent)), n(length(valid)), n(length(over))),
+    if (length(invalid)) sprintf("%s not %s and %s left out (%s%s).",
+                                 if (length(invalid) == 1) "1 entry is" else paste(n(length(invalid)), "entries are"),
+                                 if (length(invalid) == 1) "a gene symbol" else "gene symbols", if (length(invalid) == 1) "was" else "were",
+                                 if (length(invalid) > 5) "e.g. " else "", paste(utils::head(invalid, 5), collapse = ", ")))
+  list(genes = sent, total = length(all), dropped = c(invalid, over), note = paste(note, collapse = " "))
+}
+
+# Adds what .regulator_genes left out to a result: total entries, the dropped ones, and the note.
+.with_dropped <- function(r, g) {
+  r$total <- g$total
+  r$dropped <- as.list(g$dropped)
+  if (nzchar(g$note)) r$note <- paste(r$note, g$note)
+  r
+}
+
 #' Rank upstream regulators (kind = "tf" or "kinase") of a human gene list.
 upstream_regulators <- function(genes, kind = c("tf", "kinase"), top = 60L) {
   kind <- match.arg(kind)
   api <- REGULATOR_APIS[[kind]]
-  genes <- unique(toupper(trimws(as.character(unlist(genes)))))
-  genes <- genes[grepl("^[A-Z0-9][A-Z0-9.-]*$", genes)]
-  if (length(genes) < 5) stop("At least 5 gene symbols are needed.")
-  if (length(genes) > 3000) genes <- genes[seq_len(3000)]
+  g <- .regulator_genes(genes, api$name)
+  genes <- g$genes
   flame_progress(0.1, sprintf("Sending %d genes to %s", length(genes), api$name))
   resp <- httr::POST(api$url, body = jsonlite::toJSON(list(query_name = "flame", gene_set = genes), auto_unbox = TRUE),
                      httr::content_type_json(), httr::timeout(240))
@@ -40,10 +70,10 @@ upstream_regulators <- function(genes, kind = c("tf", "kinase"), top = 60L) {
     list(rank = as.integer(r$Rank), name = r$TF, score = suppressWarnings(as.numeric(r$Score)),
          libraries = libRanks, overlap = as.list(overlap[nzchar(overlap)]))
   })
-  list(kind = kind, tool = api$name, citation = api$cite, queried = length(genes), libraries = as.list(libs),
+  .with_dropped(list(kind = kind, tool = api$name, citation = api$cite, queried = length(genes), libraries = as.list(libs),
        regulators = rows,
        note = paste0(api$name, " ranks ", if (kind == "tf") "transcription factors" else "kinases",
-                     " by their mean rank across ", length(libs), " evidence libraries (lower score = stronger support)."))
+                     " by their mean rank across ", length(libs), " evidence libraries (lower score = stronger support).")), g)
 }
 
 
@@ -92,7 +122,7 @@ x2k_result <- function(d, genes, top = 70L) {
   rank <- unname(prio[vapply(nodes, function(n) as.character(n$type %||% "other"), "")]); rank[is.na(rank)] <- 3
   keep <- order(match(ids, ids), rank)
   keep <- keep[!duplicated(ids[keep]) & nzchar(ids[keep])]
-  list(kind = "kinase", method = "x2k", tool = "X2K", citation = X2K_CITE, queried = length(genes),
+  list(kind = "kinase", method = "x2k", tool = "X2K", citation = X2K_CITE, queried = length(genes), total = length(genes), dropped = list(),
        libraries = list("ChEA & ENCODE Consensus (transcription factors)", "Genes2Networks: BioGRID, IntAct, MINT, PPID, Stelzl", "KEA 2018 (kinases)"),
        regulators = kin, scoreLabel = "P-value", overlapLabel = "substrates in the network",
        tfs = tfs,
@@ -114,10 +144,8 @@ x2k_result <- function(d, genes, top = 70L) {
 
 #' Kinases upstream of a human gene list through X2K (ChEA -> Genes2Networks -> KEA).
 x2k_kinases <- function(genes, top = 70L) {
-  genes <- unique(toupper(trimws(as.character(unlist(genes)))))
-  genes <- genes[grepl("^[A-Z0-9][A-Z0-9.-]*$", genes)]
-  if (length(genes) < 5) stop("At least 5 gene symbols are needed.")
-  if (length(genes) > 3000) genes <- genes[seq_len(3000)]
+  g <- .regulator_genes(genes, "X2K")
+  genes <- g$genes
   flame_progress(0.1, sprintf("Sending %d genes to X2K", length(genes)))
   resp <- tryCatch(httr::POST(X2K_API, body = c(X2K_OPTIONS, list(`text-genes` = paste(genes, collapse = "\n"))), encode = "multipart",
                               httr::user_agent("Flame/3.0 (functional enrichment web server)"), httr::timeout(240), httr::config(followlocation = 0L)),
@@ -131,5 +159,5 @@ x2k_kinases <- function(genes, top = 70L) {
   flame_progress(0.8, "Ranking kinases")
   d <- tryCatch(jsonlite::fromJSON(rawToChar(httr::content(resp, "raw")), simplifyVector = FALSE),
                 error = function(e) stop("X2K sent an answer Flame could not read. Please try again later."))
-  x2k_result(d, genes, top)
+  .with_dropped(x2k_result(d, genes, top), g)
 }

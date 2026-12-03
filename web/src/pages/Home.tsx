@@ -126,6 +126,9 @@ function HeroArt() {
 /** The promotional video on YouTube. */
 export const PROMO_VIDEO_ID = 'fRxZ5bxrmhE'
 
+/** Keyboard focus moves from the play button (which unmounts) to the player, instead of dropping to the page. */
+const focusOnMount = (el: HTMLIFrameElement | null) => { el?.focus() }
+
 /** Click-to-play video: until the visitor presses play, the page shows our own poster and loads nothing from
  *  YouTube (no request, no cookie). Pressing play loads YouTube's privacy-enhanced player, which then starts. */
 export function PromoVideo() {
@@ -135,6 +138,7 @@ export function PromoVideo() {
     <div className="hm-video">
       {playing ? (
         <iframe
+          ref={focusOnMount}
           src={`https://www.youtube-nocookie.com/embed/${PROMO_VIDEO_ID}?autoplay=1&rel=0&playsinline=1`}
           title={title}
           allow="autoplay; encrypted-media; picture-in-picture; fullscreen"

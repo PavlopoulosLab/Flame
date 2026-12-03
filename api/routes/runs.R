@@ -199,6 +199,8 @@ function(req, res, id) {
     get_run_row(ws, id)
     name <- rename_value(body_of(req), "run name")
     db_exec("UPDATE runs SET name = ? WHERE ws = ? AND id = ?", list(name %||% NA_character_, ws, id))
+    # A metabolite analysis that became this run keeps the same title (PATCH /analyses does the reverse).
+    db_exec("UPDATE analyses SET name = ? WHERE ws = ? AND run_id = ?", list(name %||% NA_character_, ws, id))
     run_row_to_obj(get_run_row(ws, id))
   })
 }

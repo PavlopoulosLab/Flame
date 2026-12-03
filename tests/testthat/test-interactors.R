@@ -165,7 +165,7 @@ test_that("OmniPath: the direction filter, the partner limit, undirected rows an
   expect_length(unique(lim$partner), 3L)
   best <- tapply(all$score, all$partner, max)
   expect_true(all(unique(lim$partner) %in% names(best)[order(-best, names(best))][1:3]))
-  expect_match(attr(lim, "note"), "^OmniPath listed \\d+ partners, and the 3 listed by the most resources are kept\\.$")
+  expect_match(attr(lim, "note"), "^OmniPath listed \\d+ partners, and the 3 listed by the most resources are kept\\. Raise \"Most partners\" \\(up to 2,000\\) to keep more\\.$")
   expect_null(attr(all, "note"))
 
   rows <- list(

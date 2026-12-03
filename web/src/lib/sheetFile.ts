@@ -1,33 +1,43 @@
-import { SAVE_AS_CSV } from './textFile'
+import { SAVE_AS_CSV, decodeText } from './textFile'
 
 /**
  * CSV files for "From text" → CSV table, read into a sheet of cells (Excel workbooks are not
  * read: save them as CSV). Row numbers stay as in the file (an empty row is kept empty), so the
  * viewer and the exports can point to "row 12" as a spreadsheet shows it.
  */
-export interface ReadSheet { name: string; rows: string[][] }
+export interface ReadSheet {
+  name: string; rows: string[][]
+  /** The file was not UTF-8 and was read as Windows-1252 (say so: see legacyNote). */
+  legacy?: boolean
+}
 export const SHEET_FILE_ACCEPT = '.csv'
 
 const isZip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b
 const isOle = (b: Uint8Array) => [0xd0, 0xcf, 0x11, 0xe0].every((x, i) => b[i] === x)
 
-/** CSV / TSV text as rows of cells: quoted cells may hold the separator, quotes ("") and line breaks. */
+/**
+ * CSV / TSV text as rows of cells: quoted cells may hold the separator, quotes ("") and line breaks.
+ * A quoted cell may follow spaces after the separator (a, "b,c"), and spaces between its closing
+ * quote and the next separator are dropped, as many tools write ", " between cells.
+ */
 export function parseDelimited(text: string, delim: string): string[][] {
   const rows: string[][] = []
-  let row: string[] = [], cell = '', q = false
+  // closed: a quoted cell has just ended; pad: spaces after it, dropped if the separator comes next
+  let row: string[] = [], cell = '', q = false, closed = false, pad = ''
   const t = text.replace(/^﻿/, '')
   for (let i = 0; i < t.length; i++) {
     const ch = t[i]
     if (q) {
       if (ch === '"' && t[i + 1] === '"') { cell += '"'; i++ }
-      else if (ch === '"') q = false
+      else if (ch === '"') { q = false; closed = true }
       else cell += ch
-    } else if (ch === '"' && cell === '') q = true
-    else if (ch === delim) { row.push(cell); cell = '' }
+    } else if (ch === '"' && !closed && cell.trim() === '') { q = true; cell = '' }
+    else if (ch === delim) { row.push(cell); cell = ''; closed = false; pad = '' }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && t[i + 1] === '\n') i++
-      row.push(cell); rows.push(row); row = []; cell = ''
-    } else cell += ch
+      row.push(cell); rows.push(row); row = []; cell = ''; closed = false; pad = ''
+    } else if (closed && (ch === ' ' || ch === '\t')) pad += ch
+    else { cell += pad + ch; pad = ''; closed = false }
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row) }
   return rows.map((r) => (r.length === 1 && r[0] === '' ? [] : r))
@@ -51,9 +61,10 @@ export function guessDelimiter(text: string, name = ''): string {
 /** The cells of a CSV file (comma, semicolon or tab separated). An Excel workbook renamed to .csv is refused by its content. */
 export function readSheetBytes(bytes: Uint8Array, name = ''): ReadSheet[] {
   if (isZip(bytes) || isOle(bytes)) throw new Error(`${name || 'This file'} is an Excel workbook. ${SAVE_AS_CSV}`)
-  const text = new TextDecoder().decode(bytes)
+  const { text, legacy } = decodeText(bytes)
   if (text.slice(0, 2000).includes('\u0000')) throw new Error(`${name || 'This file'} is not a CSV text file.`)
-  return [{ name: name.replace(/\.csv$/i, '') || 'Sheet1', rows: parseDelimited(text, guessDelimiter(text, name)) }]
+  const sheet: ReadSheet = { name: name.replace(/\.csv$/i, '') || 'Sheet1', rows: parseDelimited(text, guessDelimiter(text, name)) }
+  return [legacy ? { ...sheet, legacy } : sheet]
 }
 
 export async function readSheetFile(file: File): Promise<ReadSheet[]> {

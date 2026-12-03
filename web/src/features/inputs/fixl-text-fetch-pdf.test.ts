@@ -46,7 +46,7 @@ vi.mock('./InputModal', () => ({ SaveList: () => null }))
 // Other IDs (useXrefs) are not asked here.
 vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: undefined, isFetching: false, isPending: true, error: null }) }))
 
-const { PdfAnnotate } = await import('./PdfAnnotate')
+const { PdfAnnotate, addNote } = await import('./PdfAnnotate')
 const { Note, OrganismPicker } = await import('../../components/ui')
 const { SaveList } = await import('./InputModal')
 
@@ -97,6 +97,26 @@ beforeEach(() => { h.slots = []; h.calls = []; h.fx = []; h.saved = []; h.i = 0
   ;(globalThis as any).ResizeObserver = class { observe() {} disconnect() {} }
   ;(globalThis as any).window = { devicePixelRatio: 1 }
   ;(globalThis as any).document = { createRange: () => ({ setStart: () => {}, setEnd: () => {}, getClientRects: () => [{ left: 1, top: 2, width: 20, height: 10 }] }) }
+})
+
+describe('choosing PDFs: every file left out is reported', () => {
+  it('reports the 10-PDF cap also when other files are in the selection', () => {
+    expect(addNote(14, 13, 10)).toBe('Only PDF files can be annotated here; 1 other file was skipped. At most 10 PDFs at a time; 3 of 13 were not opened. Close a tab to open more.')
+    expect(addNote(3, 1, 10)).toBe('Only PDF files can be annotated here; 2 other files were skipped.')
+    expect(addNote(12, 12, 10)).toMatch(/^At most 10 PDFs at a time; 2 of 12 were not opened/)
+    expect(addNote(2, 2, 10)).toBeNull()
+  })
+  it('shows the cap note when 13 PDFs and a .docx are chosen', async () => {
+    const pdfFile = (n: number) => ({ name: `p${n}.pdf`, type: 'application/pdf', size: 10, arrayBuffer: async () => new ArrayBuffer(8) })
+    h.i = 0
+    const top = PdfAnnotate({ onCreated: () => {} }) as any
+    find(top, (e) => e.type === 'input' && e.props.type === 'file').props.onChange({
+      target: { files: [...Array.from({ length: 13 }, (_, i) => pdfFile(i)), { name: 'notes.docx', type: '', size: 10 }], value: '' } })
+    h.i = 0
+    const again = PdfAnnotate({ onCreated: () => {} }) as any
+    const note = find(again, (e) => e.type === Note && /At most 10 PDFs/.test(flat(e.props.children)))
+    expect(flat(note.props.children)).toMatch(/1 other file was skipped\. At most 10 PDFs at a time; 3 of 13 were not opened/)
+  })
 })
 
 describe('L13: a name tagged as two kinds counts under both', () => {

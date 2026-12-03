@@ -16,7 +16,7 @@ export interface TaskSummary {
 export const taskTool = (t: Pick<TaskSummary, 'type' | 'meta'>) => (t.type === 'kinase' && t.meta?.method === 'x2k' ? 'X2K' : TASK_INFO[t.type]?.tool)
 export interface TaskState<T = unknown> {
   id: string; type: TaskType; status: TaskSummary['status']; error?: string | null; progress?: JobProgress | null
-  result?: T | null; runId?: string | null
+  result?: T | null; runId?: string | null; meta?: TaskSummary['meta']
 }
 
 export const startTask = (body: Record<string, unknown>) => api<{ id: string; type: TaskType; label: string }>('/analyses', { body })
@@ -63,6 +63,8 @@ export function useTask<T>(id: string | null | undefined) {
 export interface Regulator { rank: number; name: string; score: number; libraries: { library: string; rank: number }[]; overlap: string[] }
 export interface RegulatorResult {
   kind: 'tf' | 'kinase'; tool: string; citation: string; queried: number; libraries: string[]; regulators: Regulator[]; note: string
+  /** Entries in the list (queried is what was sent: at most 3,000 gene symbols), and every entry left out. */
+  total?: number; dropped?: string[]
   /** X2K: the score is a P-value and the overlap is substrates in the network (not genes of the list). */
   method?: 'x2k'; scoreLabel?: string; overlapLabel?: string
   /** X2K, first step: transcription factors whose targets are enriched in the list. */
@@ -70,6 +72,8 @@ export interface RegulatorResult {
   /** X2K: transcription factors, the proteins that connect them, and the kinases. */
   network?: { nodes: { id: string; label: string; type: 'tf' | 'kinase' | 'other' | string }[]; edges: { from: string; to: string }[] }
 }
+/** −log10 P of an X2K bar; a missing P-value (null) is drawn as 0, not as the longest bar. */
+export const negLog10P = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? 0 : -Math.log10(Math.max(p, 1e-300)))
 /** Kinase analysis methods (the server's `method`). */
 export const KINASE_METHODS = { kea3: 'KEA3', x2k: 'X2K' } as const
 export type KinaseMethod = keyof typeof KINASE_METHODS

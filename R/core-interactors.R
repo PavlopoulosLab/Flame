@@ -82,22 +82,37 @@ interactors_string <- function(seeds, taxid = 9606L, score = 0.4, networkType = 
   ch <- vapply(STRING_CHANNELS[channels], function(k) vapply(rows, function(r) as.numeric(fld(r, k)), 0), numeric(length(rows)))
   ch <- matrix(ch, nrow = length(rows), dimnames = list(NULL, channels))
   ch[is.na(ch)] <- 0
+  # STRING names each seed its own way (P04637 becomes TP53): map those names back to the seeds as typed.
+  # Seeds without rows under their own name are looked up, so two names of one protein (TP53 and P04637)
+  # are reported as merged, not as a seed without partners.
+  df$seed <- .ia_seed_of(df$a, seeds)
+  merged <- character()   # seed as typed -> the seed that holds its rows
+  left <- seeds[!toupper(seeds) %in% toupper(df$seed)]
+  if (length(left)) {
+    # When every row already has its seed, the lookup only spots merged names: a failed lookup must not lose the partners.
+    map <- if (anyNA(df$seed)) .string_names(left, species) else tryCatch(.string_names(left, species), error = function(e) character())
+    if (!length(map)) map <- stats::setNames(character(), character())
+    q <- .ia_seed_of(unname(map), seeds); p <- names(map)
+    ok <- !is.na(q); q <- q[ok]; p <- p[ok]
+    holder <- .ia_seed_of(p, seeds)                   # a seed typed as STRING's own name holds the rows,
+    holder[is.na(holder)] <- q[match(p, p)][is.na(holder)]   # else the first seed STRING maps to that name
+    na <- is.na(df$seed)
+    df$seed[na] <- holder[match(toupper(df$a[na]), p)]
+    same <- toupper(q) != toupper(holder)
+    merged <- stats::setNames(holder[same], q[same])
+  }
+  df$seed[is.na(df$seed)] <- df$a[is.na(df$seed)]
+  # STRING sends at most 500 partners per seed. When rescoring, a seed that reached it may miss partners
+  # ranked lower by STRING's combined score that would pass on the chosen channels.
+  # Count partners, not rows: two names of one protein (TP53, P04637) each bring the same rows.
+  capped <- if (rescore) { u <- unique(df[, c("seed", "partner")]); names(which(table(u$seed) >= 500L)) } else character()
   if (rescore) {   # rescore on the chosen channels and drop what falls below the cut-off
     df$score <- round(apply(ch, 1, string_combined_score), 3)
     keep <- df$score >= score - 1e-9 & apply(ch, 1, function(x) any(x > 0))
     df <- df[keep, , drop = FALSE]; ch <- ch[keep, , drop = FALSE]
   }
-  if (!nrow(df)) return(.ia_empty())
+  if (!nrow(df)) return(.string_notes(.ia_empty(), capped, character(), limit, merged))
   df$evidence <- apply(ch, 1, function(x) paste(channels[x > 0], collapse = ", "))
-  # STRING names each seed its own way (P04637 becomes TP53): map those names back to the seeds as typed.
-  df$seed <- .ia_seed_of(df$a, seeds)
-  unmatched <- unique(df$a[is.na(df$seed)])
-  if (length(unmatched)) {
-    left <- seeds[!toupper(seeds) %in% toupper(df$seed)]
-    map <- if (length(left)) .string_names(left, species) else character()
-    df$seed[is.na(df$seed)] <- unname(map[toupper(df$a[is.na(df$seed)])])
-    df$seed[is.na(df$seed)] <- df$a[is.na(df$seed)]
-  }
   df <- df[df$partner != df$a & nzchar(df$partner), , drop = FALSE]
   df <- df[order(-df$score, df$partner), , drop = FALSE]
   df <- df[!duplicated(paste(df$seed, df$partner)), , drop = FALSE]
@@ -105,12 +120,37 @@ interactors_string <- function(seeds, taxid = 9606L, score = 0.4, networkType = 
   out <- data.frame(seed = df$seed, partner = df$partner, score = df$score, direction = "", sign = "",
                     evidence = df$evidence, stringsAsFactors = FALSE)
   rownames(out) <- NULL
-  # Seeds that reached the partner limit may have more partners above the cut-off: say so.
+  # Seeds that reached the partner limit may have more partners above the cut-off.
   full <- names(which(table(out$seed) >= limit))
+  .ia_with_aliases(.string_notes(out, capped, full, limit, merged), df$a, df$seed)
+}
+
+# The notes of a STRING answer (attr "note") and the seeds merged into another seed (attr "merged"):
+# `capped` seeds reached STRING's 500-partner cap before rescoring, `full` seeds reached the user's limit.
+.string_notes <- function(out, capped, full, limit, merged) {
+  notes <- character()
+  if (length(capped))
+    notes <- c(notes, sprintf(paste("STRING sends at most 500 partners per gene, ranked by its combined score. %s reached that cap,",
+                                    "so partners ranked lower were not rescored on the chosen evidence and may be missing.",
+                                    "Raise the confidence cut-off until fewer than 500 pass to rescore them all."),
+                              .ia_short(capped, 5L)))
+  if (limit >= 500L) full <- setdiff(full, capped)   # below 500, raising "Partners per gene" still shows more
   if (length(full))
-    attr(out, "note") <- sprintf("STRING: %s reached the limit of %d partners per gene. Raise \"Partners per gene\" to see more.",
-                                 .ia_short(full, 5L), as.integer(limit))
-  .ia_with_aliases(out, df$a, df$seed)
+    notes <- c(notes, if (limit < 500L)
+      sprintf("STRING: %s reached the limit of %d partners per gene. Raise \"Partners per gene\" (up to 500) to see more.",
+              .ia_short(full, 5L), as.integer(limit))
+    else sprintf("STRING: %s reached 500 partners per gene, the most STRING sends, so some partners above the cut-off are not listed.",
+                 .ia_short(full, 5L)))
+  merged <- merged[toupper(merged) %in% toupper(out$seed)]
+  if (length(merged)) {
+    attr(out, "merged") <- merged
+    notes <- c(notes, if (length(merged) == 1)
+      sprintf("STRING: %s names the same protein as %s, so its partners are listed under %s.", names(merged), merged, merged)
+    else sprintf("STRING: these seeds name the same protein as another seed, so their partners are listed under it: %s.",
+                 .ia_short(sprintf("%s (as %s)", names(merged), merged), 5L)))
+  }
+  if (length(notes)) attr(out, "note") <- paste(notes, collapse = " ")
+  out
 }
 
 # Remember the names a database gave the seeds (STRING calls P04637 "TP53"), so the merge can tell
@@ -182,25 +222,21 @@ interactors_omnipath <- function(seeds, taxid = 9606L, datasets = "omnipath", di
     sign <- if (lgl(r, "consensus_stimulation") && lgl(r, "consensus_inhibition")) "both"
             else if (lgl(r, "consensus_stimulation")) "activation" else if (lgl(r, "consensus_inhibition")) "inhibition" else ""
     res <- unique(as.character(unlist(r$sources)))
-    ev <- .ia_short(res, 5L)
     add <- function(seed, id, symbol, dir) {
       m <- .omnipath_genes(id, symbol)
       for (i in seq_len(nrow(m))) {
         # skip the seed itself, whether OmniPath names it by symbol or by UniProt id (a seed typed as P04637)
         if (toupper(seed) %in% toupper(c(m$gene[i], m$id[i], sub("-.*$", "", m$id[i])))) next
-        out[[length(out) + 1]] <<- list(seed = seed, partner = m$gene[i], score = length(res), direction = if (directed) dir else "",
-                                        sign = sign, evidence = ev)
+        out[[length(out) + 1]] <<- list(seed = seed, partner = m$gene[i], direction = if (directed) dir else "",
+                                        sign = sign, sources = res)
       }
     }
     if (!is.na(s_seed)) { add(s_seed, tgt, tg, "downstream"); al_names <- c(al_names, sg); al_seeds <- c(al_seeds, s_seed) }   # seed -> partner: downstream
     if (!is.na(t_seed)) { add(t_seed, src, sg, "upstream"); al_names <- c(al_names, tg); al_seeds <- c(al_seeds, t_seed) }     # partner -> seed: upstream
   }
   if (!length(out)) return(.ia_empty())
-  df <- data.frame(seed = vapply(out, `[[`, "", "seed"), partner = vapply(out, `[[`, "", "partner"),
-                   score = vapply(out, function(x) as.numeric(x$score), 0), direction = vapply(out, `[[`, "", "direction"),
-                   sign = vapply(out, `[[`, "", "sign"), evidence = vapply(out, `[[`, "", "evidence"), stringsAsFactors = FALSE)
-  if (direction != "both") df <- df[df$direction == direction, , drop = FALSE]
-  df <- df[!duplicated(df[, c("seed", "partner", "direction")]), , drop = FALSE]
+  if (direction != "both") out <- Filter(function(x) x$direction == direction, out)
+  df <- .omnipath_combine(out)
   notes <- character()
   if (taxid != 9606L) {   # mouse and rat: partners without a gene symbol come back as UniProt accessions
     acc <- grepl(UNIPROT_ACCESSION, df$partner)
@@ -215,12 +251,32 @@ interactors_omnipath <- function(seeds, taxid = 9606L, datasets = "omnipath", di
   ranked <- names(best)[order(-best, names(best))]
   if (length(ranked) > limit) {
     df <- df[df$partner %in% ranked[seq_len(limit)], , drop = FALSE]
-    notes <- c(notes, sprintf("OmniPath listed %d partners, and the %d listed by the most resources are kept.", length(ranked), limit))
+    notes <- c(notes, sprintf("OmniPath listed %s partners, and the %s listed by the most resources are kept. %s",
+                              format(length(ranked), big.mark = ","), format(limit, big.mark = ","),
+                              if (limit < 2000L) "Raise \"Most partners\" (up to 2,000) to keep more."
+                              else "2,000 is the most Flame keeps: use fewer seed genes, one direction or fewer datasets to see the rest."))
   }
   df <- df[order(-df$score, df$partner), , drop = FALSE]
   rownames(df) <- NULL
   if (length(notes)) attr(df, "note") <- paste(notes, collapse = " ")
   .ia_with_aliases(df, al_names, al_seeds)
+}
+
+# One row per seed, partner and direction. OmniPath can list a pair in several records (a complex and the
+# direct pair, or one record per interaction type): score = the resources over all of them, signs and evidence merged.
+.omnipath_combine <- function(out) {
+  if (!length(out)) return(.ia_empty())
+  key <- vapply(out, function(x) paste(x$seed, x$partner, x$direction, sep = "\t"), "")
+  groups <- split(seq_along(out), factor(key, levels = unique(key)))
+  first <- vapply(groups, `[`, 0L, 1L)
+  res <- lapply(groups, function(i) unique(unlist(lapply(out[i], `[[`, "sources"))))
+  sign <- vapply(groups, function(i) {
+    s <- unique(vapply(out[i], `[[`, "", "sign")); s <- s[nzchar(s)]
+    if ("both" %in% s || length(s) > 1) "both" else if (length(s)) s else ""
+  }, "")
+  data.frame(seed = vapply(out[first], `[[`, "", "seed"), partner = vapply(out[first], `[[`, "", "partner"),
+             score = as.numeric(lengths(res)), direction = vapply(out[first], `[[`, "", "direction"),
+             sign = unname(sign), evidence = vapply(res, .ia_short, "", max = 5L), stringsAsFactors = FALSE, row.names = NULL)
 }
 
 # A UniProt accession (with an optional isoform suffix), as UniProt defines it.
@@ -242,9 +298,20 @@ UNIPROT_ACCESSION <- "^([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2
 # IntAct (PSICQUIC, MITAB 2.5)
 # -----------------------------------------------------------------------------
 
-#' MIQL query for the seeds: names with characters other than letters, digits, - _ . are quoted.
+#' MIQL terms for the seeds. Quotes and backslashes are removed, seeds without a letter or digit
+#' ("-") are left out, and every term other than a plain name (letters, digits, - _ . and starting with
+#' a letter or digit) is quoted, as are the words AND, OR, NOT and TO.
+.miql_terms <- function(seeds) {
+  s <- trimws(gsub("[\"\\\\]", "", as.character(seeds)))
+  s <- s[grepl("[[:alnum:]]", s)]
+  plain <- grepl("^[A-Za-z0-9][A-Za-z0-9._-]*$", s) & !toupper(s) %in% c("AND", "OR", "NOT", "TO")
+  ifelse(plain, s, paste0("\"", s, "\""))
+}
+
+#' MIQL query for the seeds (see .miql_terms); NULL when no seed can be searched.
 intact_miql <- function(seeds, taxid) {
-  q <- ifelse(grepl("^[A-Za-z0-9._-]+$", seeds), seeds, paste0("\"", gsub("\"", "", seeds, fixed = TRUE), "\""))
+  q <- .miql_terms(seeds)
+  if (!length(q)) return(NULL)
   sprintf("identifier:(%s) AND taxidA:%s AND taxidB:%s", paste(q, collapse = " OR "), taxid, taxid)
 }
 
@@ -290,8 +357,10 @@ intact_miql <- function(seeds, taxid) {
 interactors_intact <- function(seeds, taxid = 9606L, minScore = 0.45, limit = 1000L) {
   minScore <- .ia_num(minScore, 0.45, 0, 1)
   limit <- as.integer(round(.ia_num(limit, 1000, 50, 5000)))
+  miql <- intact_miql(seeds, as.integer(taxid))
+  if (is.null(miql)) return(.ia_empty())                 # no seed IntAct can search for (only punctuation)
   url <- paste0("https://www.ebi.ac.uk/Tools/webservices/psicquic/intact/webservices/current/search/query/",
-                utils::URLencode(intact_miql(seeds, as.integer(taxid)), reserved = TRUE))
+                utils::URLencode(miql, reserved = TRUE))
   text <- .idb_http(url, query = list(format = "tab25", firstResult = 0, maxResults = limit), accept = "text/plain", as = "text")
   intact_parse(text, seeds, minScore = minScore, limit = limit, taxid = taxid)
 }
@@ -409,10 +478,13 @@ interactors_fetch <- function(seeds, databases = "string", taxid = 9606L, params
   aliases <- unlist(lapply(unname(results), function(d) attr(d, "aliases")))
   aliases <- aliases[!duplicated(names(aliases))]
   ia <- .ia_drop_self(ia, seeds, aliases)
-  seedsFound <- seeds[toupper(seeds) %in% toupper(ia$seed)]
+  # Seeds a database merged into another seed (TP53 and P04637 in STRING) count as found when that seed has partners.
+  merged <- unlist(lapply(unname(results), function(d) attr(d, "merged"))) %||% character()
+  merged <- merged[!duplicated(toupper(names(merged))) & toupper(merged) %in% toupper(ia$seed)]
+  seedsFound <- seeds[toupper(seeds) %in% toupper(c(ia$seed, names(merged)))]
   seedsMissing <- setdiff(seeds, seedsFound)
 
-  genes <- .ia_merge(ia, seeds, used, includeSeeds, aliases)
+  genes <- .ia_merge(ia, seeds, used, includeSeeds, aliases, merged)
   if (!nrow(ia)) notes <- c(sprintf("No interactions were found for %s with these settings.", if (length(seeds) == 1) seeds else "these genes"), notes)
 
   one <- length(used) == 1
@@ -449,7 +521,7 @@ interactors_fetch <- function(seeds, databases = "string", taxid = 9606L, params
 }
 
 # One gene per partner (and seeds when asked), ranked as described in interactors_fetch.
-.ia_merge <- function(ia, seeds, used, includeSeeds, aliases = character()) {
+.ia_merge <- function(ia, seeds, used, includeSeeds, aliases = character(), merged = character()) {
   one <- length(used) == 1
   ia <- .ia_drop_self(ia, seeds, aliases)
   if (!nrow(ia) && !isTRUE(includeSeeds)) return(list())
@@ -489,9 +561,14 @@ interactors_fetch <- function(seeds, databases = "string", taxid = 9606L, params
   if (isTRUE(includeSeeds)) {
     have <- toupper(c(vapply(genes, `[[`, "", "gene"), stats::na.omit(as_seed)))   # a seed listed under its gene name is not added again
     extra <- seeds[!toupper(seeds) %in% have]
+    # Seed genes have no value on purpose (no score was measured for them): the gene picker leaves them out of
+    # a list saved with scores instead of giving them a made-up 0 at the top of a ranked list.
+    merged_up <- stats::setNames(unname(merged), toupper(names(merged)))
     seed_genes <- lapply(extra, function(s) {
-      dbs <- unname(INTERACTOR_DATABASES[INTERACTOR_DATABASES %in% ia$database[toupper(ia$seed) == toupper(s)]])
-      list(gene = s, name = "", from = as.list(dbs), note = if (length(dbs)) "seed gene" else "seed gene (no partners found)")
+      holder <- if (toupper(s) %in% names(merged_up)) merged_up[[toupper(s)]] else s
+      dbs <- unname(INTERACTOR_DATABASES[INTERACTOR_DATABASES %in% ia$database[toupper(ia$seed) == toupper(holder)]])
+      note <- if (!identical(holder, s)) sprintf("seed gene (same protein as %s)", holder) else if (length(dbs)) "seed gene" else "seed gene (no partners found)"
+      list(gene = s, name = "", from = as.list(dbs), note = note)
     })
     genes <- c(seed_genes, genes)
   }

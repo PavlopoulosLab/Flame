@@ -106,7 +106,7 @@ BODIES <- list(
       perTool = .s("object", "Per-tool settings: { <toolKey>: { correction, threshold, backgroundListId } }.")),
     required = c("listId", "tools"),
     example = list(listId = "<list id>", tools = list("gprofiler", "reactome"), datasources = list("GO:BP", "KEGG", "REAC"), threshold = 0.05)),
-  "PATCH /api/v1/runs/{id}" = .obj(list(name = STR("Your own title for the run (at most 80 characters); empty goes back to the automatic one, e.g. \"g:Profiler (3)\".")),
+  "PATCH /api/v1/runs/{id}" = .obj(list(name = STR("Your own title for the run (at most 80 characters); empty goes back to the automatic one, e.g. \"g:Profiler (3)\". A metabolite analysis that became this run takes the same title.")),
                                    "name", example = list(name = "GO, strict threshold")),
   "PATCH /api/v1/analyses/{id}" = .obj(list(name = STR("Your own title for the analysis (at most 80 characters); empty goes back to the automatic label.")),
                                        "name", example = list(name = "Kinases, up-regulated genes")),
@@ -130,7 +130,7 @@ BODIES <- list(
   "POST /api/v1/comparisons/arena3d" = .obj(list(runIds = STRS(), filters = FILTERS, top = .s("string"), sortBy = STR()), "runIds"),
   "POST /api/v1/analyses" = .obj(list(
       type = STR("tf | kinase | drugs | modules | robustness | metabolites"),
-      listId = STR("tf, kinase, modules, robustness: the list to analyse."),
+      listId = STR("tf, kinase, modules, robustness: the list to analyse. tf and kinase send at most 3,000 gene symbols; the result gives queried (sent), total (entries in the list) and dropped (entries left out)."),
       upListId = STR("drugs: up-regulated genes."), downListId = STR("drugs: down-regulated genes."),
       method = STR("kinase: kea3 (default; kinases whose substrates and partners are in the list) | x2k (X2K: kinases upstream of the transcription factors of the list)."),
       kind = STR("drugs: chemical (default) | crispr"), score = INT("modules: minimum STRING score, 150 | 400 | 700 | 900 (default 700)."),
@@ -201,12 +201,12 @@ BODIES <- list(
       databases = STRS("Any of string, omnipath, intact (several are merged: genes ranked by how many databases list them)."),
       organismTaxId = TAXID,
       params = .s("object", "Per database: string {score 0-1, networkType functional|physical, channels [neighborhood, fusion, cooccurrence, coexpression, experiments, database, textmining], limit per seed}; omnipath {datasets [omnipath, pathwayextra, kinaseextra, ligrecextra, collectri, dorothea], direction both|upstream|downstream, limit}; intact {minScore 0-1, limit records}."),
-      includeSeeds = BOOL("Also list the seed genes themselves (default false).")),
+      includeSeeds = BOOL("Also list the seed genes themselves (default false). They come first and have no value, since they were not scored. Seeds that name the same protein as another seed are counted as found and named in the note.")),
     c("genes", "databases"), example = list(genes = list("TP53", "MDM2"), databases = list("string", "intact"), organismTaxId = 9606)),
   "POST /api/v1/inputs/pathways/search" = .obj(list(database = STR("reactome | ndex | go"), query = STR("Pathway, network or GO term name, or an id (R-HSA-109581, an NDEx UUID, GO:0006915)."), organismTaxId = TAXID),
     c("database", "query"), example = list(database = "reactome", query = "apoptosis", organismTaxId = 9606)),
   "POST /api/v1/inputs/pathways/genes" = .obj(list(database = STR("reactome | ndex | go | gocam"), id = STR("Id from /inputs/pathways/search (or a GO-CAM model id from /inputs/pathways/gocam)."), organismTaxId = TAXID,
-      params = .s("object", "Gene Ontology: { evidence: all | manual (no electronic IEA) | experimental, children: true (include child terms) }.")),
+      params = .s("object", "Gene Ontology: { evidence: all | manual (no electronic IEA) | experimental, children: true (include child terms) }. GO reads every matching QuickGO annotation up to 2,000,000; above that, note says so and total is QuickGO's count of annotated proteins. Human, mouse and rat count reviewed (Swiss-Prot) proteins only. Reactome leaves out proteins of other species and counts them in note.")),
     c("database", "id"), example = list(database = "reactome", id = "R-HSA-109581", organismTaxId = 9606)),
   "POST /api/v1/inputs/pathways/gocam" = .obj(list(goId = STR("A GO term id, e.g. GO:0006915.")), "goId", example = list(goId = "GO:0006915")),
   "POST /api/v1/inputs/pubmed/genes" = .obj(list(query = STR("PMIDs, or a PubMed search."), organismTaxId = TAXID, max = INT("Articles to use for a search (≤ 500).")), "query",
@@ -243,6 +243,19 @@ BODIES <- list(
     example = list(study = "brca_tcga_pan_can_atlas_2018", query = "de", direction = "both",
                    groupA = list(type = "clinical", attribute = "SUBTYPE", values = list("BRCA_Basal")),
                    groupB = list(type = "clinical", attribute = "SUBTYPE", values = list("BRCA_LumA"))))
+)
+
+# What a 200 answer holds, where the summary line does not say it.
+RESPONSE_NOTES <- list(
+  "POST /api/v1/inputs/mirna/targets" = paste("OK: { sourceId, mirnas: [ { input, matched, targets } ], unmatched, noTargets, genes: [ { gene, mirnas, matched, count, score } ],",
+                                              "selected, totalTargets, skipped, truncated: [ { mirna, read, total } ], fallback }.",
+                                              "count is the number of distinct mature microRNAs that target the gene (listed in matched). mirnas lists the inputs that hit it.",
+                                              "skipped counts interactions miREvidence failed to serve. truncated lists microRNAs with more interactions than miREvidence serves.",
+                                              "fallback says why miRDB predictions are shown instead. 413: the text is larger than 1 MB."),
+  "GET /api/v1/workspace" = paste("OK: { id, created, expires, hasEmail, lists, runs, sources, variantCount, analysisCount, status }.",
+                                  "variantCount and analysisCount count variant annotations and analyses (running ones too); GET /variants and GET /analyses list them."),
+  "POST /api/v1/inputs/textmining/xrefs" = paste("OK: { xrefs: { id: [ { db, id, url } ] }, failed: [ id ] }.",
+                                                 "failed lists the IDs whose look-up failed (PubChem did not answer). They have the tagger's ID only; ask again later.")
 )
 
 ERROR_SCHEMA <- .obj(list(error = STR("What went wrong, in plain words.")), "error", example = list(error = "Missing or invalid workspace link."))
@@ -330,6 +343,7 @@ flame_openapi <- function(spec) {
       } else if (identical(resp[["200"]]$description, "OK") || is.null(resp[["200"]]$description)) {
         resp[["200"]]$description <- "OK"
       }
+      if (!is.null(RESPONSE_NOTES[[key]])) resp[["200"]]$description <- RESPONSE_NOTES[[key]]
       resp[["400"]] <- .err("Invalid input.")
       if (!.is_public(m, p)) resp[["401"]] <- .err("Missing or invalid X-Flame-Workspace header.")
       if (grepl("\\{id\\}", p)) resp[["404"]] <- .err("Not found in this workspace.")

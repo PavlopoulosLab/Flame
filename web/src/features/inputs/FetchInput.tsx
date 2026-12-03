@@ -385,6 +385,24 @@ function ClinvarVariants({ data, call }: { data: { searched?: { query: string; t
   )
 }
 
+/** IDs and scores for a list saved with scores. Genes without a value (seed genes added to an interactors
+ *  list, for example) get no made-up score of 0: they are left out and returned in `unscored`. */
+export function scoredGenes(genes: FGene[], value: (g: FGene) => number | null): { ids: string[]; scores: number[]; unscored: string[] } {
+  const ids: string[] = [], scores: number[] = [], unscored: string[] = []
+  for (const g of genes) {
+    const v = value(g)
+    if (typeof v === 'number' && Number.isFinite(v)) { ids.push(g.gene); scores.push(v) } else unscored.push(g.gene)
+  }
+  return { ids, scores, unscored }
+}
+
+/** What happens to genes without a value when the list is saved with scores (shown under the checkbox). */
+export function unscoredNote(unscored: string[]): string {
+  const n = unscored.length
+  const names = unscored.slice(0, 5).join(', ') + (n > 5 ? ` +${n - 5}` : '')
+  return `${plural(n, 'gene')} without a value (${names}) ${n === 1 ? 'is' : 'are'} left out of the ranked list. Untick the box to save ${n === 1 ? 'it' : 'them'} too.`
+}
+
 /** Ranked genes of the fetched source; choose how many and save them as a list. */
 export function GenePicker({ r, mode, onCreated }: { r: GeneResult; mode: FetchMode | 'tcga' | 'maf' | 'survival' | 'nutrition' | 'interactors' | 'pathway'; onCreated: (l: AnalyteList, opts?: { enrich?: boolean }) => void }) {
   const quickSave = useCreateList()
@@ -436,10 +454,14 @@ export function GenePicker({ r, mode, onCreated }: { r: GeneResult; mode: FetchM
   const name = { disease: r.disease ?? r.term ?? 'Disease genes', pubmed: 'PubMed genes', geo: r.term ?? 'GEO signature', clinvar: 'ClinVar variant genes', tcga: r.term ?? 'TCGA genes', maf: r.term ?? 'Mutated genes (MAF)', survival: r.term ?? 'Survival genes', nutrition: r.term ?? 'Nutrition genes', interactors: r.term ?? 'Interactors', pathway: r.term ?? 'Pathway genes' }[mode]
   const hasNote = r.genes.some((g) => g.note)
   const meta = { method: `fetch-${mode}`, source: r.source ?? mode, query: r.disease ?? r.term ?? '' }
-  const scores = withScores && valueLabel ? chosen.map((g) => value(g) ?? 0) : undefined
+  // With scores, genes without a value are left out (and named below the checkbox) rather than saved as 0.
+  const scored = withScores && valueLabel ? scoredGenes(chosen, value) : null
+  const ids = scored ? scored.ids : chosen.map((g) => g.gene)
+  const scores = scored?.scores
+  const unscored = scored?.unscored ?? []
   // One-click save from the top of the results (the full form with name, organism and ID type is at the bottom).
   const saveNow = (enrich: boolean) => quickSave.mutate(
-    { name: name.slice(0, 70), ids: chosen.map((g) => g.gene), scores, organismTaxId: organism, idFormat, meta, uniqueName: false },
+    { name: name.slice(0, 70), ids, scores, organismTaxId: organism, idFormat, meta, uniqueName: false },
     { onSuccess: (l) => onCreated(l, { enrich }) })
   return (
     <div className="stack-sm fetch-genes">
@@ -470,10 +492,11 @@ export function GenePicker({ r, mode, onCreated }: { r: GeneResult; mode: FetchM
       )}
       {chosen.length > 0 && (
         <div className="row wrap">
-          <button className="btn btn-primary btn-sm" disabled={quickSave.isPending} title={`Save the ${plural(chosen.length, 'gene')} below as "${name.slice(0, 70)}"`} onClick={() => saveNow(false)}>
+          <button className="btn btn-primary btn-sm" disabled={quickSave.isPending || !ids.length} title={`Save the ${plural(chosen.length, 'gene')} below as "${name.slice(0, 70)}"`} onClick={() => saveNow(false)}>
             {quickSave.isPending ? 'Saving…' : sel.length ? `Save ${plural(chosen.length, 'hand-picked gene')} as list` : chosen.length === r.genes.length ? `Save all ${plural(chosen.length, 'gene')} as list` : `Save the top ${plural(chosen.length, 'gene')} as list`}</button>
-          <button className="btn btn-secondary btn-sm" disabled={quickSave.isPending} onClick={() => saveNow(true)}>Save &amp; run enrichment</button>
+          <button className="btn btn-secondary btn-sm" disabled={quickSave.isPending || !ids.length} onClick={() => saveNow(true)}>Save &amp; run enrichment</button>
           <span className="muted small">Change the number above, or tick genes in the table. Name, organism and ID type: form at the bottom.</span>
+          {unscored.length > 0 && <span className="muted small">{unscoredNote(unscored)}</span>}
         </div>
       )}
       <ErrorNote error={quickSave.error} />
@@ -507,14 +530,17 @@ export function GenePicker({ r, mode, onCreated }: { r: GeneResult; mode: FetchM
         </details>
       )}
       {!valueLabel && <GeneChips genes={r.genes.map((g) => g.gene)} taxid={r.organismTaxId} max={80} />}
-      <p className="small"><strong>{plural(chosen.length, 'gene')}</strong> will be saved{sel.length ? ' (hand-picked)' : r.genes.length > 1 ? ` (the top ${chosen.length} by ${sortName ?? valueLabel ?? 'rank'})` : ''}.</p>
+      <p className="small"><strong>{plural(ids.length, 'gene')}</strong> will be saved{sel.length ? ' (hand-picked)' : r.genes.length > 1 ? ` (the top ${chosen.length} by ${sortName ?? valueLabel ?? 'rank'})` : ''}.</p>
       {valueLabel && <details className="small"><summary>Genes that will be saved ({chosen.length}) — click a gene for GeneCards</summary><GeneChips genes={chosen.map((g) => g.gene)} taxid={r.organismTaxId} max={200} /></details>}
       {r.citation && <p className="muted small">{r.citation}</p>}
       {chosen.length > 0 && (
-        <SaveList ids={chosen.map((g) => g.gene)} scores={scores}
+        <SaveList ids={ids} scores={scores}
           defaultName={name.slice(0, 70)} organism={organism} setOrganism={setOrganism} idFormat={idFormat} setIdFormat={setIdFormat}
           meta={meta} onCreated={onCreated}
-          extra={valueLabel ? <label className="check small"><input type="checkbox" checked={withScores} onChange={(e) => setWithScores(e.target.checked)} /> Keep {valueLabel} as scores (ranked list for GSEA)</label> : undefined} />
+          extra={valueLabel ? <>
+            <label className="check small"><input type="checkbox" checked={withScores} onChange={(e) => setWithScores(e.target.checked)} /> Keep {valueLabel} as scores (ranked list for GSEA)</label>
+            {unscored.length > 0 && <p className="muted small">{unscoredNote(unscored)}</p>}
+          </> : undefined} />
       )}
       {r.genes.length === 0 && <Note kind="info">No genes for this selection.</Note>}
     </div>

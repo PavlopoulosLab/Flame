@@ -198,14 +198,17 @@ require_workspace <- function(req) {
 #' changed since the last save. Lists count by content (an edit can keep the length), and
 #' runs by when they were made (a removed run's id comes back for the next run).
 workspace_fingerprint <- function(ws) {
+  # The user's own title joins a row only when set, so rows that were never renamed hash exactly as they did
+  # before titles existed and workspaces saved then do not turn "changed" (zero rows still give one line).
+  named <- function(base, nm) paste0(base, ifelse(nzchar(nm), paste0(" ", nm), ""))
   parts <- c(
     with(db_query("SELECT id, name, ids_json, COALESCE(scores_json, '') AS sc FROM lists WHERE ws = ? ORDER BY id", list(ws)),
          paste("L", id, name, ids_json, sc)),
     with(db_query("SELECT id, status, created, finished, list_name, params_json, COALESCE(name, '') AS nm FROM runs WHERE ws = ? ORDER BY id", list(ws)),
-         paste("R", id, status, created, finished, list_name, params_json, nm)),
+         named(paste("R", id, status, created, finished, list_name, params_json), nm)),
     with(db_query("SELECT id, name FROM sources WHERE ws = ? ORDER BY id", list(ws)), paste("S", id, name)),
     with(db_query("SELECT id, name, status, created FROM variant_analyses WHERE ws = ? ORDER BY id", list(ws)), paste("V", id, name, status, created)),
-    with(db_query("SELECT id, label, status, created, COALESCE(name, '') AS nm FROM analyses WHERE ws = ? ORDER BY id", list(ws)), paste("A", id, label, status, created, nm))
+    with(db_query("SELECT id, label, status, created, COALESCE(name, '') AS nm FROM analyses WHERE ws = ? ORDER BY id", list(ws)), named(paste("A", id, label, status, created), nm))
   )
   substr(sodium::bin2hex(sodium::sha256(charToRaw(enc2utf8(paste(parts, collapse = "\n"))))), 1, 16)
 }
