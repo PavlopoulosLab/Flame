@@ -244,7 +244,8 @@ arena3d_payload_for_ppi <- function(net) {
 # The X2K result (x2k_result) as typed parts: transcription factors, connecting proteins and kinases of the
 # network, the genes of the list each factor targets (ChEA), and the interactions (Genes2Networks).
 X2K_LAYERS <- c(tf = "Transcription factors", other = "Connecting proteins", kinase = "Kinases", gene = "Your genes")
-X2K_COLORS <- c(tf = "#2563eb", other = "#a1a1aa", kinase = "#e11d48", gene = "#f97316")
+# X2K's own colours (the X2K web page), as in the web app; the genes of the list in Flame's orange.
+X2K_COLORS <- c(tf = "#FF546D", other = "#d3d3d3", kinase = "#3E8CD6", gene = "#f97316")
 
 .x2k_parts <- function(r) {
   net <- r$network %||% list(nodes = list(), edges = list())

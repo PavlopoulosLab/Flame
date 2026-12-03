@@ -1025,3 +1025,7 @@ html, body { overflow-x: clip; }
 .idb-checks { gap: 2px 12px; }
 .idb-warn { margin: 0; color: var(--danger-color); }
 .idb-interactions > summary { cursor: pointer; }
+.network-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; margin: 2px 0 6px; color: var(--heading-color); }
+.network-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.network-legend-dot { display: inline-block; width: 13px; height: 13px; border-radius: 50%; }
+.network-legend-line { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }

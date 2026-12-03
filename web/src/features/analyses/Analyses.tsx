@@ -2,9 +2,10 @@ import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { API_BASE, api, getWorkspaceId, saveText } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
-import { NetworkGraph, Plot, type NetworkHandle } from '../../components/charts'
+import { NetworkGraph, Plot, type GraphEdge, type GraphNode, type NetworkHandle, type NetworkLegendItem } from '../../components/charts'
+import { X2K_COLORS, X2K_LINK_COLORS, x2kLayout, type X2KKind } from '../../lib/x2kLayout'
 import { Arena3DIcon, NormaIcon } from '../../components/ExternalIcons'
-import { LayoutSelect, NetworkOptions } from '../../components/NetworkOptions'
+import { LayoutSelect, NamePlaceSelect, NetworkOptions } from '../../components/NetworkOptions'
 import { useNetworkStyle } from '../../lib/networkStyle'
 import { ConceptIcon } from '../../components/Icons'
 import { DbLogo, dbKey } from '../../components/DbLogo'
@@ -319,11 +320,13 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
 /** X2K's first two steps: the transcription factors of the list and the network that links them to the kinases. */
 function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
   const [picked, setPicked] = useState<string[]>([])
-  const [withGenes, setWithGenes] = useState(true)
+  // Off at first, as on the X2K page; ticked, the genes of the list the factors target are added under them.
+  const [withGenes, setWithGenes] = useState(false)
   const net = useRef<NetworkHandle | null>(null)
-  const x2kStyle = useNetworkStyle('x2k', { engine: 'forceAtlas2Based', labelSize: 12 })
-  // The same colours as in NORMA and Arena3D: one per kind of protein.
-  const TYPE_COLOR: Record<string, string> = { tf: '#2563eb', kinase: '#e11d48', other: '#a1a1aa', gene: '#f97316' }
+  // Opens in the X2K page's own layout (kinases above, factors below); every other layout stays in the list.
+  const x2kStyle = useNetworkStyle('x2k-layout', { engine: 'precomputed', labelSize: 14 })
+  // X2K's own colours, also used in NORMA and Arena3D: one per kind of protein.
+  const TYPE_COLOR: Record<string, string> = X2K_COLORS
   // Levels of the hierarchical layout, in X2K's order: kinases act through connecting proteins on the factors, which target your genes.
   const LEVEL: Record<string, number> = { kinase: 0, other: 1, tf: 2, gene: 3 }
   const X2K_ROW = 16
@@ -333,9 +336,15 @@ function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
     const seen = new Set<string>(), pairs = new Set<string>()
     const nodes = net.nodes.filter((n) => !seen.has(n.id) && !!seen.add(n.id))
     const edges = net.edges.filter((e) => { const k = [e.from, e.to].sort().join('\r'); return e.from !== e.to && seen.has(e.from) && seen.has(e.to) && !pairs.has(k) && !!pairs.add(k) })
-    const gNodes = nodes.map((n) => ({ id: n.id, label: n.label, color: TYPE_COLOR[n.type] ?? TYPE_COLOR.other, shape: 'dot', size: n.type === 'other' ? 8 : 13, level: LEVEL[n.type] ?? 1,
+    const kindOf = new Map(nodes.map((n) => [n.id, n.type]))
+    const gNodes: (GraphNode & { level: number; kind: X2KKind })[] = nodes.map((n) => ({ id: n.id, label: n.label, color: TYPE_COLOR[n.type] ?? TYPE_COLOR.other, shape: 'dot', level: LEVEL[n.type] ?? 1,
+      kind: (n.type === 'tf' || n.type === 'kinase' ? n.type : 'other') as X2KKind,
       title: `${n.label} · ${n.type === 'tf' ? 'transcription factor' : n.type === 'kinase' ? 'kinase' : 'connecting protein'}` }))
-    const gEdges = edges.map((e, i) => ({ id: `e${i}`, from: e.from, to: e.to, color: '#d4d4d8', width: 1 }))
+    // As on the X2K page: a link from a kinase is a phosphorylation (green), the others protein interactions (grey).
+    const gEdges: GraphEdge[] = edges.map((e, i) => {
+      const phos = kindOf.get(e.from) === 'kinase' || kindOf.get(e.to) === 'kinase'
+      return { id: `e${i}`, from: e.from, to: e.to, color: phos ? X2K_LINK_COLORS.phosphorylation : X2K_LINK_COLORS.ppi, width: 1, title: phos ? 'Phosphorylation (KEA)' : 'Protein interaction (Genes2Networks)' }
+    })
     // The genes of the list that the factors drawn here target (ChEA), linked to their factor.
     if (withGenes) {
       const byLabel = new Map(nodes.map((n) => [n.label, n.id]))
@@ -345,8 +354,8 @@ function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
         for (const g of t.targets) {
           const id = byLabel.get(g) ?? `gene:${g}`
           if (id === t.source) continue
-          if (!byLabel.has(g) && !added.has(g)) { added.add(g); gNodes.push({ id, label: g, color: TYPE_COLOR.gene, shape: 'dot', size: 7, level: LEVEL.gene, title: `${g} · gene of your list (target of a transcription factor)` }) }
-          gEdges.push({ id: `t${gEdges.length}`, from: t.source, to: id, color: '#fdba74', width: 1 })
+          if (!byLabel.has(g) && !added.has(g)) { added.add(g); gNodes.push({ id, label: g, color: TYPE_COLOR.gene, shape: 'dot', level: LEVEL.gene, kind: 'gene', title: `${g} · gene of your list (target of a transcription factor)` }) }
+          gEdges.push({ id: `t${gEdges.length}`, from: t.source, to: id, color: X2K_LINK_COLORS.target, width: 1, title: 'Target in your list (ChEA)' })
         }
       }
     }
@@ -358,21 +367,32 @@ function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
       same.forEach((n, i) => { n.level = row + Math.floor(i / X2K_ROW) })
       row += Math.ceil(same.length / X2K_ROW)
     }
-    return { nodes: gNodes, edges: gEdges }
+    // The X2K layout (the "X2K layout" entry of the Layout list) and X2K's node sizes, which grow with the number of links.
+    const pos = x2kLayout(gNodes.map((n) => ({ id: n.id, kind: n.kind })), gEdges)
+    for (const n of gNodes) { const p = pos[n.id]; if (p) { n.x = p.x; n.y = p.y; n.size = p.r } }
+    return { nodes: gNodes.map(({ kind: _k, ...n }) => n), edges: gEdges }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, withGenes])
+  const legend: NetworkLegendItem[] = [
+    { kind: 'node', label: 'Transcription factor', color: TYPE_COLOR.tf }, { kind: 'node', label: 'Connecting protein', color: TYPE_COLOR.other },
+    { kind: 'node', label: 'Kinase', color: TYPE_COLOR.kinase }, ...(withGenes ? [{ kind: 'node' as const, label: 'Your genes', color: TYPE_COLOR.gene }] : []),
+    { kind: 'link', label: 'Phosphorylation', color: X2K_LINK_COLORS.phosphorylation }, { kind: 'link', label: 'PPI', color: X2K_LINK_COLORS.ppi },
+    ...(withGenes ? [{ kind: 'link' as const, label: 'Target (ChEA)', color: X2K_LINK_COLORS.target }] : []),
+  ]
   return (
     <div className="stack">
       {graph.nodes.length > 0 && (
         <div className="chart-card stack-sm">
           <p className="muted small">
-            <span style={{ color: TYPE_COLOR.tf }}>●</span> transcription factors enriched for your list ·{' '}
-            <span style={{ color: TYPE_COLOR.other }}>●</span> proteins that connect them ·{' '}
-            <span style={{ color: TYPE_COLOR.kinase }}>●</span> kinases
-            {withGenes && <> · <span style={{ color: TYPE_COLOR.gene }}>●</span> genes of your list they target</>}. {plural(graph.nodes.length, 'node')}, {plural(graph.edges.length, 'link')}.
+            Kinases (top) act on the proteins that connect the transcription factors (bottom) whose targets are enriched in your list
+            {withGenes && <>; under them, the genes of your list they target</>}. {plural(graph.nodes.length, 'node')}, {plural(graph.edges.length, 'link')}.
           </p>
           <div className="toolbar">
-            <label>Layout <LayoutSelect style={x2kStyle.style} onChange={x2kStyle.setStyle} /></label>
+            <label>Layout <LayoutSelect style={x2kStyle.style} onChange={x2kStyle.setStyle}
+              staticLayouts={[{ value: 'x2k', label: 'X2K layout (as on the X2K page)' }]} staticLayout="x2k" /></label>
+            <label>Names <NamePlaceSelect style={x2kStyle.style} onChange={x2kStyle.setStyle} /></label>
+            <label title="Size of the node names (also in Network style)">Name size <input type="range" min={6} max={32} step={1} value={x2kStyle.style.labelSize} aria-label="Name size"
+              onChange={(e) => x2kStyle.setStyle({ ...x2kStyle.style, labelSize: Number(e.target.value) })} /> <span className="muted small">{x2kStyle.style.labelSize}</span></label>
             <NetworkOptions style={x2kStyle.style} onChange={x2kStyle.setStyle} onReset={x2kStyle.reset} handle={net} />
             <label className="check small" title="Add the genes of your list that the transcription factors target (ChEA), here and in the exports">
               <input type="checkbox" checked={withGenes} onChange={(e) => setWithGenes(e.target.checked)} /> Your genes</label>
@@ -387,7 +407,7 @@ function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
             </>}
           </div>
           <NetworkGraph nodes={graph.nodes} edges={graph.edges} height={460} selected={picked} onSelect={(ids) => setPicked(ids)} handleRef={net} style={x2kStyle.style}
-            exportName="flame_x2k_network" title="X2K network" />
+            exportName="flame_x2k_network" title="X2K network" legend={legend} />
         </div>
       )}
       {!!r.tfs?.length && (
