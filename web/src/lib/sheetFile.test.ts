@@ -1,55 +1,7 @@
-/// <reference types="node" />
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { buildXlsx } from './xlsx'
-import { readXls } from './xlsRead'
 import { columnName, guessDelimiter, parseDelimited, readSheetBytes, rowPlaces, sheetTexts, sheetUnits } from './sheetFile'
-import { bytesToText } from './textFile'
-// Real .xls workbooks written by LibreOffice (BIFF8).
-const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`./testdata/${name}`, import.meta.url)))
-const mixedUrl = 'mixed.xls', targetsUrl = 'cancer-drug-targets.xls'
-const bytesOf = fixture
 const enc = (s: string) => new TextEncoder().encode(s)
-
-describe('reading old Excel .xls (BIFF8)', () => {
-  it('reads strings, numbers, booleans, formula results and empty rows', () => {
-    const [data, long] = readXls(bytesOf(mixedUrl))
-    expect(data.name).toBe('Data')
-    expect(data.rows).toEqual([
-      ['Gene', 'Value', 'Flag', 'Note'],
-      ['SNCA', '3.5', 'TRUE', 'α-synuclein aggregates in Parkinson’s disease'],
-      ['MDM2', '42', 'FALSE', 'MDM2–TP53 binding'],
-      [],
-      ['TP53', '-1e-7', '', 'TP53 & MDM2'],       // text formula
-      ['BRCA1', '123456789', '', '84'],          // number formula
-    ])
-    expect(long.name).toBe('Long')
-  })
-
-  it('reads shared strings that run on into CONTINUE records, with 8- and 16-bit characters', () => {
-    const long = readXls(bytesOf(mixedUrl))[1].rows
-    expect(long).toHaveLength(1501)
-    for (let i = 0; i < 1500; i++) {
-      expect(long[i + 1][0]).toBe(i % 3 === 0 ? `Gene name number ${i} — 遺伝子 ${i}` : `Gene name number ${i} with padding text`)
-    }
-  })
-
-  it('reads every sheet of a workbook in order', () => {
-    const s = readXls(bytesOf(targetsUrl))
-    expect(s.map((x) => x.name)).toEqual(['Drug targets', 'Notes'])
-    expect(s[0].rows[0]).toEqual(['Gene', 'Protein', 'Drug', 'Disease', 'Tissue', 'Mechanism'])
-    expect(s[0].rows[1]).toEqual(['EGFR', 'Epidermal growth factor receptor', 'gefitinib', 'non-small cell lung cancer', 'lung', 'tyrosine kinase inhibitor'])
-    expect(s[0].rows).toHaveLength(16)
-  })
-
-  it('explains files it cannot read', () => {
-    expect(() => readXls(Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0, 0))).toThrow(/could not be opened/)
-  })
-
-  it('gives "From text" → Paste text the cells of an .xls too', () => {
-    expect(bytesToText(bytesOf(targetsUrl))).toMatch(/^Gene \| Protein \| Drug .*\nEGFR \| Epidermal growth factor receptor \| gefitinib/)
-  })
-})
 
 describe('reading spreadsheet files', () => {
   it('parses CSV with quoted separators, quotes and line breaks, keeping row numbers', () => {
@@ -67,13 +19,13 @@ describe('reading spreadsheet files', () => {
     expect(guessDelimiter('just text\nmore text')).toBe(',')
   })
 
-  it('reads a file by its content: xlsx, xls, CSV, and TSV text saved as .xls', () => {
-    const xlsx = buildXlsx([{ name: 'Genes', rows: [{ Gene: 'TP53', Score: 2 }] }])
-    expect(readSheetBytes(xlsx, 'a.xlsx')).toEqual([{ name: 'Genes', rows: [['Gene', 'Score'], ['TP53', '2']] }])
-    expect(readSheetBytes(bytesOf(targetsUrl), 'b.xls')[1].name).toBe('Notes')
+  it('reads CSV files and refuses Excel workbooks by their content', () => {
     expect(readSheetBytes(enc('Gene,Note\nMDM2,"binds TP53, MDM4"\n'), 'genes.csv')).toEqual([{ name: 'genes', rows: [['Gene', 'Note'], ['MDM2', 'binds TP53, MDM4']] }])
-    expect(readSheetBytes(enc('Gene\tNote\nKRAS\tG12C\n'), 'export.xls')[0].rows).toEqual([['Gene', 'Note'], ['KRAS', 'G12C']])
-    expect(() => readSheetBytes(Uint8Array.of(1, 0, 2, 0, 3), 'x.bin')).toThrow(/not a spreadsheet/)
+    expect(readSheetBytes(enc('Gene;Note\nKRAS;G12C\n'), 'eu.csv')[0].rows).toEqual([['Gene', 'Note'], ['KRAS', 'G12C']])
+    const xlsx = buildXlsx([{ name: 'Genes', rows: [{ Gene: 'TP53' }] }])
+    expect(() => readSheetBytes(xlsx, 'renamed.csv')).toThrow(/renamed\.csv is an Excel workbook.*save the sheet as CSV/)
+    expect(() => readSheetBytes(Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0, 0), 'old.csv')).toThrow(/Excel workbook/)
+    expect(() => readSheetBytes(Uint8Array.of(1, 0, 2, 0, 3), 'x.csv')).toThrow(/not a CSV text file/)
   })
 
   it('turns rows into tagger text and says where mentions are', () => {

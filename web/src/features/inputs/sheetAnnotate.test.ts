@@ -64,7 +64,7 @@ const ENTITIES = [
   { name: 'insulin', kind: 'chemicals', id: 'CID_INS', url: '' },
 ]
 const open = async () => {
-  find(cycle().top, (e) => e.type === 'input' && e.props['aria-label'] === 'Spreadsheet files').props.onChange({
+  find(cycle().top, (e) => e.type === 'input' && e.props['aria-label'] === 'CSV files').props.onChange({
     target: { files: [{ name: 'genes.csv', size: CSV.length, arrayBuffer: async () => new TextEncoder().encode(CSV).buffer }], value: '' } })
   await settle()
   h.calls.filter((x) => x.path === '/inputs/textmining/annotate').at(-1)!.resolve({ entities: ENTITIES })
@@ -74,7 +74,7 @@ const marks = (tree: any) => all(tree).filter((e) => e.type === 'mark').map((e) 
 
 beforeEach(() => { h.slots = []; h.calls = []; h.fx = []; h.saved = []; h.i = 0; h.xrefs = undefined })
 
-describe('From text → Spreadsheet', () => {
+describe('From text → CSV table', () => {
   it('sends the cells as text, one line per row with " | " between cells', async () => {
     await open()
     const c = h.calls.find((x) => x.path === '/inputs/textmining/annotate')!

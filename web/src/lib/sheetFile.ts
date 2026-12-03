@@ -1,15 +1,15 @@
-import { readXls } from './xlsRead'
-import { isOldXls, readXlsx, type ReadSheet } from './xlsxRead'
+import { SAVE_AS_CSV } from './textFile'
 
 /**
- * Spreadsheets for "From text" → Spreadsheet: Excel (.xlsx, old .xls), CSV and TSV files read
- * into sheets of cells, by their content rather than their name (many sites save TSV text as
- * ".xls"). Row numbers stay as in the file (an empty row is kept empty), so the viewer and the
- * exports can point to "row 12" as Excel shows it.
+ * CSV files for "From text" → CSV table, read into a sheet of cells (Excel workbooks are not
+ * read: save them as CSV). Row numbers stay as in the file (an empty row is kept empty), so the
+ * viewer and the exports can point to "row 12" as a spreadsheet shows it.
  */
-export const SHEET_FILE_ACCEPT = '.xlsx,.xls,.csv,.tsv,.txt'
+export interface ReadSheet { name: string; rows: string[][] }
+export const SHEET_FILE_ACCEPT = '.csv'
 
 const isZip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b
+const isOle = (b: Uint8Array) => [0xd0, 0xcf, 0x11, 0xe0].every((x, i) => b[i] === x)
 
 /** CSV / TSV text as rows of cells: quoted cells may hold the separator, quotes ("") and line breaks. */
 export function parseDelimited(text: string, delim: string): string[][] {
@@ -48,13 +48,12 @@ export function guessDelimiter(text: string, name = ''): string {
   return best
 }
 
-/** Sheets of a spreadsheet file. Plain text without a separator gives one column, one row per line. */
+/** The cells of a CSV file (comma, semicolon or tab separated). An Excel workbook renamed to .csv is refused by its content. */
 export function readSheetBytes(bytes: Uint8Array, name = ''): ReadSheet[] {
-  if (isOldXls(bytes)) return readXls(bytes)
-  if (isZip(bytes)) return readXlsx(bytes)
+  if (isZip(bytes) || isOle(bytes)) throw new Error(`${name || 'This file'} is an Excel workbook. ${SAVE_AS_CSV}`)
   const text = new TextDecoder().decode(bytes)
-  if (text.slice(0, 2000).includes('\u0000')) throw new Error(`${name || 'This file'} is not a spreadsheet, CSV or text file.`)
-  return [{ name: name.replace(/\.(csv|tsv|txt|xls)$/i, '') || 'Sheet1', rows: parseDelimited(text, guessDelimiter(text, name)) }]
+  if (text.slice(0, 2000).includes('\u0000')) throw new Error(`${name || 'This file'} is not a CSV text file.`)
+  return [{ name: name.replace(/\.csv$/i, '') || 'Sheet1', rows: parseDelimited(text, guessDelimiter(text, name)) }]
 }
 
 export async function readSheetFile(file: File): Promise<ReadSheet[]> {
