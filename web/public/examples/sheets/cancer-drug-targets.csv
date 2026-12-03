@@ -1,0 +1,16 @@
+Gene,Protein,Drug,Disease,Tissue,Mechanism,Note
+EGFR,Epidermal growth factor receptor,gefitinib,non-small cell lung cancer,lung,tyrosine kinase inhibitor,"Ligand binding at the plasma membrane triggers autophosphorylation, cell proliferation and receptor endocytosis."
+ERBB2,Receptor tyrosine-protein kinase erbB-2 (HER2),trastuzumab,breast cancer,breast,monoclonal antibody,Amplified in about 20% of breast cancers; trastuzumab-related cardiotoxicity can cause heart failure.
+BRAF,Serine/threonine-protein kinase B-raf,vemurafenib,melanoma,skin,inhibitor of BRAF V600E,Activates the MAPK cascade; resistance often comes with reactivation of MEK1 and ERK signalling.
+ABL1,Tyrosine-protein kinase ABL1 (BCR-ABL1 fusion),imatinib,chronic myeloid leukemia,bone marrow,tyrosine kinase inhibitor,
+KIT,Mast/stem cell growth factor receptor Kit,imatinib,gastrointestinal stromal tumor,stomach,tyrosine kinase inhibitor,
+ALK,ALK tyrosine kinase receptor,crizotinib,non-small cell lung cancer,lung,tyrosine kinase inhibitor,
+KRAS,GTPase KRas,sotorasib,non-small cell lung cancer,lung,covalent inhibitor of KRAS G12C,Mutant tumours were studied in Mus musculus xenografts; G12C is linked to tobacco smoke exposure.
+PARP1,Poly [ADP-ribose] polymerase 1,olaparib,ovarian cancer,ovary,PARP inhibitor (BRCA1 or BRCA2 mutant tumours),Binds DNA strand breaks in the nucleus and recruits XRCC1 for DNA repair; uses NAD+ as substrate.
+ESR1,Estrogen receptor,tamoxifen,breast cancer,breast,selective estrogen receptor modulator,
+AR,Androgen receptor,enzalutamide,prostate cancer,prostate,androgen receptor antagonist,
+MTOR,Serine/threonine-protein kinase mTOR,everolimus,renal cell carcinoma,kidney,mTOR inhibitor,Regulates autophagy and protein translation in response to insulin and amino acids such as leucine.
+VEGFA,Vascular endothelial growth factor A,bevacizumab,colorectal cancer,colon,anti-angiogenic antibody,Induced by hypoxia through HIF1A; drives angiogenesis. Bevacizumab can cause hypertension and proteinuria.
+MS4A1,B-lymphocyte antigen CD20,rituximab,non-Hodgkin lymphoma,lymph node,monoclonal antibody,
+JAK2,Tyrosine-protein kinase JAK2,ruxolitinib,myelofibrosis,bone marrow,JAK1/JAK2 inhibitor,The V617F variant causes constitutive STAT5 activation in haematopoietic stem cells; patients report fatigue and weight loss.
+BTK,Tyrosine-protein kinase BTK,ibrutinib,chronic lymphocytic leukemia,blood,covalent BTK inhibitor,

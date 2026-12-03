@@ -12,7 +12,7 @@ import { PaletteSelect } from '../../components/PaletteSelect'
 import { METHODS, type InputKind } from './MethodPicker'
 import { FetchInput } from './FetchInput'
 import { saveXlsx } from '../../lib/xlsx'
-import { TEXT_FILE_ACCEPT, TEXT_MAX_CHARS, capText, fileToText } from '../../lib/textFile'
+import { TEXT_FILE_ACCEPT, TEXT_MAX_CHARS, capText, fileToText, notCsv } from '../../lib/textFile'
 import { usePlainSelection } from '../../lib/imageExport'
 import { ExportImageButton } from '../../components/ExportImage'
 import { htmlSource } from '../../components/viz'
@@ -334,14 +334,14 @@ function TextMining({ example, onClose, onCreated, title }: P) {
   const [sort, setSort] = useState<{ key: HitSortKey; dir: 1 | -1 }>({ key: 'order', dir: 1 })
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
-  // A text, CSV/TSV or Excel file: its text goes into the box (cut to what the tagger takes, and said so).
+  // A CSV file: its text goes into the box (cut to what the tagger takes, and said so).
   const [fromFile, setFromFile] = useState<{ name: string; total: number; capped: boolean } | null>(null)
   const ex = useExample('textmining', example, (t) => { setText(t); setFromFile(null) })
   const [fileErr, setFileErr] = useState<unknown>(null)
   const loadFile = (f: File) => {
     setFileErr(null)
-    const big = tooBig(f)   // checked before the file is read
-    if (big) { setFileErr(new Error(big)); setFromFile(null); return }
+    const refused = notCsv(f.name) ?? tooBig(f)   // checked before the file is read
+    if (refused) { setFileErr(new Error(refused)); setFromFile(null); return }
     fileToText(f).then((t) => {
       const c = capText(t)
       if (!c.text.trim()) throw new Error(`No text was found in ${f.name}.`)
@@ -391,7 +391,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
   const [mode, setMode] = useState<'text' | 'pdf' | 'sheet'>('text')
   return (
     <Modal title={title} onClose={onClose} size="xl" subtitle="Names are recognised with the EXTRACT tagger (JensenLab).">
-      <Segmented label="Source" value={mode} onChange={setMode} options={[{ value: 'text', label: 'Paste text' }, { value: 'pdf', label: 'PDF document' }, { value: 'sheet', label: 'Spreadsheet (Excel / CSV)' }]} />
+      <Segmented label="Source" value={mode} onChange={setMode} options={[{ value: 'text', label: 'Paste text' }, { value: 'pdf', label: 'PDF document' }, { value: 'sheet', label: 'CSV table' }]} />
       <p className="muted small pdfdoc-onthefly">For more advanced document annotation (named-entity recognition) and co-occurrence analysis, use{' '}
         <a href="https://onthefly.pavlopouloslab.info" target="_blank" rel="noopener noreferrer">OnTheFly 2.0 ↗</a></p>
       {mode === 'pdf' && <PdfAnnotate onCreated={onCreated} />}
@@ -406,7 +406,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
       <FileDrop accept={TEXT_FILE_ACCEPT} maxBytes={TEXT_FILE_MAX_BYTES} onFile={loadFile} />
       {fromFile && (fromFile.capped
         ? <Note kind="warning">{fromFile.name} has {fromFile.total.toLocaleString('en-US')} characters of text; only the first {TEXT_MAX_CHARS.toLocaleString('en-US')} are used (the most the EXTRACT tagger takes at once). Split the file to look through the rest.</Note>
-        : <p className="muted small">Text of {fromFile.name}{/\.xlsx$/i.test(fromFile.name) ? ' (all sheets: one line per row, cells separated by |)' : ''}.</p>)}
+        : <p className="muted small">Text of {fromFile.name}.</p>)}
       <ErrorNote error={fileErr} />
       <div className="row between">
         <span className="muted small">{text.length.toLocaleString()} characters</span>

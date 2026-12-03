@@ -1,12 +1,12 @@
 /**
- * Example spreadsheets for "From text" → Spreadsheet, served from public/examples/sheets/. Made
+ * Example CSV files for "From text" → CSV table, served from public/examples/sheets/. Made
  * for Flame (facts from UniProt, DrugBank and textbook biology); each opens in its own tab.
  */
 export interface SheetExample { path: string; name: string; about: string }
 
 export const SHEET_EXAMPLES: SheetExample[] = [
-  { path: 'cancer-drug-targets.xlsx', name: 'cancer-drug-targets.xlsx',
-    about: 'Excel workbook with two sheets: 15 approved cancer drugs with their target gene, disease, tissue and mechanism; notes on the biology of eight targets' },
+  { path: 'cancer-drug-targets.csv', name: 'cancer-drug-targets.csv',
+    about: 'CSV table of 15 approved cancer drugs with their target gene, disease, tissue and mechanism, and notes on the biology of eight targets' },
   { path: 'tp53-interactors.csv', name: 'tp53-interactors.csv',
     about: 'CSV table of 12 TP53 interactors and target genes, with how they act on TP53' },
 ]
