@@ -20,6 +20,7 @@ import { TcgaInput } from './TcgaInput'
 import { SurvivalPanel, type ClinicalTable } from './SurvivalPanel'
 import { PdfAnnotate } from './PdfAnnotate'
 import { SheetAnnotate } from './SheetAnnotate'
+import { ANNOTATE_LIMIT_MS, TEXT_FILE_MAX_BYTES, tooBig } from './annotateRun'
 import { NutritionInput } from './NutritionInput'
 import { BenchInput } from './BenchInput'
 import { InteractorsInput } from './InteractorsInput'
@@ -339,17 +340,25 @@ function TextMining({ example, onClose, onCreated, title }: P) {
   const [fileErr, setFileErr] = useState<unknown>(null)
   const loadFile = (f: File) => {
     setFileErr(null)
+    const big = tooBig(f)   // checked before the file is read
+    if (big) { setFileErr(new Error(big)); setFromFile(null); return }
     fileToText(f).then((t) => {
       const c = capText(t)
       if (!c.text.trim()) throw new Error(`No text was found in ${f.name}.`)
       setText(c.text); setFromFile({ name: f.name, total: c.total, capped: c.capped })
     }).catch((e) => { setFileErr(e); setFromFile(null) })
   }
+  // The running request: stopped after ANNOTATE_LIMIT_MS or by Stop (only this request; the rest of Flame keeps working).
+  const stopRef = useRef<{ ctrl: AbortController; timedOut: boolean } | null>(null)
+  useEffect(() => () => stopRef.current?.ctrl.abort(), [])
   const extract = () => {
     setBusy(true)
     setErr(null)
     const org = organism
-    api<{ rows: ExtractRow[]; organismTaxId?: number }>('/inputs/textmining/extract', { body: { text, organismTaxId: org } })
+    const run = { ctrl: new AbortController(), timedOut: false }
+    stopRef.current?.ctrl.abort(); stopRef.current = run
+    const timer = setTimeout(() => { run.timedOut = true; run.ctrl.abort() }, ANNOTATE_LIMIT_MS)
+    api<{ rows: ExtractRow[]; organismTaxId?: number }>('/inputs/textmining/extract', { body: { text, organismTaxId: org }, signal: run.ctrl.signal })
       .then((r) => {
         const g = groupById(r.rows)
         setRows(r.rows)
@@ -357,8 +366,13 @@ function TextMining({ example, onClose, onCreated, title }: P) {
         setHits(g)
         setChosen(new Set(g.filter((h) => h.preselect).map((h) => h.id)))
       })
-      .catch(setErr)
-      .finally(() => setBusy(false))
+      .catch((e) => {
+        if ((e as Error)?.name !== 'AbortError') setErr(e)
+        else setErr(new Error(run.timedOut
+          ? `The EXTRACT tagger did not answer within ${ANNOTATE_LIMIT_MS / 60000} minutes, so the request was stopped. Try a shorter text, or try again later.`
+          : 'You stopped the search. Press Find genes to start again.'))
+      })
+      .finally(() => { clearTimeout(timer); if (stopRef.current === run) { stopRef.current = null; setBusy(false) } })
   }
   const ids = hits.filter((h) => chosen.has(h.id)).map((h) => h.id)
   const sorted = [...hits].sort((a, b) => {
@@ -389,7 +403,7 @@ function TextMining({ example, onClose, onCreated, title }: P) {
         <button className="btn btn-ghost btn-sm" onClick={ex.load}>Load example</button>
       </div>
       <textarea className="input" rows={7} value={text} maxLength={TEXT_MAX_CHARS} onChange={(e) => setText(e.target.value)} placeholder="Paste an abstract or any text…" aria-label="Text" />
-      <FileDrop accept={TEXT_FILE_ACCEPT} maxBytes={20 * 1024 * 1024} onFile={loadFile} />
+      <FileDrop accept={TEXT_FILE_ACCEPT} maxBytes={TEXT_FILE_MAX_BYTES} onFile={loadFile} />
       {fromFile && (fromFile.capped
         ? <Note kind="warning">{fromFile.name} has {fromFile.total.toLocaleString('en-US')} characters of text; only the first {TEXT_MAX_CHARS.toLocaleString('en-US')} are used (the most the EXTRACT tagger takes at once). Split the file to look through the rest.</Note>
         : <p className="muted small">Text of {fromFile.name}{/\.xlsx$/i.test(fromFile.name) ? ' (all sheets: one line per row, cells separated by |)' : ''}.</p>)}
@@ -398,7 +412,12 @@ function TextMining({ example, onClose, onCreated, title }: P) {
         <span className="muted small">{text.length.toLocaleString()} characters</span>
         <button className="btn btn-secondary" disabled={text.trim().length < 3 || busy} onClick={extract}>{busy ? 'Finding genes…' : 'Find genes'}</button>
       </div>
-      {busy && <BusyBar label="Finding gene and protein names with the EXTRACT tagger" expect={12} />}
+      {busy && (
+        <div className="row annotate-busy">
+          <BusyBar label="Finding gene and protein names with the EXTRACT tagger" expect={12} />
+          <button className="btn btn-ghost btn-sm" onClick={() => stopRef.current?.ctrl.abort()} title="Stop this search">Stop</button>
+        </div>
+      )}
       <ExampleSource text={ex.source} loading={ex.loading} error={ex.error} />
         <ErrorNote error={err} />
       {rows && (

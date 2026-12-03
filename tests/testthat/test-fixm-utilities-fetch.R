@@ -35,7 +35,7 @@
 # package and api_abort are defined there, plus the stubs.
 .via_worker <- function(e, file, marker, body, stubs, ws = "") {
   job <- NULL
-  e$fetch_async <- function(res, expr, args = list()) { job <<- list(expr = expr, args = args); "queued" }
+  e$fetch_async <- function(res, expr, args = list(), ...) { job <<- list(expr = expr, args = args, opts = list(...)); "queued" }
   for (n in names(stubs)) assign(n, function(...) stop("called on the API thread"), envir = e)
   r <- .call(.route(e, file, marker), ws, body)
   expect_equal(r$status, 200L)
@@ -172,4 +172,17 @@ test_that("M71: without the worker pool the routes still answer in-process", {
   r <- .call(.route(e, "inputs.R", "extract_entities"), body = list(text = "TP53 binds MDM2 in many tumour cells.", organismTaxId = 9606))
   expect_equal(r$status, 422L)
   expect_match(r$body$error, "No gene or protein names")
+})
+
+test_that("the EXTRACT tagger requests of From text are stopped after 2 minutes, alone", {
+  e <- .api_env()
+  seen <- list()
+  e$fetch_async <- function(res, expr, args = list(), ...) { seen[[length(seen) + 1]] <<- list(...); "queued" }
+  .call(.route(e, "inputs.R", "extract_entities"), "", list(text = "TP53 binds MDM2 in many tumour cells.", organismTaxId = 9606))
+  .call(.route(e, "inputs.R", "extract_document_entities"), "", list(text = "TP53 binds MDM2 in many tumour cells.", organismTaxId = 9606))
+  expect_length(seen, 2)
+  for (o in seen) {
+    expect_equal(o$timeout_ms, 2 * 60 * 1000)
+    expect_match(o$timeout_message, "longer than 2 minutes.*rest of Flame keeps working")
+  }
 })

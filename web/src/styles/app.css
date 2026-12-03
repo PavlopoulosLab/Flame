@@ -882,6 +882,8 @@ html, body { overflow-x: clip; }
 .pdfdoc-chip-n { font-variant-numeric: tabular-nums; color: var(--muted-color); }
 .pdfdoc-legend-all { display: inline-flex; gap: 2px; margin-left: 4px; }
 .pdfdoc-expand { gap: 2px; }
+.annotate-busy { align-items: center; gap: 8px; flex-wrap: nowrap; }
+.annotate-busy > :first-child { flex: 1; min-width: 0; }
 .pdfdoc-xrefs { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .pdfdoc-xref { white-space: nowrap; }
 /* Spreadsheet viewer */

@@ -97,7 +97,8 @@ function(req, res) {
       list(rows = lapply(seq_len(nrow(rows)), function(i) as.list(rows[i, , drop = FALSE])),
            stats = summarize_extract_entity_rows(rows, validation, rawResult = extracted),
            organismTaxId = taxid, organismLabel = label)
-    }), list(text = text, taxid = taxid, validation = validation, label = .organism_label(taxid)))
+    }), list(text = text, taxid = taxid, validation = validation, label = .organism_label(taxid)),
+    timeout_ms = TEXTMINING_TIMEOUT_MS, timeout_message = TEXTMINING_TIMEOUT_MESSAGE)
   })
 }
 
@@ -123,7 +124,8 @@ function(req, res) {
       recs <- if (is.null(ents) || !nrow(ents)) list() else lapply(seq_len(nrow(ents)), function(i) as.list(ents[i, , drop = FALSE]))
       list(entities = recs, kinds = lapply(names(EXTRACT_KINDS), function(k) list(id = k, label = EXTRACT_KINDS[[k]]$label)),
            organismTaxId = taxid, organismLabel = label, characters = nchar(text))
-    }), list(text = text, taxid = taxid, kinds = kinds, label = label))
+    }), list(text = text, taxid = taxid, kinds = kinds, label = label),
+    timeout_ms = TEXTMINING_TIMEOUT_MS, timeout_message = TEXTMINING_TIMEOUT_MESSAGE)
   })
 }
 
