@@ -1,0 +1,13 @@
+Interactor,Relation to TP53,Context
+MDM2,E3 ubiquitin ligase that targets TP53 for proteasomal degradation,nutlin-3 blocks the MDM2–TP53 binding
+MDM4,Binds TP53 and inhibits its transcriptional activity,overexpressed in retinoblastoma
+USP7,Deubiquitinase of MDM2 and TP53,
+ATM,Phosphorylates TP53 at Ser15 after DNA double-strand breaks,"ionizing radiation, ataxia telangiectasia"
+CHEK2,Phosphorylates TP53 at Ser20,germline variants in Li-Fraumeni syndrome
+EP300,Acetylates TP53 and activates transcription,
+SIRT1,NAD+-dependent deacetylase of TP53,activated by resveratrol in some studies
+CDKN1A,Transcriptional target; p21 causes G1 cell cycle arrest,
+BAX,Transcriptional target; promotes apoptosis at the mitochondrion,
+BBC3,Transcriptional target (PUMA); intrinsic apoptosis,
+GADD45A,Transcriptional target; DNA repair and cell cycle arrest,induced by ultraviolet light
+BRCA1,Co-activator of TP53 target genes,hereditary breast cancer

@@ -19,6 +19,7 @@ import { htmlSource } from '../../components/viz'
 import { TcgaInput } from './TcgaInput'
 import { SurvivalPanel, type ClinicalTable } from './SurvivalPanel'
 import { PdfAnnotate } from './PdfAnnotate'
+import { SheetAnnotate } from './SheetAnnotate'
 import { NutritionInput } from './NutritionInput'
 import { BenchInput } from './BenchInput'
 import { InteractorsInput } from './InteractorsInput'
@@ -373,13 +374,14 @@ function TextMining({ example, onClose, onCreated, title }: P) {
   )
   const duplicates = hits.filter((h) => h.names.length > 1).length
   const names = rows ? [...new Set(rows.map((r) => r.name).filter(Boolean))] : []
-  const [mode, setMode] = useState<'text' | 'pdf'>('text')
+  const [mode, setMode] = useState<'text' | 'pdf' | 'sheet'>('text')
   return (
     <Modal title={title} onClose={onClose} size="xl" subtitle="Names are recognised with the EXTRACT tagger (JensenLab).">
-      <Segmented label="Source" value={mode} onChange={setMode} options={[{ value: 'text', label: 'Paste text' }, { value: 'pdf', label: 'PDF document' }]} />
+      <Segmented label="Source" value={mode} onChange={setMode} options={[{ value: 'text', label: 'Paste text' }, { value: 'pdf', label: 'PDF document' }, { value: 'sheet', label: 'Spreadsheet (Excel / CSV)' }]} />
       <p className="muted small pdfdoc-onthefly">For more advanced document annotation (named-entity recognition) and co-occurrence analysis, use{' '}
         <a href="https://onthefly.pavlopouloslab.info" target="_blank" rel="noopener noreferrer">OnTheFly 2.0 ↗</a></p>
       {mode === 'pdf' && <PdfAnnotate onCreated={onCreated} />}
+      {mode === 'sheet' && <SheetAnnotate onCreated={onCreated} />}
       {mode === 'text' && (<>
       <div className="row between">
         {/* The IDs found are for this organism: a new organism drops them, so they cannot be saved under the wrong one. */}

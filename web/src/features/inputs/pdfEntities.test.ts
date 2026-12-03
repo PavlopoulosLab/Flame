@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXPORT_COLUMNS, countMentions, entityRows, exportRows, exportSheets, pageRanges, sortRows, type TaggedEntity } from './pdfEntities'
+import { EXPORT_COLUMNS, countMentions, entityRows, exportColumns, exportRows, exportSheets, pageRanges, sortRows, xrefKey, type TaggedEntity } from './pdfEntities'
 
 const KINDS = [{ id: 'genes', label: 'Genes / proteins' }, { id: 'chemicals', label: 'Chemicals' }, { id: 'process', label: 'GO processes' }]
 const e = (name: string, kind: string, id: string): TaggedEntity => ({ name, kind, id, url: `https://example.org/${id}` })
@@ -78,5 +78,37 @@ describe('exports', () => {
     // A kind without entities gets no sheet.
     expect(exportSheets(rows.filter((r) => r.kind !== 'chemicals'), KINDS).map((s) => s.name)).toEqual(['All entities', 'Genes / proteins', 'GO processes'])
     expect(exportRows(rows, KINDS).map((r) => r.Type)).toEqual([...Array(5).fill('Genes / proteins'), 'Chemicals', 'GO processes', 'GO processes'])
+  })
+})
+
+describe('entity exports with other IDs and places', () => {
+  const ents: TaggedEntity[] = [
+    { name: 'TP53', kind: 'genes', id: 'ENSP00000269305', url: 'u1' },
+    { name: 'aspirin', kind: 'chemicals', id: 'CIDs00002244', url: 'u2' },
+    { name: 'apoptosis', kind: 'process', id: 'GO:0006915', url: 'u3' },
+  ]
+  const rows = entityRows(ents, countMentions(['TP53 and aspirin', 'apoptosis of TP53'], ents))
+  const kinds = [{ id: 'genes', label: 'Genes / proteins' }, { id: 'chemicals', label: 'Chemicals' }, { id: 'process', label: 'GO processes' }]
+  const xrefs = new Map([
+    [xrefKey('genes', 'ENSP00000269305'), [{ db: 'Symbol', id: 'TP53', url: '' }, { db: 'NCBI Gene', id: '7157', url: 'g' }, { db: 'UniProt', id: 'P04637', url: 'p' }]],
+    [xrefKey('chemicals', 'CIDs00002244'), [{ db: 'ChEBI', id: 'CHEBI:15365', url: 'c' }]],
+  ])
+
+  it('adds one column per database, and the place label of a spreadsheet', () => {
+    const opt = { placeLabel: 'Rows', places: (u: number[]) => u.map((n) => `r${n}`).join(' '), xrefs }
+    expect(exportColumns(rows, opt)).toEqual(['Name', 'Type', 'ID', 'Symbol', 'NCBI Gene', 'UniProt', 'ChEBI', 'Mentions', 'Rows', 'Ambiguous', 'Link'])
+    const out = exportRows(rows, kinds, opt)
+    expect(out[0]).toMatchObject({ Name: 'TP53', 'NCBI Gene': '7157', UniProt: 'P04637', Rows: 'r1 r2' })
+    expect(out[1]).toMatchObject({ Name: 'aspirin', ChEBI: 'CHEBI:15365' })
+    expect(out[2]).not.toHaveProperty('ChEBI')
+    const sheets = exportSheets(rows, kinds, opt)
+    // each kind's sheet keeps only its own other-ID columns
+    expect(sheets.find((s) => s.name === 'Chemicals')?.columns).toEqual(['Name', 'Type', 'ID', 'ChEBI', 'Mentions', 'Rows', 'Ambiguous', 'Link'])
+    expect(sheets.find((s) => s.name === 'GO processes')?.columns).toEqual(['Name', 'Type', 'ID', 'Mentions', 'Rows', 'Ambiguous', 'Link'])
+  })
+
+  it('keeps the PDF export as it was without options', () => {
+    expect(exportColumns(rows)).toBe(EXPORT_COLUMNS)
+    expect(exportRows(rows, kinds)[0]).toMatchObject({ Pages: '1–2' })
   })
 })
