@@ -106,7 +106,7 @@ function ExportImageDialog({ source, onClose }: { source: ImageSource; onClose: 
 /** Small button that opens the export dialog for a figure. */
 export function ExportImageButton({ source, className = 'btn btn-ghost btn-sm' }: { source: () => ImageSource | null; className?: string }) {
   return (
-    <button type="button" className={`${className} export-image-btn`} data-no-export="" title="Save this figure as PNG, SVG, PDF, JPEG or WebP"
+    <button type="button" className={`${className} export-image-btn`} data-no-export="" title="Save this figure as PNG, SVG, PDF, JPEG, WebP or TIFF"
       onClick={() => { const s = source(); if (s) openImageExport(s) }}>⤓ Image</button>
   )
 }

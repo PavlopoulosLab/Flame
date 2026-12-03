@@ -71,7 +71,7 @@ The workspace has four tabs: **Input** (every way to add a gene list), **Enrichm
   (coloured by source, significance or one colour), scatter, heatmaps, networks, Sankey, chord, hive and Circos (edge
   bundling) views; GSEA enrichment plots; functional **themes** and word clouds; a selection panel with ranked, clickable genes, GeneCards and genome
   browser links, and KEGG maps with the user's genes coloured; undo/redo; chart text styling (font, titles, axis titles, tick labels, legend; *Aa Text*); image export of every
-  figure (PNG, SVG, PDF, JPEG, WebP) and CSV/HTML exports.
+  figure (PNG, SVG, PDF, JPEG, WebP, TIFF) and CSV/HTML exports.
 * **Comparison**: compare tools, lists or strategies with Fisher's combined p-value, a **consensus rank** (Robust Rank
   Aggregation), a **Top terms** figure (terms most runs agree on, similar terms merged, optionally one panel per
   annotation source) and a rank chart, a table of which run found what, agreement statistics (Jaccard, rank correlation,

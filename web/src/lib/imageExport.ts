@@ -6,8 +6,9 @@
  */
 import { create } from 'zustand'
 import { saveBlob } from '../api/client'
+import { encodeTiff } from './tiff'
 
-export type ImageFormat = 'png' | 'svg' | 'pdf' | 'jpeg' | 'webp'
+export type ImageFormat = 'png' | 'svg' | 'pdf' | 'jpeg' | 'webp' | 'tiff'
 export type Background = 'theme' | 'white' | 'transparent'
 export type Area = 'all' | 'view'
 
@@ -17,6 +18,7 @@ export const FORMATS: { value: ImageFormat; label: string; text: string; ext: st
   { value: 'pdf', label: 'PDF', text: 'One page for documents and printing', ext: 'pdf' },
   { value: 'jpeg', label: 'JPEG', text: 'Smaller files; no transparency', ext: 'jpg' },
   { value: 'webp', label: 'WebP', text: 'Small, sharp images for the web', ext: 'webp', alpha: true },
+  { value: 'tiff', label: 'TIFF', text: 'Lossless (LZW) with the dpi recorded, for journals that ask for TIFF', ext: 'tif', alpha: true },
 ]
 
 export const SCALES = [
@@ -46,7 +48,7 @@ export interface ImageSource {
   size: (area: Area, legend?: boolean) => { w: number; h: number }
   /** Which options apply to this figure. */
   features: { legend?: boolean; area?: boolean; selection?: boolean }
-  /** Vector rendering (also rasterised for PNG/JPEG/WebP/PDF unless `raster` is given). */
+  /** Vector rendering (also rasterised for PNG/JPEG/WebP/TIFF/PDF unless `raster` is given). */
   svg: (o: RenderOptions) => Promise<string> | string
   /** Native raster rendering (canvas-based figures). */
   raster?: (o: RenderOptions) => Promise<HTMLCanvasElement> | HTMLCanvasElement
@@ -294,6 +296,14 @@ function flatten(canvas: HTMLCanvasElement, background: string) {
 const toBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not encode the image.'))), type, quality))
 
+/** LZW-compressed TIFF of the canvas; the dpi makes its printed size the on-screen size (as for PDF). */
+export function tiffFromCanvas(canvas: HTMLCanvasElement, cssW: number, alpha: boolean): Blob {
+  const { width, height } = canvas
+  const rgba = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
+  const dpi = Math.round((96 * width) / Math.max(1, cssW))
+  return new Blob([encodeTiff({ width, height, rgba, alpha, dpi }) as BlobPart], { type: 'image/tiff' })
+}
+
 /** One-page PDF holding a JPEG; the page has the figure's on-screen size (96 px = 1 in). */
 export async function pdfFromCanvas(canvas: HTMLCanvasElement, cssW: number, cssH: number): Promise<Blob> {
   const jpeg = new Uint8Array(await (await toBlob(canvas, 'image/jpeg', 0.95)).arrayBuffer())
@@ -346,6 +356,7 @@ export async function renderImage(src: ImageSource, req: ExportRequest): Promise
     const solid = background ?? '#ffffff'
     if (req.format === 'pdf') return pdfFromCanvas(flatten(canvas, solid), w, h)
     if (req.format === 'jpeg') return toBlob(flatten(canvas, solid), 'image/jpeg', 0.95)
+    if (req.format === 'tiff') return tiffFromCanvas(background ? flatten(canvas, solid) : canvas, w, !background)
     return toBlob(canvas, req.format === 'webp' ? 'image/webp' : 'image/png', 0.95)
   } finally {
     if (req.plain && src.features.selection) store.setPlain(false)
@@ -355,7 +366,7 @@ export async function renderImage(src: ImageSource, req: ExportRequest): Promise
 export async function exportImage(src: ImageSource, req: ExportRequest) {
   const blob = await renderImage(src, req)
   const ext = FORMATS.find((f) => f.value === req.format)!.ext
-  const base = (req.filename.trim() || src.name || 'flame_figure').replace(/[\\/:*?"<>|]+/g, '_').replace(/\.(png|svg|pdf|jpe?g|webp)$/i, '')
+  const base = (req.filename.trim() || src.name || 'flame_figure').replace(/[\\/:*?"<>|]+/g, '_').replace(/\.(png|svg|pdf|jpe?g|webp|tiff?)$/i, '')
   saveBlob(blob, `${base}.${ext}`)
 }
 

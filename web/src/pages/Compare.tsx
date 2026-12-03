@@ -401,7 +401,7 @@ function ComparePageBody() {
               <span className="toolbar-spacer" />
               <ExportMenu items={[
                 // Split Top terms: every plot has its own Image button.
-                ...(view === 'top' && splitBySource && (q.data?.panels?.length ?? 0) > 0 ? [] : [{ label: 'Image (PNG, SVG, PDF, JPEG, WebP)…', run: () => (view === 'network' ? networkRef.current?.exportImage('flame_comparison_network') : plotRef.current?.exportImage(view === 'top' ? 'flame_comparison_top_terms' : `flame_comparison_${view}`)) }]),
+                ...(view === 'top' && splitBySource && (q.data?.panels?.length ?? 0) > 0 ? [] : [{ label: 'Image (PNG, SVG, PDF, JPEG, WebP, TIFF)…', run: () => (view === 'network' ? networkRef.current?.exportImage('flame_comparison_network') : plotRef.current?.exportImage(view === 'top' ? 'flame_comparison_top_terms' : `flame_comparison_${view}`)) }]),
                 ...(view === 'top' && q.data?.terms.length ? [{ label: 'Table of these terms (CSV)', run: () => { const t = topTermsRows(q.data!); saveText(toCsv(t.rows, t.cols), 'flame_comparison_top_terms.csv', 'text/csv') } }] : [])]} />
             </div>
           )}

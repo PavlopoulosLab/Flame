@@ -449,7 +449,7 @@ function ResultsPageBody() {
                 {view !== 'table' && <PaletteSelect />}
                 <UndoRedoButtons h={history} />
                 <ExportMenu items={[
-                  ...(offersImage(view, splitOn, directional && dirMode === 'panels') ? [{ label: 'Image (PNG, SVG, PDF, JPEG, WebP)…', run: () => {
+                  ...(offersImage(view, splitOn, directional && dirMode === 'panels') ? [{ label: 'Image (PNG, SVG, PDF, JPEG, WebP, TIFF)…', run: () => {
                     const name = `${baseName}_${view}`
                     if (isNetwork) networkRef.current?.exportImage(name)
                     else if (isSvg) { const src = svgSource(svgRef.current, name); if (src) openImageExport(src) }
