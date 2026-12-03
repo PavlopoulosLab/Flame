@@ -9,7 +9,8 @@ const PAGE = 'Insulin aside, insulin binds the insulin receptor and TP53 does no
 vi.mock('react', async (orig) => {
   const actual = await orig<typeof import('react')>()
   const slot = (init: () => unknown) => { const k = h.i++; if (!(k in h.slots)) h.slots[k] = init(); return k }
-  const el = { style: { setProperty: () => {} }, replaceChildren: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0 }), parentElement: null, clientWidth: 900 }
+  // Refs start as this stand-in element; abort() covers the Stop ref (an AbortController in the app, null at first).
+  const el = { style: { setProperty: () => {} }, replaceChildren: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0 }), parentElement: null, clientWidth: 900, abort: () => {} }
   return {
     ...actual,
     useState: (init: unknown) => {

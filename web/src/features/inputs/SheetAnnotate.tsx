@@ -9,10 +9,10 @@ import { buildXlsx, type Sheet } from '../../lib/xlsx'
 import type { ReadSheet } from '../../lib/xlsxRead'
 import { DEFAULT_OPTIONS, EntitySummary, EntityTables, KIND, KINDS, OptionsRow, POPUP_SUMMARIES, ShowKinds, sameOptions, type Entity, type Kind, type Options } from './entityUi'
 import { countMentions, entityRows, exportSheets } from './pdfEntities'
+import { ANNOTATE_LIMIT_MS, TEXT_FILE_MAX_BYTES, annotateParts, partsNote, tooBig } from './annotateRun'
 import { SHEET_EXAMPLES, fetchExampleSheet } from './sheetExamples'
 
 const MAX_FILES = 10
-const MAX_BYTES = 20 * 1024 * 1024
 /** Text sent to the tagger per spreadsheet (four parts of 500,000 characters). */
 const MAX_CHARS = 2_000_000
 /** Rows drawn at first per sheet; more on request (every row is annotated). */
@@ -86,6 +86,10 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
   const [limit, setLimit] = useState(VIEW_ROWS)
   const [popup, setPopup] = useState<{ x: number; y: number; name: string } | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  // The running annotation: Stop (or closing the tab) cancels its requests, and only those.
+  const stopRef = useRef<AbortController | null>(null)
+  const [partial, setPartial] = useState<string | null>(null)
+  useEffect(() => () => stopRef.current?.abort(), [])
   const setOptions = (o: Options) => { setOptionsState(o); onOptions(o) }
 
   const units = useMemo(() => (sheets ? sheetUnits(sheets) : []), [sheets])
@@ -95,7 +99,8 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
   useEffect(() => {
     let cancelled = false
     setErr(null); setSheets(null); setEntities(null); setPopup(null)
-    if (source.size > MAX_BYTES) { setErr(new Error('The file is larger than the 20 MB limit.')); return }
+    const big = tooBig(source)
+    if (big) { setErr(new Error(big)); return }
     setBusy('Reading the spreadsheet')
     readSheetFile(source)
       .then((s) => { if (!cancelled) { setSheets(s); setSheetIx(Math.max(0, s.findIndex((x) => x.rows.some((r) => r.some((c) => c.trim()))))) } })
@@ -107,19 +112,22 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
   const annotate = async () => {
     if (!sheets || !options.kinds.size) return
     const run = options
-    setBusy('Recognising entities with the EXTRACT tagger'); setErr(null); setPopup(null)
+    const stop = new AbortController()
+    stopRef.current?.abort(); stopRef.current = stop
+    setBusy('Recognising entities with the EXTRACT tagger'); setErr(null); setPopup(null); setPartial(null)
     try {
-      // Up to MAX_CHARS of text, in parts the tagger takes (500,000 characters each); same entities are merged.
+      // Up to MAX_CHARS of text, in parts the tagger takes (500,000 characters each), all within the
+      // 2-minute limit; same entities are merged, and a failed part does not lose the others.
       let total = 0
       const kept = units.filter((u) => (total += u.text.length + 1) <= MAX_CHARS)
-      const parts = textChunks(sheetTexts(sheets, kept)), seen = new Set<string>(), found: Entity[] = []
-      for (const [i, text] of parts.entries()) {
-        if (parts.length > 1) setBusy(`Recognising entities with the EXTRACT tagger (part ${i + 1} of ${parts.length})`)
-        const r = await api<{ entities: Entity[] }>('/inputs/textmining/annotate', { body: { text, organismTaxId: run.organism, kinds: [...run.kinds] } })
-        for (const e of r.entities) { const k = `${e.kind}\u0001${e.name}\u0001${e.id}`; if (!seen.has(k)) { seen.add(k); found.push(e) } }
-      }
-      setEntities(found); setUsed(run); setShown(new Set(run.kinds))
-    } catch (e) { setErr(e) } finally { setBusy(null) }
+      const parts = textChunks(sheetTexts(sheets, kept))
+      const r = await annotateParts(parts,
+        (text, signal) => api<{ entities: Entity[] }>('/inputs/textmining/annotate', { body: { text, organismTaxId: run.organism, kinds: [...run.kinds] }, signal }).then((x) => x.entities),
+        (e) => `${e.kind}\u0001${e.name}\u0001${e.id}`,
+        { signal: stop.signal, onPart: (i, n) => { if (n > 1) setBusy(`Recognising entities with the EXTRACT tagger (part ${i + 1} of ${n})`) } })
+      if (!r.done && !r.stopped) throw r.error ?? new Error('The EXTRACT tagger did not answer. Please try again later.')
+      setEntities(r.found); setUsed(run); setShown(new Set(run.kinds)); setPartial(partsNote(r, parts.length, 'spreadsheet'))
+    } catch (e) { setErr(e) } finally { if (stopRef.current === stop) { stopRef.current = null; setBusy(null) } }
   }
   useEffect(() => { if (sheets && chars >= 3) annotate() // annotate as soon as a sheet with text is open
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -176,11 +184,18 @@ function SheetDocument({ source, initial, active, onCreated, onStatus, onOptions
         <button className={`btn btn-sm ${changed && entities ? 'btn-secondary' : 'btn-ghost'}`} disabled={!options.kinds.size || !sheets || !!busy} onClick={annotate}
           title={changed ? 'Annotate this spreadsheet with the organism and types chosen now' : 'Annotate this spreadsheet again'}>Annotate again</button>
       )} />
-      {busy && <BusyBar label={busy} expect={busy.startsWith('Recognising') ? Math.min(60, 6 + Math.min(chars, MAX_CHARS) / 8000) : 4} />}
+      {busy && (
+        <div className="row annotate-busy">
+          <BusyBar label={busy} expect={busy.startsWith('Recognising') ? Math.min(ANNOTATE_LIMIT_MS / 1000, 6 + Math.min(chars, MAX_CHARS) / 8000) : 4} />
+          {busy.startsWith('Recognising') && <button className="btn btn-ghost btn-sm" onClick={() => stopRef.current?.abort()}
+            title="Stop annotating this spreadsheet (the entities found so far are kept)">Stop</button>}
+        </div>
+      )}
       <ErrorNote error={err} />
+      {partial && <Note kind="warning">{partial}</Note>}
       {sheets && chars < 3 && <Note kind="warning">This file has no text in its cells, so there is nothing to annotate.</Note>}
       {truncated && entities && <Note kind="warning">This spreadsheet has {chars.toLocaleString('en-US')} characters of text; only the rows in the first {MAX_CHARS.toLocaleString('en-US')} were annotated. Split the file to annotate the rest.</Note>}
-      {entities?.length === 0 && !busy && !err && <Note kind="warning">The EXTRACT tagger found no entities. If the cells should have some, the tagger may not have answered. Press Annotate again to retry.</Note>}
+      {entities?.length === 0 && !busy && !err && !partial && <Note kind="warning">The EXTRACT tagger found no entities. If the cells should have some, the tagger may not have answered. Press Annotate again to retry.</Note>}
       {entities && changed && <Note kind="info">The organism or entity types have changed since this spreadsheet was annotated: press <em>Annotate again</em> to use them.</Note>}
       {sheets && (
         <div className="row wrap pdfdoc-bar">
@@ -277,11 +292,18 @@ export function SheetAnnotate({ onCreated }: { onCreated: (l: AnalyteList) => vo
   const [example, setExample] = useState<{ loading: boolean; error: unknown }>({ loading: false, error: null })
   const add = (files: File[]) => {
     if (!files.length) return
-    const ok = files.filter((f) => /\.(xlsx|xls|csv|tsv|txt)$/i.test(f.name))
+    // The size is checked first: a file over the limit is not read at all.
+    const big = files.map((f) => tooBig(f)).filter((m): m is string => !!m)
+    const typed = files.filter((f) => /\.(xlsx|xls|csv|tsv|txt)$/i.test(f.name))
+    const ok = typed.filter((f) => !tooBig(f))
     const room = MAX_FILES - docs.length
     const taken = ok.slice(0, Math.max(0, room)).map((file, i) => ({ id: `${Date.now()}-${i}-${file.name}`, file, initial: defaults }))
-    setNote(ok.length < files.length ? 'Only Excel (.xlsx, .xls), CSV, TSV and text files can be annotated here; the others were skipped.'
-      : ok.length > room ? `At most ${MAX_FILES} files at a time; ${ok.length - Math.max(0, room)} of ${ok.length} were not opened.` : null)
+    const notes = [
+      ...big,
+      typed.length < files.length ? 'Only Excel (.xlsx, .xls), CSV, TSV and text files can be annotated here; the others were skipped.' : '',
+      ok.length > room ? `At most ${MAX_FILES} files at a time; ${ok.length - Math.max(0, room)} of ${ok.length} were not opened.` : '',
+    ].filter(Boolean)
+    setNote(notes.length ? notes.join(' ') : null)
     if (!taken.length) return
     setDocs((d) => [...d, ...taken])
     setActive(taken[0].id)
@@ -317,7 +339,7 @@ export function SheetAnnotate({ onCreated }: { onCreated: (l: AnalyteList) => vo
       </div>
       {!docs.length && (<>
         <OptionsRow value={defaults} onChange={setDefaults} what="spreadsheet" />
-        <p className="muted small">Choose one or more Excel (.xlsx, .xls), CSV or TSV files (up to {MAX_FILES}), or <em>Load example spreadsheets</em>; each opens in its own tab, annotated with the organism and types above (you can change them per file). The <em>Viewer</em> shows every sheet as a table with each recognised name highlighted in its cell; <em>Entities</em> lists them in sortable tables with the rows they are in and their other IDs, to filter and export. Click a highlight or a name for a summary of what it is. The files stay in your browser: only the cells' text is sent to the EXTRACT tagger (JensenLab). Up to 20 MB per file.</p>
+        <p className="muted small">Choose one or more Excel (.xlsx, .xls), CSV or TSV files (up to {MAX_FILES}), or <em>Load example spreadsheets</em>; each opens in its own tab, annotated with the organism and types above (you can change them per file). The <em>Viewer</em> shows every sheet as a table with each recognised name highlighted in its cell; <em>Entities</em> lists them in sortable tables with the rows they are in and their other IDs, to filter and export. Click a highlight or a name for a summary of what it is. The files stay in your browser: only the cells' text is sent to the EXTRACT tagger (JensenLab). Up to {TEXT_FILE_MAX_BYTES / 1024 / 1024} MB per file; annotating one file may take at most {ANNOTATE_LIMIT_MS / 60000} minutes (then it stops and keeps what was found).</p>
       </>)}
       {note && <Note kind="info">{note}</Note>}
       {example.loading && <BusyBar label="Loading the example spreadsheets" expect={3} />}

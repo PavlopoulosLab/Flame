@@ -39,7 +39,7 @@ test_that("L73: /utilities/ppi and /ppi/arena3d reject a STRING score STRING doe
   e <- .w2_env()
   w <- .w2_list(e)
   queued <- NULL
-  e$fetch_async <- function(res, expr, args = list()) { queued <<- args; "queued" }
+  e$fetch_async <- function(res, expr, args = list(), ...) { queued <<- args; "queued" }
   for (m in c("out <- ppi_network", "arena3d_open")) {
     h <- .w2_route(e, "utilities.R", m)
     for (bad in list(500, 999, "high", 0)) {

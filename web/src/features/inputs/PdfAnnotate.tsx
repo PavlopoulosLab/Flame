@@ -7,6 +7,7 @@ import { BusyBar, ErrorNote, Note, Segmented } from '../../components/ui'
 import { isHttpUrl } from '../../lib/format'
 import { annotatePdf, findMentions, locate, mergeBoxes, textChunks, textLayerString, type PdfMark, type RGB } from '../../lib/pdfText'
 import { DEFAULT_OPTIONS, EntitySummary, EntityTables, KIND, KINDS, OptionsRow, POPUP_SUMMARIES, ShowKinds, sameOptions, type Entity, type Kind, type Options } from './entityUi'
+import { ANNOTATE_LIMIT_MS, annotateParts, partsNote } from './annotateRun'
 import { PDF_EXAMPLES, fetchExamplePdf } from './pdfExamples'
 import { countMentions, entityRows, pageRanges } from './pdfEntities'
 
@@ -44,6 +45,10 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
   const [popup, setPopup] = useState<{ page: number; x: number; y: number; key: string } | null>(null)
   const [width, setWidth] = useState(860)
   const wrap = useRef<HTMLDivElement>(null)
+  // The running annotation: Stop (or closing the tab) cancels its requests, and only those.
+  const stopRef = useRef<AbortController | null>(null)
+  const [partial, setPartial] = useState<string | null>(null)
+  useEffect(() => () => stopRef.current?.abort(), [])
   const setOptions = (o: Options) => { setOptionsState(o); onOptions(o) }
 
   useEffect(() => {
@@ -80,18 +85,21 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
   const annotate = async () => {
     if (!pageTexts || !options.kinds.size) return   // nothing to look for: the options ask for a type
     const run = options
-    setBusy('Recognising entities with the EXTRACT tagger'); setErr(null); setHits({}); setPopup(null)
+    const stop = new AbortController()
+    stopRef.current?.abort(); stopRef.current = stop
+    setBusy('Recognising entities with the EXTRACT tagger'); setErr(null); setHits({}); setPopup(null); setPartial(null)
     try {
-      // A long PDF goes to the tagger in parts (it takes at most 500,000 characters at a time); same entities are merged.
-      const parts = textChunks(pageTexts), seen = new Set<string>(), found: Entity[] = []
-      for (const [i, text] of parts.entries()) {
-        if (parts.length > 1) setBusy(`Recognising entities with the EXTRACT tagger (part ${i + 1} of ${parts.length})`)
-        const r = await api<{ entities: Entity[] }>('/inputs/textmining/annotate', { body: { text, organismTaxId: run.organism, kinds: [...run.kinds] } })
-        for (const e of r.entities) { const k = `${e.kind}\u0001${e.name}\u0001${e.id}`; if (!seen.has(k)) { seen.add(k); found.push(e) } }
-      }
-      setEntities(found); setUsed(run)
-      setShown(new Set(run.kinds))
-    } catch (e) { setErr(e) } finally { setBusy(null) }
+      // A long PDF goes to the tagger in parts (it takes at most 500,000 characters at a time), all within
+      // the 2-minute limit; same entities are merged, and a failed part does not lose the others.
+      const parts = textChunks(pageTexts)
+      const r = await annotateParts(parts,
+        (text, signal) => api<{ entities: Entity[] }>('/inputs/textmining/annotate', { body: { text, organismTaxId: run.organism, kinds: [...run.kinds] }, signal }).then((x) => x.entities),
+        (e) => `${e.kind}\u0001${e.name}\u0001${e.id}`,
+        { signal: stop.signal, onPart: (i, n) => { if (n > 1) setBusy(`Recognising entities with the EXTRACT tagger (part ${i + 1} of ${n})`) } })
+      if (!r.done && !r.stopped) throw r.error ?? new Error('The EXTRACT tagger did not answer. Please try again later.')
+      setEntities(r.found); setUsed(run)
+      setShown(new Set(run.kinds)); setPartial(partsNote(r, parts.length, 'PDF'))
+    } catch (e) { setErr(e) } finally { if (stopRef.current === stop) { stopRef.current = null; setBusy(null) } }
   }
   useEffect(() => { if (pageTexts && chars >= 20) annotate() // annotate as soon as a PDF with text is open
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -149,10 +157,17 @@ function PdfDocument({ source, initial, active, onCreated, onStatus, onOptions }
         <button className={`btn btn-sm ${changed && entities ? 'btn-secondary' : 'btn-ghost'}`} disabled={!options.kinds.size || !pageTexts || !!busy} onClick={annotate}
           title={changed ? 'Annotate this PDF with the organism and types chosen now' : 'Annotate this PDF again'}>Annotate again</button>
       )} />
-      {busy && <BusyBar label={busy} expect={busy.startsWith('Recognising') ? Math.min(60, 6 + chars / 8000) : 6} />}
+      {busy && (
+        <div className="row annotate-busy">
+          <BusyBar label={busy} expect={busy.startsWith('Recognising') ? Math.min(ANNOTATE_LIMIT_MS / 1000, 6 + chars / 8000) : 6} />
+          {busy.startsWith('Recognising') && <button className="btn btn-ghost btn-sm" onClick={() => stopRef.current?.abort()}
+            title="Stop annotating this PDF (the entities found so far are kept)">Stop</button>}
+        </div>
+      )}
       <ErrorNote error={err} />
       {pdf && chars < 20 && <Note kind="warning">This PDF has no text layer (probably a scan), so there is no text to annotate.</Note>}
-      {entities?.length === 0 && !busy && !err && <Note kind="warning">The EXTRACT tagger found no entities. If the text should have some, the tagger may not have answered. Press Annotate again to retry.</Note>}
+      {partial && <Note kind="warning">{partial}</Note>}
+      {entities?.length === 0 && !busy && !err && !partial && <Note kind="warning">The EXTRACT tagger found no entities. If the text should have some, the tagger may not have answered. Press Annotate again to retry.</Note>}
       {entities && changed && <Note kind="info">The organism or entity types have changed since this PDF was annotated: press <em>Annotate again</em> to use them.</Note>}
       {pdf && (
         <div className="row wrap pdfdoc-bar">

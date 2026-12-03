@@ -129,7 +129,7 @@ test_that("M70: 'all' sends every term to Arena3D and NORMA", {
   e$require_workspace <- function(req) "w"
   e$run_output <- function(ws, id) list(results = r)
   e$get_run_row <- function(ws, id) list(taxid = 9606L, tool = "g:Profiler", list_name = "L")
-  e$fetch_async <- function(res, expr, args = list()) "queued"
+  e$fetch_async <- function(res, expr, args = list(), ...) "queued"
   got <- list()
   e$arena3d_payload_for_view <- function(results, view, filters, top, ...) { got$arena <<- top; list() }
   e$norma_payload_for_view <- function(results, view, filters, top, ...) { got$norma <<- top; list() }

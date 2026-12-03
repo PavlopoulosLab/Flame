@@ -46,7 +46,7 @@ test_that("M21: pathway activity rejects KEGG with a 400 and a short message", {
     expect_match(r$body$error, "KEGG gene sets are not available for pathway activity")
   }
   # PROGENy ignores the gene sets, so a stale KEGG choice does not block it.
-  e$fetch_async <- function(res, expr, args = list()) "queued"
+  e$fetch_async <- function(res, expr, args = list(), ...) "queued"
   r <- .w2_call(h, list(text = .w2_expr_text(), method = "progeny", sources = "KEGG"))
   expect_equal(r$status, 200L)
 })
@@ -54,7 +54,7 @@ test_that("M21: pathway activity rejects KEGG with a 400 and a short message", {
 test_that("M48: /expression/activity scores the matrix on the workers, not on the API thread", {
   e <- .w2_api_env()
   job <- NULL
-  e$fetch_async <- function(res, expr, args = list()) { job <<- list(expr = expr, args = args); "queued" }
+  e$fetch_async <- function(res, expr, args = list(), ...) { job <<- list(expr = expr, args = args); "queued" }
   e$pathway_activity <- function(...) stop("called on the API thread")
   h <- .w2_route(e, "inputs.R", "pathway_activity")
   r <- .w2_call(h, list(text = .w2_expr_text(), method = "zscore", sources = list("REAC", "WP"), organismTaxId = 10090))
@@ -124,7 +124,7 @@ test_that("M24: non-strict extract_entities still returns NULL on an outage; oth
 test_that("M24: /textmining/extract asks the tagger in strict mode and shows its outage message", {
   e <- .w2_api_env()
   job <- NULL
-  e$fetch_async <- function(res, expr, args = list()) { job <<- list(expr = expr, args = args); "queued" }
+  e$fetch_async <- function(res, expr, args = list(), ...) { job <<- list(expr = expr, args = args); "queued" }
   h <- .w2_route(e, "inputs.R", "extract_entities")
   r <- .w2_call(h, list(text = "TP53 binds MDM2 in many tumour cells.", organismTaxId = 9606))
   expect_identical(r$body, "queued")

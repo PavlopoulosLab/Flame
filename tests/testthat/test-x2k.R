@@ -136,7 +136,7 @@ test_that("/analyses/<id>/norma and /arena3d export only a finished X2K result",
     kea3 = list(type = "kinase", status = "complete", label = "Kinases", result = list(method = "kea3")),
     busy = list(type = "kinase", status = "running", label = "Kinases (X2K)", result = NULL))
   e$task_state <- function(ws, id, withResult = TRUE) tasks[[id]]
-  sent <- NULL; e$fetch_async <- function(res, expr, args = list()) { sent <<- list(expr = expr, args = args); "queued" }
+  sent <- NULL; e$fetch_async <- function(res, expr, args = list(), ...) { sent <<- list(expr = expr, args = args); "queued" }
   env <- new.env(parent = e); h <- list()
   for (x in parse(file.path(root, "api", "routes", "analyses.R"))) {
     v <- eval(x, env); src <- if (is.function(v)) paste(deparse(body(v)), collapse = "") else ""

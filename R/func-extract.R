@@ -42,7 +42,7 @@ extract_entities <- function(text, species, types = NULL, strict = FALSE) {
     params <- sprintf("document=%s&entity_types=%s&auto_detect=0&format=tsv",
                       encoded$text, encoded$entityTypes)
 
-    request <- httr::POST(url, body = params, httr::timeout(120))   # never wait forever on the tagger
+    request <- httr::POST(url, body = params, httr::timeout(110))   # never wait forever on the tagger (inside the 2-minute request limit)
     # The tagger answers text with no entities with an empty body.
     if (request$status_code == 200 && !nzchar(trimws(rawToChar(httr::content(request, "raw"))))) return(NULL)
 
@@ -89,7 +89,7 @@ extract_annotated_html <- function(text, species) {
     params <- sprintf("document=%s&entity_types=%s&auto_detect=0",
                       encoded$text, encoded$entityTypes)
 
-    request <- httr::POST(url, body = params, httr::timeout(120))   # never wait forever on the tagger
+    request <- httr::POST(url, body = params, httr::timeout(110))   # never wait forever on the tagger (inside the 2-minute request limit)
 
     if (isPOSTResponseValid(request)) {
       return(rawToChar(httr::content(request, "raw")))

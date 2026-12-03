@@ -237,6 +237,10 @@ active_task_count <- function(ws) sum(vapply(ls(.flame_tasks), function(k) ident
 FETCH_WORKERS <- max(1L, as.integer(Sys.getenv("FLAME_FETCH_WORKERS", "2")))
 FETCH_MAX_PENDING <- FETCH_WORKERS * 4L
 FETCH_TIMEOUT_MS <- 10 * 60 * 1000
+#' "From text" (EXTRACT tagger) requests: at most 2 minutes each, then that request alone is stopped.
+TEXTMINING_TIMEOUT_MS <- 2 * 60 * 1000
+TEXTMINING_TIMEOUT_MESSAGE <- "The EXTRACT tagger took longer than 2 minutes, so this request was stopped (the rest of Flame keeps working). Try a smaller file or fewer entity types, or try again later."
+
 .fetch_state <- new.env()
 .fetch_state$pending <- 0L
 .fetch_state$revigo <- list()        # REVIGO key -> promise, so identical requests share one job
@@ -264,7 +268,10 @@ public_error_message <- function(e) {
 #' Evaluate `expr` (a language object) with `args` on the external-service pool and answer
 #' with its value; errors become 4xx/5xx JSON as with api_handle. Without the pool (tests,
 #' FLAME_NO_WORKERS=1) it runs here.
-fetch_async <- function(res, expr, args = list()) {
+#' `timeout_ms`: how long this request may take; past it, only this job is stopped (mirai cancels the
+#' task and frees its worker; the rest of Flame keeps running) and the answer is 504 with `timeout_message`.
+fetch_async <- function(res, expr, args = list(), timeout_ms = FETCH_TIMEOUT_MS,
+                        timeout_message = "The external service took too long to answer. Please try again later.") {
   wrapped <- bquote(tryCatch(list(ok = TRUE, value = .(expr)),
     flame_api_error = function(e) list(ok = FALSE, status = e$status, error = conditionMessage(e)),
     error = function(e) list(ok = FALSE, status = 422L, error = .(public_error_message)(e))))   # the function itself travels with the job
@@ -279,10 +286,10 @@ fetch_async <- function(res, expr, args = list()) {
     return(list(error = "The server is busy with other requests to external services. Please try again in a minute."))
   }
   .fetch_state$pending <- .fetch_state$pending + 1L
-  m <- mirai::mirai(.expr = wrapped, .args = args, .timeout = FETCH_TIMEOUT_MS, .compute = "fetch")
+  m <- mirai::mirai(.expr = wrapped, .args = args, .timeout = timeout_ms, .compute = "fetch")
   p <- promises::then(promises::as.promise(m), onFulfilled = answer, onRejected = function(e) {
     res$status <- 504L
-    list(error = "The external service took too long to answer. Please try again later.")
+    list(error = timeout_message)
   })
   promises::finally(p, function() .fetch_state$pending <- .fetch_state$pending - 1L)
 }
