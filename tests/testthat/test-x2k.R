@@ -89,11 +89,11 @@ test_that("X2K network to Arena3D: one layer per kind, Flame's colours, node det
   layers <- vapply(b$nodes, `[[`, "", "layer")
   expect_setequal(unique(layers), c("Transcription factors", "Connecting proteins", "Kinases", "Your genes"))
   cdk4 <- Filter(function(n) n$name == "CDK4", b$nodes)[[1]]
-  expect_equal(cdk4$layer, "Kinases"); expect_equal(cdk4$color, "#e11d48")
+  expect_equal(cdk4$layer, "Kinases"); expect_equal(cdk4$color, "#3E8CD6")
   expect_match(cdk4$description, "^Kinase · rank 1 · P = 1.41e-08")
   expect_match(cdk4$url, "genecards.org.*CDK4$")
   nfic <- Filter(function(n) n$name == "NFIC", b$nodes)[[1]]
-  expect_equal(nfic$color, "#2563eb"); expect_match(nfic$description, "NFIC_ENCODE.*5 target genes in your list")
+  expect_equal(nfic$color, "#FF546D"); expect_match(nfic$description, "NFIC_ENCODE.*5 target genes in your list")
   ch <- vapply(b$edges, `[[`, "", "channel")
   expect_true(all(c("protein interaction (Genes2Networks)", "regulates (ChEA)") %in% ch))
   reg <- Filter(function(e) e$channel == "regulates (ChEA)", b$edges)
@@ -106,7 +106,7 @@ test_that("X2K network to Arena3D: one layer per kind, Flame's colours, node det
 test_that("X2K network to NORMA: coloured groups by kind, groupings by substrates and targets, node details", {
   n <- norma_payload_for_x2k(.x2k_stored(), name = "Kinases (X2K) of glucocorticoid genes")
   expect_equal(vapply(n$groups, `[[`, "", "name"), c("Transcription factors", "Connecting proteins", "Kinases", "Your genes"))
-  expect_equal(vapply(n$groups, `[[`, "", "color"), c("#2563eb", "#a1a1aa", "#e11d48", "#f97316"))
+  expect_equal(vapply(n$groups, `[[`, "", "color"), c("#FF546D", "#d3d3d3", "#3E8CD6", "#f97316"))
   expect_equal(vapply(n$annotations, `[[`, "", "name"), c("Kinase substrates", "Transcription factor targets"))
   s1 <- n$annotations[[1]]$groups[[1]]
   expect_equal(s1$name, "Substrates of CDK4"); expect_true(all(c("CDK4", "RB1") %in% unlist(s1$members)))

@@ -267,7 +267,7 @@ export interface NetworkHandle {
 
 // vis-network internals used to redraw a network as SVG.
 interface VisNode { id: string; x: number; y: number; selected?: boolean; labelModule?: { size?: { left: number; top: number; width: number; height: number } }; options: { shape: string; size: number; label?: string; hidden?: boolean; borderWidth?: number;
-  color: { background: string; border: string; highlight?: { border?: string } }; font: { color: string; size: number; face?: string; strokeWidth?: number; strokeColor?: string } } }
+  color: { background: string; border: string; highlight?: { border?: string } }; font: { color: string; size: number; face?: string; strokeWidth?: number; strokeColor?: string; vadjust?: number } } }
 interface VisEdge { id: string; from: VisNode; to: VisNode; selected?: boolean; hover?: boolean; options: { width: number; hidden?: boolean; dashes?: boolean | number[]; color: { color?: string; highlight?: string; opacity?: number; inherit?: string | boolean } };
   // Cubic Bézier edges return their two control points.
   edgeType?: { via?: { x: number; y: number }; _getViaCoordinates?: () => { x?: number; y?: number } | { x: number; y: number }[] } }
@@ -275,12 +275,23 @@ interface VisEdge { id: string; from: VisNode; to: VisNode; selected?: boolean; 
 const LABEL_INSIDE = new Set(['box', 'circle', 'ellipse', 'database', 'text'])
 /** Height (px) of the title band drawn above a network in its exported image. */
 const TITLE_BAND = 40
-/** Size of a network's exported image at 1×: the network plus the title band when it has a title. */
-export const networkExportSize = (el: HTMLElement | null, title?: string) => ({ w: el?.clientWidth ?? 0, h: (el?.clientHeight ?? 0) + (title ? TITLE_BAND : 0) })
+/** Height (px) of the legend band drawn above a network (under its title) in its exported image. */
+const LEGEND_BAND = 28
+/** One key of a network's legend: a kind of node (dot) or of link (line). */
+export interface NetworkLegendItem { label: string; color: string; kind: 'node' | 'link' }
+/** Height of the bands above a network in its exported image: title and legend. */
+const headerBand = (title?: string, legend?: NetworkLegendItem[]) => (title ? TITLE_BAND : 0) + (legend?.length ? LEGEND_BAND : 0)
+/** Size of a network's exported image at 1×: the network plus the title and legend bands when it has them. */
+export const networkExportSize = (el: HTMLElement | null, title?: string, legend?: NetworkLegendItem[]) => ({ w: el?.clientWidth ?? 0, h: (el?.clientHeight ?? 0) + headerBand(title, legend) })
+/** Where each legend key goes (x of its mark, in px at 1×): keys in one row, spaced by an estimate of their text width. */
+const legendSlots = (legend: NetworkLegendItem[], fontSize = 13) => {
+  let x = 12
+  return legend.map((it) => { const at = x; x += 22 + it.label.length * fontSize * 0.58 + 18; return at })
+}
 
 /** Rebuild a vis-network as SVG markup from its node and edge positions; `bundle` gives an edge's bundled path. */
 export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: number, h: number, title?: string,
-  bundle?: (e: VisEdge) => { d: string; opacity: number } | null) {
+  bundle?: (e: VisEdge) => { d: string; opacity: number } | null, legend?: NetworkLegendItem[]) {
   const body = (net as unknown as { body: { nodes: Record<string, VisNode>; edges: Record<string, VisEdge>; nodeIndices: string[]; edgeIndices: string[] } }).body
   const nodes = body.nodeIndices.map((id) => body.nodes[id]).filter((n) => n && !n.options.hidden)
   const edges = body.edgeIndices.map((id) => body.edges[id]).filter((e) => e && !e.options.hidden && e.from && e.to)
@@ -304,11 +315,22 @@ export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: n
   const textColor = (c: string) => (o.light ? LIGHT.heading : c)
   // Title: extra room above the network, in canvas units (k = canvas units per output pixel).
   const k = Math.max(vb.w / w, vb.h / h)
-  if (title) { vb = { ...vb, y: vb.y - TITLE_BAND * k, h: vb.h + TITLE_BAND * k } }
+  const band = headerBand(title, legend)
+  if (band) { vb = { ...vb, y: vb.y - band * k, h: vb.h + band * k } }
   const out: string[] = []
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${title ? h + TITLE_BAND : h}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" preserveAspectRatio="xMidYMid meet" font-family="Inter, system-ui, sans-serif">`)
+  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h + band}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" preserveAspectRatio="xMidYMid meet" font-family="Inter, system-ui, sans-serif">`)
   if (o.background) out.push(`<rect x="${vb.x - vb.w}" y="${vb.y - vb.h}" width="${vb.w * 3}" height="${vb.h * 3}" fill="${e2(o.background)}"/>`)
   if (title) out.push(`<text x="${vb.x + 12 * k}" y="${vb.y + 26 * k}" font-size="${16 * k}" font-weight="700" fill="${e2(textColor(themeColors().fg))}">${e2(title)}</text>`)
+  if (legend?.length) {
+    const cy = vb.y + ((title ? TITLE_BAND : 0) + LEGEND_BAND / 2) * k
+    legendSlots(legend).forEach((x0, i) => {
+      const it = legend[i], x = vb.x + x0 * k
+      out.push(it.kind === 'node'
+        ? `<circle cx="${x + 7 * k}" cy="${cy}" r="${7 * k}" fill="${e2(it.color)}"/>`
+        : `<line x1="${x}" y1="${cy}" x2="${x + 14 * k}" y2="${cy}" stroke="${e2(it.color)}" stroke-width="${3 * k}"/>`)
+      out.push(`<text x="${x + 22 * k}" y="${cy}" font-size="${13 * k}" dominant-baseline="central" fill="${e2(textColor(themeColors().fg))}">${e2(it.label)}</text>`)
+    })
+  }
   out.push('<g fill="none" stroke-linecap="round">')
   edges.forEach((e) => {
     const c = e.options.color
@@ -354,7 +376,8 @@ export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: n
     }
     if (n.options.label) {
       const f = n.options.font
-      const inside = LABEL_INSIDE.has(shape)
+      // Names lifted into the node (style "inside") are drawn at its centre, like the shapes that hold their name.
+      const inside = LABEL_INSIDE.has(shape) || (f.vadjust ?? 0) < 0
       const ls = n.labelModule?.size
       const y = inside ? n.y : ls && ls.height ? ls.top + f.size * 0.6 : bb.bottom + f.size * 0.9
       const outline = f.strokeWidth ? ` stroke="${e2(o.light ? '#ffffff' : f.strokeColor ?? '#ffffff')}" stroke-width="${f.strokeWidth}" paint-order="stroke"` : ''
@@ -405,6 +428,13 @@ function graphData(nodes: GraphNode[], edges: GraphEdge[], style: NetworkStyle, 
   const degree = new Map<string, number>()
   edges.forEach((e) => { degree.set(e.from, (degree.get(e.from) ?? 0) + 1); degree.set(e.to, (degree.get(e.to) ?? 0) + 1) })
   const useCoords = style.engine === 'precomputed' || (style.engine !== 'hierarchical')
+  // Names inside the nodes: vis-network draws a node's name under it (top of the text at radius + half a line + 4 px
+  // below the centre, "hanging" baseline), so lift it by that plus half the height of the letters.
+  // Sized by links, the radius follows vis-network's linear scaling between the style's min and max.
+  const degs = nodes.map((nd) => degree.get(nd.id) ?? 0), dMin = Math.min(...degs), dMax = Math.max(...degs)
+  const radius = (nd: GraphNode) => style.sizeBy === 'degree'
+    ? style.nodeSize * 0.6 + (dMax > dMin ? ((degree.get(nd.id) ?? 0) - dMin) / (dMax - dMin) : 0.5) * style.nodeSize * 2
+    : nd.size ?? style.nodeSize
   // vis-network renders string titles as text (no HTML), which keeps external names inert.
   const n = nodes.map((nd) => {
     const p = positions?.[nd.id]
@@ -415,6 +445,7 @@ function graphData(nodes: GraphNode[], edges: GraphEdge[], style: NetworkStyle, 
     if (style.sizeBy === 'degree') out.value = degree.get(nd.id) ?? 0
     else if (nd.size) out.size = nd.size
     if (style.engine === 'hierarchical' && nd.level !== undefined) out.level = nd.level
+    if (style.labelPlace === 'inside' && style.labels && !LABEL_INSIDE.has(out.shape as string)) out.font = { vadjust: -(radius(nd) + 4 + style.labelSize * 0.85) }
     if (p) { out.x = p.x; out.y = p.y } else if (useCoords && nd.x !== undefined && nd.y !== undefined && style.engine !== 'hierarchical') { out.x = nd.x; out.y = nd.y }
     return out
   })
@@ -448,6 +479,7 @@ export function NetworkGraph({
   style = DEFAULT_STYLE,
   exportName = 'flame_network',
   title,
+  legend,
 }: {
   nodes: GraphNode[]
   edges: GraphEdge[]
@@ -460,10 +492,14 @@ export function NetworkGraph({
   exportName?: string
   /** Title shown above the network and drawn into its exported image. */
   title?: string
+  /** Legend shown above the network and drawn into its exported image. */
+  legend?: NetworkLegendItem[]
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const titleRef = useRef(title)
   titleRef.current = title
+  const legendRef = useRef(legend)
+  legendRef.current = legend
   const netRef = useRef<Network | null>(null)
   const selectRef = useRef(onSelect)
   selectRef.current = onSelect
@@ -581,9 +617,9 @@ export function NetworkGraph({
     }
     return {
       name: name ?? nameRef.current,
-      size: () => networkExportSize(ref.current, titleRef.current),
+      size: () => networkExportSize(ref.current, titleRef.current, legendRef.current),
       features: { area: true, selection: !!selectRef.current },
-      svg: (o) => withExportState(o, (net, el) => networkSvg(net, el, o, el.clientWidth, el.clientHeight, titleRef.current, svgBundle())),
+      svg: (o) => withExportState(o, (net, el) => networkSvg(net, el, o, el.clientWidth, el.clientHeight, titleRef.current, svgBundle(), legendRef.current)),
       raster: (o) => withExportState(o, (net, el) => {
         const W = el.clientWidth, H = el.clientHeight, k = o.scale
         const view = { position: net.getViewPosition(), scale: net.getScale() }
@@ -594,7 +630,7 @@ export function NetworkGraph({
         else net.moveTo({ position: view.position, scale: view.scale * k, animation: false })
         net.redraw()
         const out = document.createElement('canvas')
-        const tH = titleRef.current ? TITLE_BAND * k : 0
+        const tH = headerBand(titleRef.current, legendRef.current) * k
         out.width = W * k; out.height = H * k + tH
         const ctx = out.getContext('2d')!
         if (o.background) { ctx.fillStyle = o.background; ctx.fillRect(0, 0, out.width, out.height) }
@@ -605,6 +641,20 @@ export function NetworkGraph({
           ctx.font = `700 ${16 * k}px Inter, system-ui, sans-serif`
           ctx.textBaseline = 'alphabetic'
           ctx.fillText(titleRef.current, 12 * k, 26 * k)
+        }
+        const lg = legendRef.current
+        if (lg?.length) {
+          const cy = ((titleRef.current ? TITLE_BAND : 0) + LEGEND_BAND / 2) * k
+          ctx.font = `${13 * k}px Inter, system-ui, sans-serif`
+          ctx.textBaseline = 'middle'
+          legendSlots(lg).forEach((x0, i) => {
+            const it = lg[i], x = x0 * k
+            ctx.globalAlpha = 1
+            if (it.kind === 'node') { ctx.beginPath(); ctx.arc(x + 7 * k, cy, 7 * k, 0, 2 * Math.PI); ctx.fillStyle = it.color; ctx.fill() }
+            else { ctx.beginPath(); ctx.moveTo(x, cy); ctx.lineTo(x + 14 * k, cy); ctx.strokeStyle = it.color; ctx.lineWidth = 3 * k; ctx.stroke() }
+            ctx.fillStyle = o.light ? LIGHT.heading : themeColors().fg
+            ctx.fillText(it.label, x + 22 * k, cy)
+          })
         }
         el.style.width = prev.w; el.style.height = prev.h
         net.setSize(prev.w || '100%', prev.h || `${H}px`)
@@ -745,6 +795,15 @@ export function NetworkGraph({
         {onSelect && <BrushModes mode={brushMode} onChange={setBrushMode} />}
         <ExportImageButton source={() => sourceRef.current()} />
       </div>
+      {!!legend?.length && (
+        <div className="network-legend small" aria-label="Legend">
+          {legend.map((it) => (
+            <span key={`${it.kind}:${it.label}`} className="network-legend-item">
+              <i className={it.kind === 'node' ? 'network-legend-dot' : 'network-legend-line'} style={{ background: it.color }} />{it.label}
+            </span>
+          ))}
+        </div>
+      )}
       {style.bundling > 0 && edges.length > MAX_BUNDLE_EDGES && (
         <p className="muted small">Edge bundling is used for networks of up to {MAX_BUNDLE_EDGES.toLocaleString('en-US')} edges; this one has {edges.length.toLocaleString('en-US')}, so its edges are drawn unbundled.</p>
       )}

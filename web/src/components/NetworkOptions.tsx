@@ -28,6 +28,16 @@ export function LayoutSelect({ style, onChange, staticLayouts, staticLayout, onS
   )
 }
 
+/** Where the node names go: under the nodes, or inside them (as on the X2K page). */
+export function NamePlaceSelect({ style, onChange }: { style: NetworkStyle; onChange: (s: NetworkStyle) => void }) {
+  return (
+    <select className="input input-sm" value={style.labelPlace} aria-label="Node names" title="Where the node names go (shapes such as box or ellipse always hold their name)"
+      onChange={(e) => onChange({ ...style, labelPlace: e.target.value as NetworkStyle['labelPlace'] })}>
+      <option value="below">Underneath</option><option value="inside">Inside</option>
+    </select>
+  )
+}
+
 /**
  * "Network style" panel: vis-network layout parameters, node and edge visuals,
  * interaction, and clustering. Changes apply immediately.
@@ -85,7 +95,8 @@ export function NetworkOptions({ style, onChange, onReset, handle, layoutSelect 
           <label className="check"><input type="checkbox" checked={style.labels} onChange={(e) => set('labels', e.target.checked)} /> Labels</label>
           {style.labels && (
             <>
-              <label>Label size <input type="range" min={8} max={32} step={1} value={style.labelSize} onChange={(e) => set('labelSize', Number(e.target.value))} /></label>
+              <label>Names <NamePlaceSelect style={style} onChange={onChange} /></label>
+              <label>Label size <input type="range" min={6} max={32} step={1} value={style.labelSize} onChange={(e) => set('labelSize', Number(e.target.value))} /></label>
               <label className="check"><input type="checkbox" checked={style.labelOutline} onChange={(e) => set('labelOutline', e.target.checked)} /> Label outline</label>
             </>
           )}

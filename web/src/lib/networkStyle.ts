@@ -19,6 +19,8 @@ export interface NetworkStyle {
   nodeSize: number              // base radius
   sizeBy: 'fixed' | 'degree'
   labels: boolean
+  /** Names under the nodes, or inside them (as on the X2K page); shapes that hold their name (box, ellipse…) always have it inside. */
+  labelPlace: 'below' | 'inside'
   labelSize: number
   labelOutline: boolean
   curve: EdgeCurve
@@ -57,7 +59,7 @@ export const CURVES: { value: EdgeCurve; label: string }[] = [
 
 export const DEFAULT_STYLE: NetworkStyle = {
   engine: 'precomputed', spacing: 1, freeze: true, direction: 'UD', sortMethod: 'hubsize',
-  shape: 'auto', nodeSize: 14, sizeBy: 'fixed', labels: true, labelSize: 14, labelOutline: true,
+  shape: 'auto', nodeSize: 14, sizeBy: 'fixed', labels: true, labelPlace: 'below', labelSize: 14, labelOutline: true,
   curve: 'straight', edgeWidth: 'auto', edgeOpacity: 0.8, dashes: false, bundling: 0, shadows: false,
   navigation: true, dragNodes: true, hideEdgesOnDrag: false,
 }
