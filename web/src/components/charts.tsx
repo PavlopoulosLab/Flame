@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { DataSet } from 'vis-data/peer'
 import { Network } from 'vis-network/peer'
 import 'vis-network/styles/vis-network.css'
-import { DEFAULT_STYLE, visOptions, type NetworkStyle } from '../lib/networkStyle'
+import { DEFAULT_STYLE, bundlingOn, visOptions, type NetworkStyle } from '../lib/networkStyle'
+import { MAX_BUNDLE_EDGES, blendPath, bundleEdges, pathData, tracePath, type BundlePath } from '../lib/edgeBundling'
 import { BrushModes, pointInPolygon, useBrush, type BrushMode } from '../lib/brush'
 import { categorical, usePaletteMode, type PaletteMode } from '../lib/palette'
 import { ExportImageButton } from './ExportImage'
@@ -267,7 +268,7 @@ export interface NetworkHandle {
 // vis-network internals used to redraw a network as SVG.
 interface VisNode { id: string; x: number; y: number; selected?: boolean; labelModule?: { size?: { left: number; top: number; width: number; height: number } }; options: { shape: string; size: number; label?: string; hidden?: boolean; borderWidth?: number;
   color: { background: string; border: string; highlight?: { border?: string } }; font: { color: string; size: number; face?: string; strokeWidth?: number; strokeColor?: string } } }
-interface VisEdge { id: string; from: VisNode; to: VisNode; selected?: boolean; options: { width: number; hidden?: boolean; dashes?: boolean | number[]; color: { color?: string; highlight?: string; opacity?: number; inherit?: string | boolean } };
+interface VisEdge { id: string; from: VisNode; to: VisNode; selected?: boolean; hover?: boolean; options: { width: number; hidden?: boolean; dashes?: boolean | number[]; color: { color?: string; highlight?: string; opacity?: number; inherit?: string | boolean } };
   // Cubic Bézier edges return their two control points.
   edgeType?: { via?: { x: number; y: number }; _getViaCoordinates?: () => { x?: number; y?: number } | { x: number; y: number }[] } }
 
@@ -277,8 +278,9 @@ const TITLE_BAND = 40
 /** Size of a network's exported image at 1×: the network plus the title band when it has a title. */
 export const networkExportSize = (el: HTMLElement | null, title?: string) => ({ w: el?.clientWidth ?? 0, h: (el?.clientHeight ?? 0) + (title ? TITLE_BAND : 0) })
 
-/** Rebuild a vis-network as SVG markup from its node and edge positions. */
-export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: number, h: number, title?: string) {
+/** Rebuild a vis-network as SVG markup from its node and edge positions; `bundle` gives an edge's bundled path. */
+export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: number, h: number, title?: string,
+  bundle?: (e: VisEdge) => { d: string; opacity: number } | null) {
   const body = (net as unknown as { body: { nodes: Record<string, VisNode>; edges: Record<string, VisEdge>; nodeIndices: string[]; edgeIndices: string[] } }).body
   const nodes = body.nodeIndices.map((id) => body.nodes[id]).filter((n) => n && !n.options.hidden)
   const edges = body.edgeIndices.map((id) => body.edges[id]).filter((e) => e && !e.options.hidden && e.from && e.to)
@@ -311,13 +313,15 @@ export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: n
   edges.forEach((e) => {
     const c = e.options.color
     const color = e.selected && c.highlight ? c.highlight : (c.inherit && !c.color ? e.from.options.color.border : c.color) ?? '#9ca3af'
+    const dash = e.options.dashes, da = dash ? ` stroke-dasharray="${Array.isArray(dash) ? dash.join(' ') : '5 5'}"` : ''
+    const b = bundle?.(e)
+    if (b) { out.push(`<path d="${b.d}" stroke="${e2(color)}" stroke-width="${e.options.width ?? 1}" stroke-opacity="${b.opacity}"${da}/>`); return }
     let via: { x?: number; y?: number } | { x: number; y: number }[] | undefined
     try { via = e.edgeType?.via ?? e.edgeType?._getViaCoordinates?.() } catch { via = undefined }
     const d = Array.isArray(via) && via.length === 2 ? `M${e.from.x},${e.from.y} C${via[0].x},${via[0].y} ${via[1].x},${via[1].y} ${e.to.x},${e.to.y}`
       : via && !Array.isArray(via) && via.x !== undefined && via.y !== undefined
         ? `M${e.from.x},${e.from.y} Q${via.x},${via.y} ${e.to.x},${e.to.y}` : `M${e.from.x},${e.from.y} L${e.to.x},${e.to.y}`
     // Dashed edges: vis draws `true` as 5 on, 5 off (canvas units, as here).
-    const dash = e.options.dashes, da = dash ? ` stroke-dasharray="${Array.isArray(dash) ? dash.join(' ') : '5 5'}"` : ''
     out.push(`<path d="${d}" stroke="${e2(color)}" stroke-width="${e.options.width ?? 1}" stroke-opacity="${c.opacity ?? 1}"${da}/>`)
   })
   out.push('</g><g>')
@@ -393,8 +397,11 @@ const themeColors = () => {
   return { fg: css.getPropertyValue('--heading-color').trim() || '#18181b', bg: css.getPropertyValue('--surface-color').trim() || '#ffffff' }
 }
 
-/** Node/edge records for vis-network under a style; `positions` keeps the current layout. */
-function graphData(nodes: GraphNode[], edges: GraphEdge[], style: NetworkStyle, positions?: Record<string, { x: number; y: number }> | null) {
+/**
+ * Node/edge records for vis-network under a style; `positions` keeps the current layout. With
+ * `bundled`, edges are straight and invisible (Flame draws their bundles); self-loops stay as they are.
+ */
+function graphData(nodes: GraphNode[], edges: GraphEdge[], style: NetworkStyle, positions?: Record<string, { x: number; y: number }> | null, bundled = false) {
   const degree = new Map<string, number>()
   edges.forEach((e) => { degree.set(e.from, (degree.get(e.from) ?? 0) + 1); degree.set(e.to, (degree.get(e.to) ?? 0) + 1) })
   const useCoords = style.engine === 'precomputed' || (style.engine !== 'hierarchical')
@@ -418,6 +425,8 @@ function graphData(nodes: GraphNode[], edges: GraphEdge[], style: NetworkStyle, 
     else if (style.edgeWidth === 'auto' && ed.width) out.width = ed.width
     else out.width = 1
     if (ed.smooth !== undefined) out.smooth = ed.smooth
+    if (bundled && ed.from !== ed.to) { out.smooth = false; out.color = { ...(out.color as object ?? {}), opacity: 0 } }
+    else if (bundled) out.color = { ...(out.color as object ?? {}), opacity: style.edgeOpacity }
     return out
   })
   return { nodes: new DataSet(n as never[]), edges: new DataSet(e as never[]) }
@@ -462,6 +471,93 @@ export function NetworkGraph({
   const engineRef = useRef(style.engine)
   const nameRef = useRef(exportName)
   nameRef.current = exportName
+  // Edge bundling: the bundled shapes for the current layout, recomputed once the nodes stop moving.
+  const edgeCount = useRef(edges.length)
+  edgeCount.current = edges.length
+  const bundleRef = useRef<{ paths: Map<string, BundlePath>; ends: Map<string, [number, number, number, number]> } | null>(null)
+  const bundleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const isBundled = () => bundlingOn(styleRef.current, edgeCount.current, MAX_BUNDLE_EDGES)
+  /** Shown edges between two different nodes (self-loops are left to vis-network). */
+  const visEdges = (net: Network) => {
+    const body = (net as unknown as { body: { edges: Record<string, VisEdge>; edgeIndices: string[] } }).body
+    return body.edgeIndices.map((id) => body.edges[id]).filter((e) => e && !e.options.hidden && e.from && e.to && e.from !== e.to)
+  }
+  /** The edge's bundle, if it was computed with its nodes where they are now. */
+  const freshPath = (e: VisEdge): BundlePath | null => {
+    const b = bundleRef.current, id = String(e.id)
+    const p = b?.paths.get(id), end = b?.ends.get(id)
+    if (!p || !end) return null
+    return Math.abs(end[0] - e.from.x) < 0.5 && Math.abs(end[1] - e.from.y) < 0.5 && Math.abs(end[2] - e.to.x) < 0.5 && Math.abs(end[3] - e.to.y) < 0.5 ? p : null
+  }
+  // Bundling runs in a Web Worker (a 1,500-edge network takes about a second); one request at a time.
+  const workerRef = useRef<Worker | null>(null)
+  const inFlight = useRef(false)
+  const seqRef = useRef(0)
+  const computeBundles = (net: Network) => {
+    bundleTimer.current = null
+    if (!isBundled()) { bundleRef.current = null; return }
+    const es = visEdges(net)
+    const input = es.map((e) => ({ id: String(e.id), x1: e.from.x, y1: e.from.y, x2: e.to.x, y2: e.to.y }))
+    const ends = new Map(es.map((e) => [String(e.id), [e.from.x, e.from.y, e.to.x, e.to.y] as [number, number, number, number]]))
+    const done = (paths: Map<string, BundlePath> | null) => {
+      inFlight.current = false
+      if (netRef.current !== net) return
+      bundleRef.current = paths ? { paths, ends } : null
+      if (paths) net.redraw()
+    }
+    const inPage = () => done(bundleEdges(input) as Map<string, BundlePath> | null)
+    if (typeof Worker === 'undefined') { inPage(); return }
+    try {
+      workerRef.current ??= new Worker(new URL('../lib/edgeBundling.worker.ts', import.meta.url), { type: 'module' })
+    } catch { inPage(); return }
+    const seq = ++seqRef.current
+    inFlight.current = true
+    workerRef.current.onmessage = (ev: MessageEvent<{ seq: number; paths: [string, BundlePath][] | null }>) => {
+      if (ev.data.seq === seqRef.current) done(ev.data.paths ? new Map(ev.data.paths) : null)
+    }
+    workerRef.current.onerror = () => { workerRef.current?.terminate(); workerRef.current = null; inPage() }
+    workerRef.current.postMessage({ seq, edges: input })
+  }
+  /** Draw the bundled edges under the nodes; an edge whose nodes moved is drawn straight until the bundles are recomputed. */
+  const drawBundles = (net: Network, ctx: CanvasRenderingContext2D) => {
+    if (!isBundled()) return
+    const st = styleRef.current
+    let stale = false
+    const draw = (e: VisEdge, color: string, alpha: number, extra = 0) => {
+      const p = freshPath(e)
+      if (!p) stale = true
+      ctx.beginPath()
+      if (p) tracePath(ctx, blendPath(p, st.bundling)); else { ctx.moveTo(e.from.x, e.from.y); ctx.lineTo(e.to.x, e.to.y) }
+      ctx.strokeStyle = color; ctx.globalAlpha = alpha; ctx.lineWidth = (e.options.width ?? 1) + extra
+      const dash = e.options.dashes
+      ctx.setLineDash(dash ? (Array.isArray(dash) ? dash : [5, 5]) : [])
+      ctx.stroke()
+    }
+    ctx.save()
+    ctx.lineCap = 'round'
+    const top: VisEdge[] = []
+    for (const e of visEdges(net)) {
+      if (e.selected || e.hover) { top.push(e); continue }
+      const c = e.options.color
+      draw(e, (c.inherit && !c.color ? e.from.options.color.border : c.color) ?? '#9ca3af', st.edgeOpacity)
+    }
+    for (const e of top) draw(e, e.selected ? '#f97316' : '#8b5cf6', 1, 1)
+    ctx.restore()
+    if (stale && !inFlight.current) {
+      if (bundleTimer.current) clearTimeout(bundleTimer.current)
+      bundleTimer.current = setTimeout(() => { if (netRef.current === net) computeBundles(net) }, 300)
+    }
+  }
+  /** SVG paths of bundled edges (straight while a bundle is out of date), drawn at the style's opacity. */
+  const svgBundle = () => {
+    if (!isBundled()) return undefined
+    const st = styleRef.current
+    return (e: VisEdge) => {
+      if (e.from === e.to) return null
+      const p = freshPath(e)
+      return { d: p ? pathData(blendPath(p, st.bundling)) : `M${e.from.x},${e.from.y} L${e.to.x},${e.to.y}`, opacity: st.edgeOpacity }
+    }
+  }
   // Export source: the canvas redrawn at the chosen resolution, or the network rebuilt as SVG.
   const sourceRef = useRef((name?: string): ImageSource | null => {
     if (!netRef.current || !ref.current) return null
@@ -487,7 +583,7 @@ export function NetworkGraph({
       name: name ?? nameRef.current,
       size: () => networkExportSize(ref.current, titleRef.current),
       features: { area: true, selection: !!selectRef.current },
-      svg: (o) => withExportState(o, (net, el) => networkSvg(net, el, o, el.clientWidth, el.clientHeight, titleRef.current)),
+      svg: (o) => withExportState(o, (net, el) => networkSvg(net, el, o, el.clientWidth, el.clientHeight, titleRef.current, svgBundle())),
       raster: (o) => withExportState(o, (net, el) => {
         const W = el.clientWidth, H = el.clientHeight, k = o.scale
         const view = { position: net.getViewPosition(), scale: net.getScale() }
@@ -534,9 +630,14 @@ export function NetworkGraph({
     if (!ref.current) return
     const st = styleRef.current
     const { fg, bg } = themeColors()
-    const net = new Network(ref.current, graphData(nodes, edges, st), visOptions(st, fg, bg))
+    const bundled = bundlingOn(st, edges.length, MAX_BUNDLE_EDGES)
+    const net = new Network(ref.current, graphData(nodes, edges, st, null, bundled), visOptions(st, fg, bg, bundled))
+    appliedRef.current = st
     netRef.current = net
     engineRef.current = st.engine
+    bundleRef.current = null
+    inFlight.current = false
+    net.on('beforeDrawing', (ctx: CanvasRenderingContext2D) => drawBundles(net, ctx))
     net.on('click', (p: { nodes: string[]; event?: { srcEvent?: MouseEvent } }) => {
       const src = p.event?.srcEvent
       selectRef.current?.(p.nodes.map(String).filter((id) => !net.isCluster(id)), !!(src && (src.shiftKey || src.metaKey || src.ctrlKey)))
@@ -596,21 +697,32 @@ export function NetworkGraph({
       }
     }
     return () => {
+      if (bundleTimer.current) { clearTimeout(bundleTimer.current); bundleTimer.current = null }
       net.destroy()
       netRef.current = null
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodes, edges, handleRef])
 
+  useEffect(() => () => { workerRef.current?.terminate(); workerRef.current = null }, [])
+
   // Apply style changes without rebuilding the network.
+  const appliedRef = useRef(style)
   useEffect(() => {
     styleRef.current = style
     const net = netRef.current
     if (!net) return
+    // Moving the bundling slider (bundled before and after) only redraws: the nodes stay where they are.
+    const prev = appliedRef.current
+    appliedRef.current = style
+    const onlyBundling = (Object.keys(style) as (keyof NetworkStyle)[]).every((k) => k === 'bundling' || style[k] === prev[k])
+    if (onlyBundling && bundlingOn(style, edges.length, MAX_BUNDLE_EDGES) === bundlingOn(prev, edges.length, MAX_BUNDLE_EDGES)) { net.redraw(); return }
     const sameEngine = engineRef.current === style.engine
     const positions = sameEngine ? net.getPositions() : null
     const { fg, bg } = themeColors()
-    net.setOptions(visOptions(style, fg, bg))
-    net.setData(graphData(nodes, edges, style, positions))
+    const bundled = bundlingOn(style, edges.length, MAX_BUNDLE_EDGES)
+    net.setOptions(visOptions(style, fg, bg, bundled))
+    net.setData(graphData(nodes, edges, style, positions, bundled))
     engineRef.current = style.engine
     if (!sameEngine) net.once('afterDrawing', () => net.fit())
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -633,6 +745,9 @@ export function NetworkGraph({
         {onSelect && <BrushModes mode={brushMode} onChange={setBrushMode} />}
         <ExportImageButton source={() => sourceRef.current()} />
       </div>
+      {style.bundling > 0 && edges.length > MAX_BUNDLE_EDGES && (
+        <p className="muted small">Edge bundling is used for networks of up to {MAX_BUNDLE_EDGES.toLocaleString('en-US')} edges; this one has {edges.length.toLocaleString('en-US')}, so its edges are drawn unbundled.</p>
+      )}
       <div className="network-wrap" style={{ height }}>
         <div ref={ref} className="network" style={{ height }} />
         {brushMode !== 'click' && (

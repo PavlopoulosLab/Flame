@@ -94,7 +94,13 @@ export function NetworkOptions({ style, onChange, onReset, handle, layoutSelect 
 
         <fieldset>
           <legend>Edges</legend>
-          <label>Shape <select className="input input-sm" value={style.curve} onChange={(e) => set('curve', e.target.value as NetworkStyle['curve'])}>
+          <label>Bundling <input type="range" min={0} max={1} step={0.05} value={style.bundling} aria-label="Edge bundling strength"
+            title="Force-directed edge bundling: edges running the same way are drawn together. 0 = off"
+            onChange={(e) => set('bundling', Number(e.target.value))} />
+            <span className="muted small net-bundle-value">{style.bundling > 0 ? `${Math.round(style.bundling * 100)}%` : 'off'}</span></label>
+          <label>Shape <select className="input input-sm" value={style.curve} disabled={style.bundling > 0}
+            title={style.bundling > 0 ? 'Bundled edges follow their bundles; set Bundling to off to choose a shape' : undefined}
+            onChange={(e) => set('curve', e.target.value as NetworkStyle['curve'])}>
             {CURVES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select></label>
           <label>Width <select className="input input-sm" value={style.edgeWidth} onChange={(e) => set('edgeWidth', e.target.value as NetworkStyle['edgeWidth'])}>

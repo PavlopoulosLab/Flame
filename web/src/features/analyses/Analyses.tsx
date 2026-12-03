@@ -499,6 +499,8 @@ export function ModuleList({ r, colorOf, onPick, picked, taxid, onDone, details 
 function ModulesView({ r, taxid, onDone }: { r: ModulesResult; taxid: number; onDone: () => void }) {
   const pm = usePaletteMode()
   const [picked, setPicked] = useState<number | null>(null)
+  const modStyle = useNetworkStyle('modules')   // same look as before by default; the panel adds layouts, bundling…
+  const net = useRef<NetworkHandle | null>(null)
   const pal = categorical(pm)
   const colorOf = (k: number) => pal[(k - 1) % pal.length]
   const graph = useMemo(() => {
@@ -517,7 +519,14 @@ function ModulesView({ r, taxid, onDone }: { r: ModulesResult; taxid: number; on
   const sel = picked ? r.modules.find((m) => m.id === picked)?.genes ?? [] : []
   return (
     <div className="stack">
-      {graph.nodes.length > 0 && <NetworkGraph nodes={graph.nodes} edges={graph.edges} height={440} selected={sel}
+      {graph.nodes.length > 0 && (
+        <div className="toolbar">
+          <label>Layout <LayoutSelect style={modStyle.style} onChange={modStyle.setStyle} /></label>
+          <NetworkOptions style={modStyle.style} onChange={modStyle.setStyle} onReset={modStyle.reset} handle={net} />
+        </div>
+      )}
+      {graph.nodes.length > 0 && <NetworkGraph nodes={graph.nodes} edges={graph.edges} height={440} selected={sel} handleRef={net} style={modStyle.style}
+        exportName="flame_string_modules"
         onSelect={(ids) => { const k = r.membership[ids[0]]; setPicked(r.modules.some((m) => m.id === k) ? k : null) }} />}
       <ModuleList r={r} colorOf={colorOf} picked={picked} onPick={setPicked} taxid={taxid} onDone={onDone} />
     </div>

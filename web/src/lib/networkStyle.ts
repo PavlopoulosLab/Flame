@@ -25,6 +25,7 @@ export interface NetworkStyle {
   edgeWidth: 'auto' | 'weight' | 'fixed'
   edgeOpacity: number           // 0.1–1
   dashes: boolean
+  bundling: number              // 0 (off) – 1: force-directed edge bundling strength
   shadows: boolean
   navigation: boolean
   dragNodes: boolean
@@ -57,7 +58,7 @@ export const CURVES: { value: EdgeCurve; label: string }[] = [
 export const DEFAULT_STYLE: NetworkStyle = {
   engine: 'precomputed', spacing: 1, freeze: true, direction: 'UD', sortMethod: 'hubsize',
   shape: 'auto', nodeSize: 14, sizeBy: 'fixed', labels: true, labelSize: 14, labelOutline: true,
-  curve: 'straight', edgeWidth: 'auto', edgeOpacity: 0.8, dashes: false, shadows: false,
+  curve: 'straight', edgeWidth: 'auto', edgeOpacity: 0.8, dashes: false, bundling: 0, shadows: false,
   navigation: true, dragNodes: true, hideEdgesOnDrag: false,
 }
 
@@ -83,8 +84,15 @@ export function useNetworkStyle(scope: string, overrides: Partial<NetworkStyle> 
   return { style, setStyle, reset: () => setStyle(defaults), defaults }
 }
 
-/** vis-network options for a style. `fg`/`bg` are the theme's text and surface colours. */
-export function visOptions(s: NetworkStyle, fg: string, bg: string): Options {
+/** Edges are bundled (and drawn by Flame, not vis-network) when the slider is on and the network is small enough. */
+export const bundlingOn = (s: NetworkStyle, edgeCount: number, max: number) => s.bundling > 0 && edgeCount > 0 && edgeCount <= max
+
+/**
+ * vis-network options for a style. `fg`/`bg` are the theme's text and surface colours. With
+ * `bundled`, vis-network's own edges are invisible (still there for hover and selection) and
+ * straight; the bundled curves are drawn underneath.
+ */
+export function visOptions(s: NetworkStyle, fg: string, bg: string, bundled = false): Options {
   const physics = s.engine !== 'precomputed' && s.engine !== 'hierarchical'
   const k = s.spacing
   const solvers = {
@@ -114,8 +122,8 @@ export function visOptions(s: NetworkStyle, fg: string, bg: string): Options {
       font: { color: fg, size: s.labelSize, strokeWidth: s.labelOutline ? 3 : 0, strokeColor: bg },
     },
     edges: {
-      color: { color: '#9ca3af', highlight: '#f97316', hover: '#8b5cf6', opacity: s.edgeOpacity },
-      smooth: s.curve === 'straight' ? false : { enabled: true, type: s.curve, roundness: 0.4 },
+      color: { color: '#9ca3af', highlight: '#f97316', hover: '#8b5cf6', opacity: bundled ? 0 : s.edgeOpacity },
+      smooth: bundled || s.curve === 'straight' ? false : { enabled: true, type: s.curve, roundness: 0.4 },
       dashes: s.dashes, shadow: s.shadows, selectionWidth: 2, hoverWidth: 1.5,
       scaling: { min: 1, max: 8, label: { enabled: false } },
     },
