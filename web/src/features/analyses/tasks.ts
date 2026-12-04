@@ -13,7 +13,8 @@ export interface TaskSummary {
   meta?: { method?: string } & Record<string, unknown>
 }
 /** The tool an analysis used: X2K for kinase analyses started with method x2k, else the type's own tool. */
-export const taskTool = (t: Pick<TaskSummary, 'type' | 'meta'>) => (t.type === 'kinase' && t.meta?.method === 'x2k' ? 'X2K' : TASK_INFO[t.type]?.tool)
+export const taskTool = (t: Pick<TaskSummary, 'type' | 'meta'>) =>
+  t.type === 'kinase' && t.meta?.method === 'x2k' ? 'X2K' : t.type === 'tf' && t.meta?.method === 'rcistarget' ? 'RcisTarget' : TASK_INFO[t.type]?.tool
 export interface TaskState<T = unknown> {
   id: string; type: TaskType; status: TaskSummary['status']; error?: string | null; progress?: JobProgress | null
   result?: T | null; runId?: string | null; meta?: TaskSummary['meta']
@@ -60,13 +61,21 @@ export function useTask<T>(id: string | null | undefined) {
 }
 
 // ---- result shapes -------------------------------------------------------
-export interface Regulator { rank: number; name: string; score: number; libraries: { library: string; rank: number }[]; overlap: string[] }
+export interface Regulator {
+  rank: number; name: string; score: number; libraries: { library: string; rank: number }[]; overlap: string[]
+  /** RcisTarget: high = a motif annotated to the factor directly or by orthology; low = only through a similar motif. */
+  confidence?: 'high' | 'low'
+}
+/** RcisTarget: one enriched motif, the factors annotated to it and the genes of the list it points to. */
+export interface CisMotif { rank: number; motif: string; nes: number; auc: number; tfHigh: string[]; tfLow: string[]; genes: string[] }
 export interface RegulatorResult {
   kind: 'tf' | 'kinase'; tool: string; citation: string; queried: number; libraries: string[]; regulators: Regulator[]; note: string
   /** Entries in the list (queried is what was sent: at most 3,000 gene symbols), and every entry left out. */
   total?: number; dropped?: string[]
   /** X2K: the score is a P-value and the overlap is substrates in the network (not genes of the list). */
-  method?: 'x2k'; scoreLabel?: string; overlapLabel?: string
+  method?: 'x2k' | 'rcistarget'; scoreLabel?: string; overlapLabel?: string
+  /** RcisTarget: the list's organism (its genes are not human) and the enriched motifs. */
+  taxid?: number; species?: string; motifs?: CisMotif[]
   /** X2K, first step: transcription factors whose targets are enriched in the list. */
   tfs?: { rank: number; name: string; source: string; pvalue: number; targets: string[] }[]
   /** X2K: transcription factors, the proteins that connect them, and the kinases. */
@@ -77,6 +86,11 @@ export const negLog10P = (p: number | null | undefined) => (p == null || !Number
 /** Kinase analysis methods (the server's `method`). */
 export const KINASE_METHODS = { kea3: 'KEA3', x2k: 'X2K' } as const
 export type KinaseMethod = keyof typeof KINASE_METHODS
+/** Transcription factor methods: ChEA3 for human lists, RcisTarget (motif enrichment) for fly lists. */
+export const TF_METHODS = { chea3: 'ChEA3', rcistarget: 'RcisTarget' } as const
+export type TfMethod = keyof typeof TF_METHODS
+/** Organisms RcisTarget covers (the server's CISTARGET_DBS). */
+export const CISTARGET_TAXIDS = [7227]
 
 export interface DrugRow {
   agent: string; mimic: number; reverse: number; upInUp?: number; downInDown?: number; upInDown?: number; downInUp?: number
@@ -98,7 +112,7 @@ export interface RobustnessResult {
 }
 
 export const TASK_INFO: Record<TaskType, { title: string; icon: string; text: string; tool: string }> = {
-  tf: { title: 'Transcription factors', icon: 'tf', tool: 'ChEA3', text: 'Which transcription factors may control your genes (ChEA3: ChIP-seq, co-expression and literature evidence).' },
+  tf: { title: 'Transcription factors', icon: 'tf', tool: 'ChEA3', text: 'Which transcription factors may control your genes (ChEA3 for human lists: ChIP-seq, co-expression and literature evidence; RcisTarget for fly lists: DNA motifs near the genes).' },
   kinase: { title: 'Kinases', icon: 'kinase', tool: 'KEA3', text: 'Kinases whose substrates and interactors are over-represented in your list (KEA3), or kinases upstream of its transcription factors (X2K).' },
   drugs: { title: 'Drugs & perturbations', icon: 'drugs', tool: 'LINCS L1000', text: 'Compounds or CRISPR knock-outs that reverse or mimic an up/down signature (LINCS L1000).' },
   modules: { title: 'Network modules', icon: 'modules', tool: 'STRING', text: 'Split the STRING network of a list into modules and find what each module does.' },

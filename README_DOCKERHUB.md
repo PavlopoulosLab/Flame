@@ -55,7 +55,7 @@ reverse proxy needed to get started.
   WikiPathways) of both halves of a volcano selection with several tools at once; the results show them in one
   figure (up-regulated terms to the right, terms enriched in both on both sides, down-regulated terms to the left)
   or as two panels.
-* **Beyond term lists**: transcription factors (ChEA3) and kinases (KEA3, or X2K upstream of the transcription factors), drug and CRISPR signatures that mimic or
+* **Beyond term lists**: transcription factors (ChEA3; RcisTarget motif enrichment for fly lists) and kinases (KEA3, or X2K upstream of the transcription factors), drug and CRISPR signatures that mimic or
   reverse a response (LINCS L1000), the STRING protein network with module detection and per-module enrichment,
   and robustness checks (bootstrap stability, random-list control, FDR thresholds).
 * **Redundancy reduction**: one representative term per group of similar terms, by shared genes (any source), by GO
