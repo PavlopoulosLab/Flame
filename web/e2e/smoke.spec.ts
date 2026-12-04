@@ -37,6 +37,39 @@ test('add a list by pasting genes', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
+test('a second pasted list gets a free name, with no renaming', async ({ page }) => {
+  const errors = watchErrors(page)
+  await newWorkspace(page)
+  for (const [i, ids] of [['1', 'TP53\nMDM2\nCDKN1A\nBAX\nGADD45A'], ['2', 'MYC\nMAX\nCCND1\nCDK4\nE2F1\nRB1']].entries()) {
+    await page.getByRole('button', { name: /Add list/ }).first().click()
+    await page.getByRole('button', { name: /Paste or upload IDs/ }).click()
+    await page.getByLabel('IDs', { exact: true }).fill(ids[1])
+    await expect(page.getByLabel('List name')).toHaveValue(i === 0 ? 'My genes' : 'My genes (2)')
+    await page.getByRole('button', { name: 'Save list', exact: true }).click()
+    await expect(page.locator('.rail').getByText(i === 0 ? '5 IDs' : '6 IDs')).toBeVisible()
+  }
+  await expect(page.locator('.rail').getByText('My genes (2)')).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('transcription factors: each method loads its own example list', async ({ page }) => {
+  const errors = watchErrors(page)
+  await newWorkspace(page)
+  await page.getByRole('tab', { name: /Regulators & drugs/ }).click()
+  await page.locator('.tool-tile', { has: page.locator('strong', { hasText: /^Transcription factors$/ }) }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('radio', { name: /RcisTarget: fly lists/ }).click()
+  await dialog.getByRole('button', { name: 'Load fly example' }).click()
+  await expect(dialog.getByRole('combobox', { name: 'List' })).toContainText('Example fly infection-induced genes (49')
+  await expect(dialog.getByText(/Relish \(Rel\), Dif and Dorsal/)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Run RcisTarget' })).toBeEnabled()
+  await dialog.getByRole('radiogroup').getByText('ChEA3: human lists').click()
+  await dialog.getByRole('button', { name: 'Load human example' }).click()
+  await expect(dialog.locator('select').first()).toHaveValue(/.+/)
+  await expect(dialog.getByRole('button', { name: 'Run ChEA3' })).toBeEnabled()
+  expect(errors).toEqual([])
+})
+
 test('workspace sections switch and keep their colours', async ({ page }) => {
   const errors = watchErrors(page)
   await newWorkspace(page)

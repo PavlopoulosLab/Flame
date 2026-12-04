@@ -14,10 +14,11 @@ import { CopyButton, EmptyState, ErrorNote, Field, GeneCardsLink, GeneChips, Gen
 import { formatP, plural, toCsv } from '../../lib/format'
 import { categorical, PaletteScope, usePaletteKey, usePaletteMode } from '../../lib/palette'
 import { SaveDerived } from '../utilities/QuickActions'
+import { useCreateList } from '../../api/hooks'
 import { saveXlsx, sheetsByCategory } from '../../lib/xlsx'
 import {
-  KINASE_METHODS, negLog10P, startTask, TASK_INFO, taskTool, useTask, useTasks, type DrugResult, type DrugRow, type KinaseMethod, type ModulesResult,
-  type RegulatorResult, type RobustnessResult, type TaskType,
+  CISTARGET_TAXIDS, KINASE_METHODS, negLog10P, startTask, TASK_INFO, taskTool, TF_METHODS, useTask, useTasks, type DrugResult, type DrugRow, type KinaseMethod,
+  type ModulesResult, type RegulatorResult, type RobustnessResult, type TaskType, type TfMethod,
 } from './tasks'
 import { usePlainSelection } from '../../lib/imageExport'
 import { RenameTitle } from '../../components/RenameTitle'
@@ -50,7 +51,8 @@ export function AnalysesPanel({ lists, onPpi, onAddList, open, setOpen, onExampl
       <div className="tool-grid-ws">
         {TILES.map((t) => {
           const info = t === 'ppi' ? PPI_INFO : TASK_INFO[t]
-          const needsList = t !== 'metabolites'
+          // Transcription factors open without a list: the dialog can load an example list for each method.
+          const needsList = t !== 'metabolites' && t !== 'tf'
           return (
             <div key={t} className="tool-tile-wrap">
               <button type="button" className="tool-tile" disabled={needsList && !lists.length}
@@ -58,10 +60,13 @@ export function AnalysesPanel({ lists, onPpi, onAddList, open, setOpen, onExampl
                 <ConceptIcon name={info.icon} size={36} />
                 <strong>{info.title}</strong>
                 <span className="muted small">{info.text}</span>
-                {/* Kinases are ranked by KEA3 or X2K: show both tools */}
-                {(t === 'kinase' ? ['KEA3', 'X2K'] : [info.tool]).every((x) => dbKey(x))
-                  ? <span className="tile-tool small has-logo">{(t === 'kinase' ? ['KEA3', 'X2K'] : [info.tool]).map((x) => <DbLogo key={x} id={x} label={x} height={28} />)}</span>
-                  : <span className="tile-tool small">{info.tool}</span>}
+                {/* Kinases are ranked by KEA3 or X2K, transcription factors by ChEA3 or RcisTarget: show both tools */}
+                {(() => {
+                  const tools = t === 'kinase' ? ['KEA3', 'X2K'] : t === 'tf' ? ['ChEA3', 'RcisTarget'] : [info.tool]
+                  return tools.some((x) => dbKey(x))
+                    ? <span className="tile-tool small has-logo">{tools.map((x) => (dbKey(x) ? <DbLogo key={x} id={x} label={x} height={28} /> : <span key={x}>{x}</span>))}</span>
+                    : <span className="tile-tool small">{tools.join(' · ')}</span>
+                })()}
               </button>
               <button type="button" className="link-btn small tile-example" disabled={!!exBusy}
                 onClick={async () => { setExBusy(t); try { await onExample(t) } finally { setExBusy(null) } }}>
@@ -123,6 +128,10 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
   const [down, setDown] = useState(guessDown ?? '')
   const [kind, setKind] = useState<'chemical' | 'crispr'>('chemical')
   const [method, setMethod] = useState<KinaseMethod>('kea3')
+  // Transcription factors: RcisTarget for a fly list, ChEA3 otherwise (follows the chosen list until changed by hand).
+  const tfDefault = (id: string): TfMethod => (CISTARGET_TAXIDS.includes(lists.find((l) => l.id === id)?.organismTaxId ?? 0) ? 'rcistarget' : 'chea3')
+  const [tfMethod, setTfMethod] = useState<TfMethod>(() => tfDefault(initialListId ?? lists[0]?.id ?? ''))
+  const chooseList = (id: string) => { setListId(id); setTfMethod(tfDefault(id)) }
   const [score, setScore] = useState('700')
   const [sources, setSources] = useState<string[]>(ROBUST_DEFAULT)
   const [text, setText] = useState('')
@@ -133,9 +142,31 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
   const [source, setSource] = useState<string | null>(null)
   const list = lists.find((l) => l.id === listId)
   const human = (id: string) => !id || lists.find((l) => l.id === id)?.organismTaxId === 9606
-  const warn = (type === 'tf' || type === 'kinase') && list && list.organismTaxId !== 9606 ? 'This analysis uses human gene symbols. Map the list to human orthologs first (Gene tools → Find orthologs).'
+  const warn = type === 'tf' && tfMethod === 'rcistarget' ? (list && !CISTARGET_TAXIDS.includes(list.organismTaxId) ? 'RcisTarget in Flame covers Drosophila melanogaster lists. For a human list choose ChEA3.' : null)
+    : type === 'tf' && list && list.organismTaxId !== 9606 ? (CISTARGET_TAXIDS.includes(list.organismTaxId)
+      ? 'ChEA3 uses human gene symbols. Choose RcisTarget for this fly list, or map it to human orthologs first (Gene tools → Find orthologs).'
+      : 'ChEA3 uses human gene symbols. Map the list to human orthologs first (Gene tools → Find orthologs).')
+    : type === 'kinase' && list && list.organismTaxId !== 9606 ? 'This analysis uses human gene symbols. Map the list to human orthologs first (Gene tools → Find orthologs).'
     : type === 'drugs' && (!human(up) || !human(down)) ? 'LINCS L1000 signatures are human. Map the lists to human orthologs first.'
     : type === 'modules' && list && list.size > 500 ? 'STRING networks are limited to 500 proteins; use a shorter list.' : null
+  // Transcription factors: each method loads its own example list (human for ChEA3, fly for RcisTarget) and selects it.
+  const createList = useCreateList()
+  const [exLoading, setExLoading] = useState(false)
+  const loadTfExample = async () => {
+    setErr(null); setExLoading(true)
+    try {
+      const l = tfMethod === 'rcistarget'
+        ? await api<{ text: string; source?: string }>('/inputs/examples/fly_immune').then(async (ex) => {
+          setSource(ex.source ?? null)
+          return createList.mutateAsync({ name: 'Example fly infection-induced genes', text: ex.text, organismTaxId: 7227, uniqueName: true, meta: { source: 'example' } })
+        })
+        : await api<{ up: string[] }>('/inputs/examples/de_lists').then(async (d) => {
+          setSource('The 200 genes raised by dexamethasone in airway smooth-muscle cells (Himes et al. 2014, PLoS One 9:e99625; GEO GSE52778).')
+          return createList.mutateAsync({ name: 'Example up-regulated', ids: d.up, organismTaxId: 9606, uniqueName: true, meta: { source: 'example', method: 'volcano' } })
+        })
+      setListId(l.id)
+    } catch (e) { setErr(e) } finally { setExLoading(false) }
+  }
   const loadExample = () => api<{ text: string; source?: string }>('/inputs/examples/metabolites').then((r) => { setText(r.text); setName('Prostate cancer metabolites'); setSource(r.source ?? null) }).catch(setErr)
   const go = () => {
     setBusy(true); setErr(null)
@@ -144,6 +175,7 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
     else if (type === 'metabolites') Object.assign(body, { text, name, organismTaxId: organism })
     else Object.assign(body, { listId })
     if (type === 'kinase') body.method = method
+    if (type === 'tf') body.method = tfMethod
     if (type === 'modules') body.score = Number(score)
     if (type === 'robustness') body.sources = sources
     startTask(body).then((r) => onStarted(r.id)).catch(setErr).finally(() => setBusy(false))
@@ -151,7 +183,7 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
   const ready = type === 'drugs' ? !!(up || down) && up !== down : type === 'metabolites' ? text.trim().split(/\n/).filter(Boolean).length >= 3 : !!listId
   return (
     <Modal title={info.title} subtitle={info.text} onClose={onClose} size="lg" palette={false}
-      footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!ready || busy || !!warn} onClick={go}>{busy ? 'Starting…' : `Run ${type === 'kinase' ? KINASE_METHODS[method] : info.tool}`}</button></>}>
+      footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!ready || busy || !!warn} onClick={go}>{busy ? 'Starting…' : `Run ${type === 'kinase' ? KINASE_METHODS[method] : type === 'tf' ? TF_METHODS[tfMethod] : info.tool}`}</button></>}>
       <div className="stack">
         {type === 'drugs' ? (
           <>
@@ -179,7 +211,7 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
             <p className="muted small">Compounds are matched to KEGG, then tested against the organism's KEGG pathways (hypergeometric test, BH). The result opens as an ordinary run, so tables, plots, themes and comparisons all work.</p>
           </>
         ) : (
-          <ListSelect lists={lists} value={listId} onChange={setListId} label="List" />
+          <ListSelect lists={lists} value={listId} onChange={chooseList} label="List" />
         )}
         {type === 'modules' && (
           <Field label="Minimum STRING score">
@@ -201,7 +233,27 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
               options={[{ value: 'kea3', label: 'KEA3: substrates in my list' }, { value: 'x2k', label: 'X2K: upstream of its transcription factors' }]} />
           </Field>
         )}
-        {(type === 'tf' || type === 'kinase') && <p className="muted small">{type === 'tf' ? 'ChEA3 combines ChIP-seq targets (ENCODE, ReMap, literature), co-expression (GTEx, ARCHS4) and TF–gene co-occurrence; the integrated mean rank orders the factors.'
+        {type === 'tf' && (
+          <Field label="Method">
+            <Segmented label="Transcription factor method" value={tfMethod} onChange={(m) => { setTfMethod(m); setSource(null) }}
+              options={[{ value: 'chea3', label: 'ChEA3: human lists' }, { value: 'rcistarget', label: 'RcisTarget: fly lists (motifs)' }]} />
+          </Field>
+        )}
+        {type === 'tf' && (
+          <div className="stack-sm">
+            <div className="row wrap">
+              <button className="btn btn-ghost btn-sm" disabled={exLoading} onClick={loadTfExample}>
+                {exLoading ? 'Loading example…' : tfMethod === 'rcistarget' ? 'Load fly example' : 'Load human example'}
+              </button>
+              {tfMethod === 'rcistarget' && <a className="btn btn-ghost btn-sm" href={`${API_BASE}/inputs/examples/fly_immune/file`}>Example file</a>}
+            </div>
+            {source && <p className="muted small example-source">Example: {source}{tfMethod === 'rcistarget'
+              ? ' Relish (Rel), Dif and Dorsal (dl) should rank at the top.' : ' Glucocorticoid-response factors such as FOXO1, KLF15 and NR4A1 should rank high.'}</p>}
+          </div>
+        )}
+        {(type === 'tf' || type === 'kinase') && <p className="muted small">{type === 'tf' ? (tfMethod === 'rcistarget'
+          ? 'RcisTarget finds DNA motifs over-represented near the genes of your list (cisTarget dm6 database, Aerts lab) and links them to the transcription factors that bind them, directly or through orthology. The fly genes are used as they are (symbols, FlyBase IDs or CG numbers), so nothing is lost to ortholog mapping. The motif database (about 45 MB) is downloaded the first time.'
+          : 'ChEA3 combines ChIP-seq targets (ENCODE, ReMap, literature), co-expression (GTEx, ARCHS4) and TF–gene co-occurrence; the integrated mean rank orders the factors.')
           : method === 'x2k' ? 'X2K (eXpression2Kinases) finds the transcription factors whose targets are enriched in your list (ChEA), connects them through protein interactions (Genes2Networks), and ranks the kinases whose substrates are enriched in that network (KEA). It suits expression signatures, such as the up-regulated genes of an experiment, where kinases rarely change at the RNA level.'
           : 'KEA3 combines kinase–substrate databases, protein interactions and co-expression; the integrated mean rank orders the kinases whose substrates and partners are in your list.'} Lists with 20–500 genes work best.</p>}
         {warn && <Note kind="warning">{warn}</Note>}
@@ -248,7 +300,14 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
   const [sel, setSel] = useState<string[]>([])
   const selV = usePlainSelection(sel, NO_IDS) // none while an image is exported without highlighting
   const [limit, setLimit] = useState(25)
-  const top = r.regulators.slice(0, limit)
+  // RcisTarget: factors linked to a motif only through a similar motif (low confidence) are many; shown on request.
+  const rcis = r.method === 'rcistarget'
+  const [withLow, setWithLow] = useState(() => rcis && !r.regulators.some((x) => x.confidence !== 'low'))
+  const shown = rcis && !withLow ? r.regulators.filter((x) => x.confidence !== 'low') : r.regulators
+  const pos = (x: { rank: number }, i: number) => (rcis ? i + 1 : x.rank)   // ranks among the factors shown
+  const top = shown.slice(0, limit)
+  const taxid = r.taxid ?? 9606
+  const human = taxid === 9606
   const genes = [...new Set(r.regulators.filter((x) => sel.includes(x.name)).flatMap((x) => x.overlap))]
   const what = r.kind === 'tf' ? 'transcription factor' : 'kinase'
   const Name = r.kind === 'tf' ? 'Transcription factor' : 'Kinase'
@@ -257,11 +316,18 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
   const scoreLabel = r.scoreLabel ?? 'Mean rank'
   const overlapLabel = r.overlapLabel ?? 'genes of your list'
   const showScore = (v: number) => (x2k ? formatP(v) : String(v))
-  const rows = r.regulators.map((x) => ({ rank: x.rank, name: x.name, score: x.score, libraries: x.libraries.map((l) => `${l.library}:${l.rank}`).join('; '), genes: x.overlap.join(', ') }))
-  const cols = ['rank', 'name', 'score', ...(x2k ? [] : ['libraries']), 'genes'].map((k) => ({ key: k, label: k === 'score' ? (x2k ? 'pvalue' : 'score') : k === 'genes' && x2k ? 'substrates' : k }))
-  const sheets = [{ name: r.kind === 'tf' ? 'Transcription factors' : 'Kinases', rows: r.regulators.map((x) => ({
-    Rank: x.rank, [Name]: x.name, [scoreLabel]: x.score, [x2k ? 'Substrates in the network' : 'Genes of your list']: x.overlap.length,
-    [x2k ? 'Substrates' : 'Genes']: x.overlap.join(', '), ...(x2k ? {} : { 'Evidence libraries': x.libraries.map((l) => `${l.library} (${l.rank})`).join('; ') }) })) }]
+  const confText = (c?: string) => (c === 'low' ? 'motif similarity' : 'direct or orthology')
+  const evidence = rcis ? 'Motifs' : 'Evidence libraries'
+  const rows = shown.map((x, i) => ({ rank: pos(x, i), name: x.name, score: x.score, ...(rcis ? { annotation: confText(x.confidence) } : {}),
+    libraries: x.libraries.map((l) => `${l.library}:${l.rank}`).join('; '), genes: x.overlap.join(', ') }))
+  const cols = ['rank', 'name', 'score', ...(rcis ? ['annotation'] : []), ...(x2k ? [] : ['libraries']), 'genes'].map((k) => ({ key: k,
+    label: k === 'score' ? (x2k ? 'pvalue' : rcis ? 'NES' : 'score') : k === 'genes' && x2k ? 'substrates' : k === 'libraries' && rcis ? 'motifs' : k }))
+  const sheets = [{ name: r.kind === 'tf' ? 'Transcription factors' : 'Kinases', rows: shown.map((x, i) => ({
+    Rank: pos(x, i), [Name]: x.name, [scoreLabel]: x.score, ...(rcis ? { 'Motif annotation': confText(x.confidence) } : {}),
+    [x2k ? 'Substrates in the network' : 'Genes of your list']: x.overlap.length,
+    [x2k ? 'Substrates' : 'Genes']: x.overlap.join(', '), ...(x2k ? {} : { [evidence]: x.libraries.map((l) => `${l.library} (${l.rank})`).join('; ') }) })) }]
+  if (rcis && r.motifs?.length) sheets.push({ name: 'Motifs', rows: r.motifs.map((m) => ({ Rank: m.rank, Motif: m.motif, NES: m.nes, AUC: m.auc,
+    'Factors (direct or orthology)': m.tfHigh.join(', '), 'Factors (motif similarity)': m.tfLow.join(', '), 'Genes of your list': m.genes.length, Genes: m.genes.join(', ') })) as never })
   if (x2k && r.tfs?.length) sheets.push({ name: 'Transcription factors (ChEA)', rows: r.tfs.map((t) => ({ Rank: t.rank, 'Transcription factor': t.name, Library: t.source, 'P-value': t.pvalue, 'Targets in your list': t.targets.length, Targets: t.targets.join(', ') })) as never })
   if (x2k && r.network?.edges.length) sheets.push({ name: 'Network', rows: r.network.edges.map((e) => ({ From: e.from, To: e.to })) as never })
   return (
@@ -270,6 +336,7 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
         {r.dropped?.length ? <> <CopyButton label={`Copy the ${r.dropped.length.toLocaleString('en-US')} left out`} text={r.dropped.join('\n')} /></> : null}</p>
       <div className="toolbar">
         <label>Show <select className="input input-sm" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[15, 25, 40, 60].map((n) => <option key={n} value={n}>top {n}</option>)}</select></label>
+        {rcis && <label className="chip-check" title="Factors whose only link to an enriched motif is a similar motif (lower confidence)"><input type="checkbox" checked={withLow} onChange={(e) => setWithLow(e.target.checked)} /> Include motif-similarity annotations</label>}
         <span className="muted small">Drag a box over bars (or click) to select {what}s; their {x2k ? 'substrates in the network' : 'target genes from your list'} appear below.</span>
         <span className="toolbar-spacer" />
         <CopyButton label="Copy names" text={top.map((x) => x.name).join('\n')} />
@@ -281,6 +348,12 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
         hovertext: top.map((x) => `${x.name}<br>P = ${formatP(x.score)} · ${x.overlap.length} substrates in the network`),
         marker: { color: top.map((x) => (selV.includes(x.name) ? '#e11d48' : x.overlap.length)), colorscale: 'Viridis', showscale: !selV.length, colorbar: { title: { text: 'substrates' } } },
         text: top.map((x) => `#${x.rank}`), textposition: 'outside',
+        hovertemplate: '%{hovertext}<extra></extra>',
+      } as never : rcis ? {
+        type: 'bar', orientation: 'h', y: top.map((x) => x.name), x: top.map((x) => x.overlap.length), customdata: top.map((x) => x.name),
+        hovertext: top.map((x) => `${x.name}<br>${x.overlap.length} genes of your list · NES ${x.score} · ${plural(x.libraries.length, 'motif')} (${confText(x.confidence)})`),
+        marker: { color: top.map((x) => (selV.includes(x.name) ? '#e11d48' : x.score)), colorscale: 'Viridis', showscale: !selV.length, colorbar: { title: { text: 'NES' } } },
+        text: top.map((x, i) => `#${pos(x, i)}`), textposition: 'outside',
         hovertemplate: '%{hovertext}<extra></extra>',
       } as never : {
         type: 'bar', orientation: 'h', y: top.map((x) => x.name), x: top.map((x) => x.overlap.length), customdata: top.map((x) => x.name),
@@ -296,17 +369,19 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
             <strong>{sel.join(', ')}</strong>
             <span className="row"><CopyButton label="Copy names" text={sel.join('\n')} /><CopyButton label={x2k ? 'Copy substrates' : 'Copy target genes'} text={genes.join('\n')} /><button className="btn btn-ghost btn-sm" onClick={() => setSel([])}>Clear</button></span>
           </div>
-          <p className="small">{x2k ? `${plural(genes.length, 'substrate')} in the X2K network (click for GeneCards):` : `${plural(genes.length, 'target gene')} in your list (click for GeneCards):`}</p>
-          <GeneChips genes={genes} max={80} />
-          <SaveDerived ids={genes} defaultName={`${x2k ? 'Substrates' : 'Targets'} of ${sel.slice(0, 3).join(', ')}${sel.length > 3 ? '…' : ''}`} taxid={9606} idFormat="USERINPUT" meta={{ method: r.tool, regulators: sel }} onDone={onDone} />
+          <p className="small">{x2k ? `${plural(genes.length, 'substrate')} in the X2K network (click for GeneCards):` : `${plural(genes.length, 'target gene')} in your list${human ? ' (click for GeneCards)' : ''}:`}</p>
+          <GeneChips genes={genes} taxid={taxid} max={80} />
+          <SaveDerived ids={genes} defaultName={`${x2k ? 'Substrates' : 'Targets'} of ${sel.slice(0, 3).join(', ')}${sel.length > 3 ? '…' : ''}`} taxid={taxid} idFormat="USERINPUT" meta={{ method: r.tool, regulators: sel }} onDone={onDone} />
         </div>
       )}
       <div className="table-scroll"><table className="table compact">
-        <thead><tr><th>Rank</th><th>{Name}</th><th>{scoreLabel}</th>{!x2k && <th>Evidence libraries (rank)</th>}<th>{x2k ? 'Substrates in the network' : 'Genes of your list'}</th></tr></thead>
-        <tbody>{top.map((x) => (
+        <thead><tr><th>Rank</th><th>{Name}</th><th>{scoreLabel}</th>{rcis && <th>Motif annotation</th>}{!x2k && <th>{evidence} (rank)</th>}<th>{x2k ? 'Substrates in the network' : 'Genes of your list'}</th></tr></thead>
+        <tbody>{top.map((x, i) => (
           <tr key={x.name} className={`clickable${sel.includes(x.name) ? ' selected' : ''}`} onClick={(e) => setSel((c) => (e.shiftKey ? [...new Set([...c, x.name])] : [x.name]))}>
-            <td>{x.rank}</td><td><strong><GeneCardsLink gene={x.name} /></strong></td><td>{showScore(x.score)}</td>
-            {!x2k && <td><span className="row wrap">{x.libraries.map((l) => <span key={l.library} className="src-chip">{l.library} {l.rank}</span>)}</span></td>}
+            <td>{pos(x, i)}</td><td><strong><GeneCardsLink gene={x.name} taxid={taxid} /></strong></td><td>{showScore(x.score)}</td>
+            {rcis && <td className="small">{confText(x.confidence)}</td>}
+            {!x2k && <td><span className="row wrap">{(rcis ? x.libraries.slice(0, 3) : x.libraries).map((l) => <span key={l.library} className="src-chip">{l.library} {l.rank}</span>)}
+              {rcis && x.libraries.length > 3 && <span className="muted small">+{x.libraries.length - 3} more</span>}</span></td>}
             <td className="small">{x.overlap.length} <CopyButton compact title={`Copy the ${overlapLabel} of ${x.name}`} text={x.overlap.join('\n')} /></td>
           </tr>
         ))}</tbody>

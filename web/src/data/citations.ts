@@ -28,6 +28,7 @@ export const CITATION_GROUPS: { title: string; items: Citation[] }[] = [
   ] },
   { title: 'Regulators, drugs, cell types and activity', items: [
     { key: 'chea3', resource: 'ChEA3', ref: 'Keenan AB et al. (2019) ChEA3: transcription factor enrichment analysis by orthogonal omics integration. Nucleic Acids Res 47:W212–W224', doi: '10.1093/nar/gkz446' },
+    { key: 'rcistarget', resource: 'RcisTarget', ref: 'Aibar S et al. (2017) SCENIC: single-cell regulatory network inference and clustering. Nat Methods 14:1083–1086', doi: '10.1038/nmeth.4463' },
     { key: 'kea3', resource: 'KEA3', ref: 'Kuleshov MV et al. (2021) KEA3: improved kinase enrichment analysis via data integration. Nucleic Acids Res 49:W304–W316', doi: '10.1093/nar/gkab359' },
     { key: 'x2k', resource: 'X2K', ref: 'Clarke DJB et al. (2018) eXpression2Kinases (X2K) Web: linking expression signatures to upstream cell signaling networks. Nucleic Acids Res 46:W171–W179', doi: '10.1093/nar/gky458' },
     { key: 'lincs', resource: 'LINCS L1000', ref: 'Subramanian A et al. (2017) A next generation Connectivity Map: L1000 platform and the first 1,000,000 profiles. Cell 171:1437–1452', doi: '10.1016/j.cell.2017.10.049' },

@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from './client'
+import { api, getWorkspaceId } from './client'
 import type { AnalyteList, AppConfig, OrganismOption, Run, WorkspaceSummary } from './types'
 import { MAX_LIST_IDS, MAX_RANKED_IDS } from '../lib/updown'
 import { activeJobsDelay } from '../lib/poll'
+import { freeListName } from '../lib/listName'
 
 export function useConfig() {
   return useQuery({
@@ -27,6 +28,12 @@ export function useWorkspace(ws: string | undefined) {
     refetchInterval: (q) => activeJobsDelay(`runs:${ws}`, q.state.data?.runs ?? []),
     retry: (count, err) => (err as { status?: number }).status !== 404 && count < 2,
   })
+}
+
+/** `base`, or "base (2)", "base (3)", … : the first name no list of the current workspace uses. */
+export function useFreeListName(base: string) {
+  const { data } = useWorkspace(getWorkspaceId() ?? undefined)
+  return freeListName(base, (data?.lists ?? []).map((l) => l.name))
 }
 
 export function useOrganismSearch(q: string, tool?: string) {

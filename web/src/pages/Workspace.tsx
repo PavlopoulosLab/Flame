@@ -185,6 +185,15 @@ export default function WorkspacePage() {
           : 'Kinases example: KEA3 ranks kinases whose substrates and partners are over-represented among the genes raised by dexamethasone (Himes et al. 2014); SGK1-related and metabolic kinases are expected.')
         break
       }
+      case 'tf-fly': {
+        // Fly genes induced by infection: RcisTarget on the fly genes themselves (no ortholog mapping).
+        const ex = await api<{ text: string }>('/inputs/examples/fly_immune')
+        const list = await api<AnalyteList>('/lists', { body: { name: 'Example fly infection-induced genes', text: ex.text, organismTaxId: 7227, uniqueName: true, meta: { source: 'example' } } })
+        invalidate()
+        await runTask({ type: 'tf', listId: list.id, method: 'rcistarget' },
+          'Fly transcription factors example: RcisTarget looks for DNA motifs near 49 Drosophila genes induced by infection through the Toll and Imd pathways (antimicrobial peptides, Bomanins, PGRPs, Turandots), using the fly genes themselves. The NF-κB factors Relish (Rel), Dif and Dorsal (dl), which bind the κB sites of these genes, should rank at the top.')
+        break
+      }
       case 'drugs': {
         const { up, down } = await deLists()
         await runTask({ type: 'drugs', upListId: up.id, downListId: down.id, kind: 'chemical' },
@@ -745,6 +754,7 @@ export const WORKSPACE_EXAMPLES: { kind: string; title: string; text: string }[]
   { kind: 'gmt', title: 'Custom gene sets', text: 'MSigDB Hallmark uploaded as GMT' },
   { kind: 'ppi', title: 'Protein network and modules', text: 'STRING interactions of an example list; find its modules' },
   { kind: 'tf', title: 'Transcription factors', text: 'ChEA3 on genes raised by dexamethasone' },
+  { kind: 'tf-fly', title: 'Transcription factors (fly)', text: 'RcisTarget on Drosophila genes induced by infection' },
   { kind: 'kinase', title: 'Kinases', text: 'KEA3 on the same genes' },
   { kind: 'drugs', title: 'Drug signatures', text: 'LINCS: which compounds mimic or reverse dexamethasone' },
   { kind: 'celltypes', title: 'Cell types', text: 'Marker genes of NK cells (PBMC 3k)' },

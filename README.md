@@ -61,7 +61,7 @@ The workspace has four tabs: **Input** (every way to add a gene list), **Enrichm
   WikiPathways) of both halves of a volcano selection with several tools at once; the results show them in one
   figure (up-regulated terms to the right, terms enriched in both on both sides, down-regulated terms to the left)
   or as two panels.
-* **Beyond term lists**: transcription factors (ChEA3) and kinases (KEA3, or X2K upstream of the transcription factors, with its
+* **Beyond term lists**: transcription factors (ChEA3; RcisTarget motif enrichment for fly lists) and kinases (KEA3, or X2K upstream of the transcription factors, with its
   network of factors, connecting proteins, kinases and target genes: several layouts, and export to NORMA or Arena3D), drug and CRISPR signatures that mimic or
   reverse a response (LINCS L1000), the STRING protein network with module detection and per-module enrichment,
   and robustness checks (bootstrap stability, random-list control, FDR thresholds).
@@ -102,6 +102,7 @@ R/                 Flame R package: enrichment strategies and science core (no U
   core-analyses.R      drug signatures, network modules, robustness, pathway activity
   core-utilities.R     gene tools: annotation (MyGene.info), ID conversion, orthologs, STRING network, custom GMT
   core-regulators.R    transcription factors and kinases (ChEA3, KEA3, X2K)
+  core-cistarget.R     transcription factors of fly lists (RcisTarget, cisTarget dm6 databases)
   core-fetch.R         gene lists from Open Targets, NCBI (PubMed, ClinVar, dbSNP), RummaGEO, GWAS Catalog
   core-idb.R           shared HTTP helper of the interaction and pathway inputs
   core-interactors.R   interactors of seed genes (STRING, OmniPath, IntAct) and their merging

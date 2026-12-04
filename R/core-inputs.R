@@ -273,7 +273,7 @@ flameComputeUpsetCombinations <- function(namedSets, mode = UpsetMode$INTERSECTI
 
 #' Example inputs used by every "Load example" button and the guided demo
 EXAMPLE_KINDS <- c("upload", "snps", "textmining", "volcano", "volcano_airway", "reduction", "ranked", "de_lists", "gmt", "expression", "mirna", "metabolites", "survival", "bench_qpcr", "bench_western", "bench_facs", "bench_column",
-                   "bench_viability", "bench_elisa", "bench_luciferase", "bench_qpcr_fold", "bench_nkt")
+                   "bench_viability", "bench_elisa", "bench_luciferase", "bench_qpcr_fold", "bench_nkt", "fly_immune")
 
 #' TRUE for recognisable gene names; FALSE for uncharacterised ORFs and
 #' placeholder symbols (C11orf24, LOC647225, KIAA0100, FAM100A, FLJ..., LINC...,
@@ -291,10 +291,25 @@ EXAMPLE_SOURCES <- list(
   lihc_de = "TCGA liver hepatocellular carcinoma: 371 primary tumours vs 50 adjacent normal liver samples (Cancer Genome Atlas Research Network 2017, Cell 169:1327; STAR counts from the GDC via the UCSC Xena hub). Differential expression: edgeR TMM + limma-voom, unpaired; padj = Benjamini-Hochberg. Up- and down-regulated genes point to different biology (cell division up; immune and liver functions down), which suits analysing the two directions separately.",
   pbmc = "Genes of 2,638 peripheral blood mononuclear cells (10x Genomics PBMC 3k; Zheng et al. 2017, Nat Commun 8:14049; CC BY 4.0), embedded by their expression across cells (metacells, PCA, UMAP). Colour = the cell type where each gene is specifically expressed.",
   gwas = "Lead associations for Alzheimer's disease from Bellenguez et al. 2022, Nat Genet 54:412-436 (GWAS Catalog GCST90027158; GRCh38).",
+  fly_immune = "Drosophila melanogaster genes induced by bacterial or fungal infection through the Toll and Imd pathways: antimicrobial peptides, Bomanins, peptidoglycan-recognition proteins, Turandots, complement-like proteins and pathway components (reviewed in Lemaitre & Hoffmann 2007, Annu Rev Immunol 25:697-743). Their promoters carry \u03baB sites bound by the NF-\u03baB factors Relish (Rel), Dif and Dorsal (dl).",
   metabolites = "Metabolites raised in metastatic prostate cancer and validated in the study (Sreekumar et al. 2009, Nature 457:910-914): sarcosine, uracil, kynurenine, glycerol 3-phosphate, leucine and proline.",
   mirna = "microRNAs up-regulated in at least 3 of 6 solid cancers vs normal tissue (Volinia et al. 2006, PNAS 103:2257-2261, Table 2), with 2006 names mapped to current miRBase names.",
   hallmark = "The MSigDB Hallmark collection (Liberzon et al. 2015, Cell Systems 1:417-425).",
   lihc = "TCGA liver hepatocellular carcinoma (PanCancer Atlas; Cancer Genome Atlas Research Network 2017, Cell 169:1327) via cBioPortal: RNA-seq (log2 RSEM + 1) of 365 tumours for the genes of ten MSigDB Hallmark sets, with overall and progression-free survival and stage (built by data-raw/build_survival_example.R).")
+
+# Fly genes induced by infection (Toll and Imd pathways): the fly example of transcription factors (RcisTarget),
+# where the NF-kB factors Relish, Dif and Dorsal should rank high. FlyBase symbols.
+FLY_IMMUNE_GENES <- c(
+  # antimicrobial peptides
+  "Drs", "Mtk", "DptA", "DptB", "AttA", "AttB", "AttC", "AttD", "CecA1", "CecA2", "CecB", "CecC", "Def", "Dro", "Listericin", "IBIN",
+  # Bomanins (immune-induced peptides)
+  "BomS1", "BomS2", "BomS3", "BomS5", "BomBc1", "BomBc2", "BomT1", "IM4", "IM14",
+  # recognition and negative regulation
+  "PGRP-SA", "PGRP-SB1", "PGRP-SD", "PGRP-LB", "PGRP-SC2", "PGRP-LF", "GNBP3", "pirk",
+  # Turandots, complement-like and other induced genes
+  "TotA", "TotC", "TotM", "edin", "Tep1", "Tep2",
+  # Toll pathway proteases and serpins, and the NF-kB factors themselves
+  "nec", "SPE", "spz", "psh", "modSP", "Spn88Ea", "cact", "Rel", "Dif", "dl")
 
 .example_file <- function(name) {
   f <- getExamplesPath(name)
@@ -380,6 +395,7 @@ example_input <- function(kind = EXAMPLE_KINDS) {
     expression = list(text = .table_text(.example_file("airway_counts.tsv")), fileName = "flame_example_airway_counts.tsv",
                       source = paste("Raw counts of the 4,000 most variable expressed genes;", EXAMPLE_SOURCES$airway)),
     reduction = list(text = .table_text(.example_file("pbmc3k_gene_umap.tsv")), fileName = "flame_example_pbmc3k_gene_umap.tsv", source = EXAMPLE_SOURCES$pbmc),
+    fly_immune = list(text = paste(FLY_IMMUNE_GENES, collapse = "\n"), fileName = "flame_example_fly_immune_genes.txt", source = EXAMPLE_SOURCES$fly_immune),
     metabolites = {
       me <- .example_file("metabolites_sreekumar2009.tsv")
       list(text = paste(me$metabolite, collapse = "\n"), fileName = "flame_example_metabolites.txt", source = EXAMPLE_SOURCES$metabolites)

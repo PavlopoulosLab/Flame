@@ -1,7 +1,7 @@
 import { StagedTableText, TableTextArea } from '../../components/TableTextArea'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE, api, saveText } from '../../api/client'
-import { useConfig, useCreateList, useDeleteList, useListLimits } from '../../api/hooks'
+import { useConfig, useCreateList, useDeleteList, useFreeListName, useListLimits } from '../../api/hooks'
 import type { AnalyteList } from '../../api/types'
 import { Plot } from '../../components/charts'
 import { BusyBar, CopyButton, ErrorNote, Field, FileDrop, IdFormatSelect, Modal, ModalPaletteContext, Note, OrganismPicker, Segmented, Spinner } from '../../components/ui'
@@ -149,9 +149,14 @@ export function SaveList({
   onCreated: (l: AnalyteList) => void
   extra?: React.ReactNode
 }) {
-  const [name, setName] = useState(defaultName)
+  // The suggested name is one no list uses yet ("My genes", then "My genes (2)", …), so saving another list needs no
+  // renaming; it follows the workspace's lists until the user types a name of their own.
+  const suggested = useFreeListName(defaultName)
+  const [name, setName] = useState(suggested)
+  const [edited, setEdited] = useState(false)
   const create = useCreateList()
-  useEffect(() => setName(defaultName), [defaultName])
+  useEffect(() => setEdited(false), [defaultName])
+  useEffect(() => { if (!edited) setName(suggested) }, [suggested, edited])
   // A selection larger than a list may hold keeps its first IDs (in the caller's order), and says so.
   const { maxIds } = useListLimits()
   const over = !scores && ids.length > maxIds
@@ -160,7 +165,7 @@ export function SaveList({
     <div className="save-list">
       <div className="save-list-fields">
         <Field label="List name">
-          <input className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+          <input className="input" value={name} maxLength={80} onChange={(e) => { setEdited(true); setName(e.target.value) }} />
         </Field>
         {showOrganism && setOrganism && <OrganismPicker value={organism} onChange={(t) => setOrganism(t)} />}
         {showFormat && setIdFormat && <IdFormatSelect value={idFormat} onChange={setIdFormat} label="ID type" />}
@@ -175,7 +180,7 @@ export function SaveList({
           disabled={!ids.length || !name.trim() || create.isPending}
           onClick={() =>
             create.mutate(
-              { name: name.trim(), ids, scores, organismTaxId: organism, idFormat, meta, uniqueName: false },
+              { name: name.trim(), ids, scores, organismTaxId: organism, idFormat, meta, uniqueName: !edited },
               { onSuccess: onCreated },
             )
           }

@@ -20,7 +20,8 @@
 }
 
 #* Start an analysis. Body: { type, listId?, ... }
-#* type: tf | kinase (regulators of a list; kinase takes method = kea3 (default) | x2k)
+#* type: tf | kinase (regulators of a list; kinase takes method = kea3 (default) | x2k;
+#*   tf takes method = chea3 (human lists) | rcistarget (fly lists), by default the one for the list's organism)
 #* @post /
 #* @serializer flamejson
 function(req, res) {
@@ -34,11 +35,24 @@ function(req, res) {
     id <- switch(type,
       tf = , kinase = {
         g <- .analysis_genes(ws, b)
-        if (!identical(as.integer(g$taxid), 9606L)) api_abort(400, "Regulator analysis uses human gene symbols; convert or map orthologs to human first.")
-        # Kinases: KEA3 (default) or X2K (kinases upstream of the transcription factors of the list)
-        method <- if (type == "kinase") tolower(as.character(b$method %||% "kea3"))[1] else "chea3"
+        taxid <- as.integer(g$taxid)
+        # Kinases: KEA3 (default) or X2K (kinases upstream of the transcription factors of the list).
+        # Transcription factors: ChEA3 for human lists, RcisTarget (motif enrichment) for fly lists.
+        # (a TF method left out or not one of these follows the list's organism, as before methods existed)
+        method <- tolower(as.character(b$method %||% ""))[1]
+        if (type == "kinase" && !nzchar(method)) method <- "kea3"
         if (type == "kinase" && !method %in% c("kea3", "x2k")) api_abort(400, "method must be kea3 or x2k.")
-        if (method == "x2k") {
+        if (type == "tf" && !method %in% c("chea3", "rcistarget")) method <- if (taxid %in% cistarget_organisms()) "rcistarget" else "chea3"
+        if (method == "rcistarget") {
+          if (!taxid %in% cistarget_organisms())
+            api_abort(400, "RcisTarget in Flame covers Drosophila melanogaster lists. For a human list use ChEA3.")
+          submit_task(ws, type, "cistarget_tfs", list(genes = g$ids, taxid = taxid), paste("Transcription factors (RcisTarget) of", g$name),
+                      b$listId, list(method = "rcistarget", taxid = taxid))
+        } else if (!identical(taxid, 9606L)) {
+          api_abort(400, if (type == "tf" && taxid %in% cistarget_organisms())
+            "ChEA3 uses human gene symbols. For a fly list choose RcisTarget, or map the list to human orthologs first."
+            else "Regulator analysis uses human gene symbols; convert or map orthologs to human first.")
+        } else if (method == "x2k") {
           submit_task(ws, type, "x2k_kinases", list(genes = g$ids), paste("Kinases (X2K) of", g$name), b$listId, list(method = "x2k"))
         } else {
           label <- paste(if (type == "tf") "Transcription factors" else "Kinases", "of", g$name)

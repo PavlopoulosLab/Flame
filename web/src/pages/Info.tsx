@@ -89,6 +89,7 @@ const RELATED: { title: string; items: Related[] }[] = [
   ] },
   { title: 'Regulators, drugs and cell types', items: [
     { name: 'ChEA3', url: 'https://maayanlab.cloud/chea3/', logo: D('chea3'), logoBg: '#333333', text: 'Transcription factor enrichment.' },
+    { name: 'RcisTarget', url: 'https://bioconductor.org/packages/RcisTarget/', text: 'Transcription factors of fly lists from DNA motifs near the genes (cisTarget dm6 databases).' },
     { name: 'KEA3', url: 'https://maayanlab.cloud/kea3/', logo: D('kea3'), text: 'Kinases whose substrates are in your list.' },
     { name: 'X2K', url: 'https://maayanlab.cloud/X2K/', logo: D('x2k'), text: 'Kinases upstream of the transcription factors of a signature, with their network.' },
     { name: 'LINCS L1000', url: 'https://lincsproject.org/', logo: D('lincs'), text: 'Drug and CRISPR perturbation signatures.' },
@@ -269,7 +270,7 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
     ['POST', '/api/v1/comparisons/arena3d', 'Open the comparison in Arena3D (one layer per run, a genes layer).'],
   ] },
   { title: 'Regulators, drugs and other analyses', rows: [
-    ['POST', '/api/v1/analyses', 'Start a background analysis; returns its id. type = tf | kinase (listId; ChEA3 / KEA3, human; kinase takes method = kea3 (default) | x2k) · drugs (upListId, downListId, kind = chemical | crispr; LINCS L1000) · modules (listId, score; STRING + Louvain + g:Profiler) · robustness (listId, sources[]) · metabolites (text, name, organismTaxId; KEGG).'],
+    ['POST', '/api/v1/analyses', 'Start a background analysis; returns its id. type = tf | kinase (listId; ChEA3 / KEA3, human; tf takes method = chea3 (human) | rcistarget (fly), by default the one for the list organism; kinase takes method = kea3 (default) | x2k) · drugs (upListId, downListId, kind = chemical | crispr; LINCS L1000) · modules (listId, score; STRING + Louvain + g:Profiler) · robustness (listId, sources[]) · metabolites (text, name, organismTaxId; KEGG).'],
     ['GET', '/api/v1/analyses', 'Analyses of the workspace with status and progress (stored with the workspace and its session files).'],
     ['DELETE', '/api/v1/analyses/{id}', 'Remove an analysis (stops it if still running).'],
     ['PATCH', '/api/v1/analyses/{id}', 'Give an analysis your own title: {name} (empty: back to the automatic label).'],
