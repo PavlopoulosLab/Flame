@@ -461,7 +461,7 @@ export function GenePicker({ r, mode, onCreated }: { r: GeneResult; mode: FetchM
   const unscored = scored?.unscored ?? []
   // One-click save from the top of the results (the full form with name, organism and ID type is at the bottom).
   const saveNow = (enrich: boolean) => quickSave.mutate(
-    { name: name.slice(0, 70), ids, scores, organismTaxId: organism, idFormat, meta, uniqueName: false },
+    { name: name.slice(0, 70), ids, scores, organismTaxId: organism, idFormat, meta, uniqueName: true },   // "name (2)" if taken
     { onSuccess: (l) => onCreated(l, { enrich }) })
   return (
     <div className="stack-sm fetch-genes">

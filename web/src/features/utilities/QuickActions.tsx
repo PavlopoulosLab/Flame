@@ -1,7 +1,7 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState } from 'react'
 import { api, asset, getWorkspaceId, saveText } from '../../api/client'
-import { LIST_CONTENT_CACHES, useConfig, useCreateList } from '../../api/hooks'
+import { LIST_CONTENT_CACHES, useConfig, useCreateList, useFreeListName } from '../../api/hooks'
 import type { AnalyteList } from '../../api/types'
 import { NetworkGraph, type NetworkHandle } from '../../components/charts'
 import { LayoutSelect, NetworkOptions } from '../../components/NetworkOptions'
@@ -93,7 +93,10 @@ function MappingTable({ rows, targetKey, chosen, setChosen }: { rows: MapRow[]; 
 }
 
 export function SaveDerived({ ids, defaultName, taxid, idFormat, meta, onDone }: { ids: string[]; defaultName: string; taxid: number; idFormat: string; meta: Record<string, unknown>; onDone: () => void }) {
-  const [name, setName] = useState(defaultName)
+  // Shows the name the list will get: "Targets of X", or "Targets of X (2)" if a list has it (until the user types one).
+  const suggested = useFreeListName(defaultName)
+  const [typed, setName] = useState<string | null>(null)
+  const name = typed ?? suggested
   const create = useCreateList()
   return (
     <div className="save-list">
