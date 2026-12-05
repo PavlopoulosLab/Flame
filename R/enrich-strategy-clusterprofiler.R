@@ -219,8 +219,8 @@ execute_gsea_run <- function(lst, params, customSets = NULL) {
   flame_progress(0.08, sprintf("Mapping %d ranked genes to NCBI Gene IDs", length(ids)))
   # Plain Entrez Gene numbers need numeric_ns, else g:Profiler does not resolve them (as for ORA).
   entrez <- isTRUE(lst$idFormat %in% c("ENTREZGENE_ACC", "ENTREZGENE")) && all(grepl("^[0-9]+$", ids))
-  conv <- gprofiler2::gconvert(ids, organism = shortName, target = "ENTREZGENE_ACC", numeric_ns = if (entrez) "ENTREZGENE_ACC" else "",
-                               mthreshold = 1, filter_na = TRUE)
+  conv <- gconvert_entrez(ids, organism = shortName, numeric_ns = if (entrez) "ENTREZGENE_ACC" else "",
+                          mthreshold = 1, filter_na = TRUE)
   if (is.null(conv) || !nrow(conv)) stop("The list's IDs could not be mapped to NCBI Gene IDs.")
   ct <- data.frame(input = conv$input, target = as.character(conv$target), name = conv$name, stringsAsFactors = FALSE)
   sc <- scores[match(ct$input, ids)]

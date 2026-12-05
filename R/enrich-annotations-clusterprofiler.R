@@ -126,8 +126,8 @@ cp_symbols <- function(taxid, ids) {
                                                     multiVals = "first")), error = function(e) NULL)
   } else {
     short <- ORGANISMS$short_name[which(ORGANISMS$taxid == taxid)][1]
-    conv <- tryCatch(suppressMessages(gprofiler2::gconvert(ids, organism = short, target = "ENTREZGENE", numeric_ns = "ENTREZGENE_ACC",
-                                                            mthreshold = 1, filter_na = TRUE)),
+    conv <- tryCatch(suppressMessages(gconvert_entrez(ids, organism = short, numeric_ns = "ENTREZGENE_ACC",
+                                                      mthreshold = 1, filter_na = TRUE)),
                      error = function(e) NULL)
     if (!is.null(conv) && nrow(conv)) stats::setNames(as.character(conv$name), conv$input) else NULL
   }

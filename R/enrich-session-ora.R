@@ -647,14 +647,17 @@ ORAEnrichmentSession <- R6::R6Class(
     #' gProfiler-based gene conversion
     gprofilerConvert = function(geneList, namespace, numericNs = "") {
       organismShortName <- ORGANISMS[ORGANISMS$taxid == self$organism, ]$short_name
-      result <- gprofiler2::gconvert(
-        geneList,
-        organism = organismShortName,
-        target = namespace,
-        numeric_ns = numericNs,
-        mthreshold = 1,
-        filter_na = TRUE
-      )
+      # NCBI Gene IDs: gconvert_entrez also finds them where g:Profiler has no ENTREZGENE_ACC (fly).
+      result <- if (identical(namespace, "ENTREZGENE_ACC")) {
+        gconvert_entrez(geneList, organism = organismShortName, numeric_ns = numericNs, mthreshold = 1, filter_na = TRUE)
+      } else {
+        ask <- function(ns) gprofiler2::gconvert(geneList, organism = organismShortName, target = namespace,
+                                                 numeric_ns = ns, mthreshold = 1, filter_na = TRUE)
+        r <- ask(numericNs)
+        # Plain Entrez numbers of an organism without ENTREZGENE_ACC are read as ENTREZGENE.
+        if ((is.null(r) || !nrow(r)) && identical(numericNs, "ENTREZGENE_ACC")) r <- ask("ENTREZGENE")
+        r
+      }
       if (!is.null(result) && nrow(result) > 0) {
         result <- result[, c("input", "target", "name")]
         return(result)
