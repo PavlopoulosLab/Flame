@@ -54,3 +54,24 @@ gconvert_ids <- function(ids, organism, target_namespace, mthreshold = Inf, filt
     return(NULL)
   })
 }
+
+#' g:Convert to NCBI Gene IDs for any organism
+#'
+#' g:Profiler keeps NCBI Gene numbers under ENTREZGENE_ACC for most organisms, but under
+#' ENTREZGENE for some (D. melanogaster has no ENTREZGENE_ACC at all, so asking for it maps
+#' nothing). When ENTREZGENE_ACC finds nothing, this asks again under ENTREZGENE and keeps the
+#' numeric targets. `numeric_ns` is "" or "ENTREZGENE_ACC" (plain numbers in the input) and
+#' follows the same fallback. Returns gconvert's frame, or NULL.
+gconvert_entrez <- function(ids, organism, numeric_ns = "", mthreshold = 1, filter_na = TRUE) {
+  ask <- function(target, ns) {
+    out <- suppressMessages(gprofiler2::gconvert(ids, organism = organism, target = target, numeric_ns = ns,
+                                                 mthreshold = mthreshold, filter_na = filter_na))
+    if (is.null(out) || !nrow(out)) NULL else out
+  }
+  out <- ask("ENTREZGENE_ACC", numeric_ns)
+  if (!is.null(out)) return(out)
+  out <- ask("ENTREZGENE", if (nzchar(numeric_ns)) "ENTREZGENE" else "")
+  if (is.null(out)) return(NULL)
+  out <- out[grepl("^[0-9]+$", as.character(out$target)), , drop = FALSE]
+  if (nrow(out)) out else NULL
+}
