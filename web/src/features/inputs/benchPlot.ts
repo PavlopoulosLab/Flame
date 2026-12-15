@@ -1,4 +1,4 @@
-// Bench data figures, GraphPad-style: bar, scatter-dot, box, violin or stacked bar charts of the
+// Bench data figures: bar, scatter-dot, box, violin or stacked bar charts of the
 // values per group and target, with points (shape, size, jitter), error bars (SD / SEM / 95% CI),
 // p-value brackets, axis titles and ranges, log scale, an optional axis break and the figure size.
 import { autoBreak, nice } from '../../lib/axisBreak'
@@ -15,7 +15,7 @@ export interface PlotOpts {
   width: number
   points: boolean
   shape: Shape
-  /** A different shape for each group (in the order above), as Prism does. */
+  /** A different shape for each group (in the order above). */
   shapePerGroup: boolean
   hollow: boolean
   pointSize: number
@@ -324,7 +324,7 @@ export function benchFigure(res: FigInput, o: PlotOpts, colorOf: (group: string,
         out.push({ type: 'violin', name: g, showlegend: ai === 0 && !one && ti === 0, legendgroup: g, yaxis: ax, x: v.map(() => pos(ti, gi)), y: v,
           width: w, hoverinfo: 'y', line: { color: bw ? ink : fill(gi), width: 1.3 }, fillcolor: bw ? fill(gi) : fill(gi) + '40',
           bandwidth: bwd, spanmode: 'soft', scalemode: 'width', points: false, meanline: { visible: false },
-          // median and quartiles as a thin box inside, as in Prism
+          // median and quartiles as a thin box inside
           box: { visible: true, width: 0.18, fillcolor: bw ? '#ffffff' : '#ffffff', line: { color: bw ? ink : fill(gi), width: 1.3 } } })
       })
     }

@@ -3,7 +3,7 @@ import { offeredTests, POSTHOC, posthocsFor, resolvePosthoc, resolveTest, TESTS,
 
 /**
  * The statistical test, its multiple-comparisons test, which comparisons, the correction across rows
- * and (one-sample tests) the hypothetical value, offered as in GraphPad Prism for the number of groups.
+ * and (one-sample tests) the hypothetical value, offered for the number of groups.
  */
 export function BenchTestControls({ s, set, k, rows, canRatio, foldScale, autoHypo }: {
   s: StatOpts; set: (f: (s: StatOpts) => StatOpts) => void

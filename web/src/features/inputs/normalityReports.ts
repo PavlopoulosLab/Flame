@@ -1,4 +1,4 @@
-// Bench Data, "Which test?": the normality tables as on screen (GraphPad Prism's layout) and their export.
+// Bench Data, "Which test?": the normality tables as on screen (one column per group) and their export.
 import { buildXlsx } from '../../lib/xlsx'
 import type { TestId } from './benchTests'
 import { delimited, textTable, zipTables, type Table } from './benchReports'
@@ -15,17 +15,17 @@ export interface NormResult {
   recommendation: { test: TestId; log: boolean; label: string; why: string[] }
 }
 
-/** Prism's layout: 4 decimals, "<0.0001"; the Kolmogorov–Smirnov p-value is only known to be > 0.1 above that. */
-export const pPrism = (p: number | null, ks = false) => (p == null || !Number.isFinite(p) ? '' : p < 0.0001 ? '<0.0001' : ks && p > 0.1 ? '>0.1000' : p.toFixed(4))
+/** 4 decimals, "<0.0001"; the Kolmogorov–Smirnov p-value is only known to be > 0.1 above that. */
+export const pFixed4 = (p: number | null, ks = false) => (p == null || !Number.isFinite(p) ? '' : p < 0.0001 ? '<0.0001' : ks && p > 0.1 ? '>0.1000' : p.toFixed(4))
 export const stars = (p: number) => (p < 0.0001 ? '****' : p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : 'ns')
-export const PRISM_TESTS: { key: 'anderson' | 'dagostino' | 'shapiro' | 'ks'; name: string; stat: string }[] = [
+export const NORMALITY_TESTS: { key: 'anderson' | 'dagostino' | 'shapiro' | 'ks'; name: string; stat: string }[] = [
   { key: 'anderson', name: 'Anderson-Darling test', stat: 'A2*' }, { key: 'dagostino', name: "D'Agostino & Pearson test", stat: 'K2' },
   { key: 'shapiro', name: 'Shapiro-Wilk test', stat: 'W' }, { key: 'ks', name: 'Kolmogorov-Smirnov test', stat: 'KS distance' }]
 export const statTxt = (t: NormTest, ks: boolean) => t.status === 'invalid' && t.stat == null ? 'Invalid input data' : t.status === 'small' ? 'n too small' : t.stat == null ? '' : t.stat.toFixed(ks ? 3 : 4)
 export const passMark = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? '' : p >= 0.05 ? ' ✓' : ' ✗')
 
 /**
- * One table per row (gene or readout), laid out as on screen and in Prism: a first column with the test and the
+ * One table per row (gene or readout), laid out as on screen: a first column with the test and the
  * quantity, then one column per group. Cells are the text shown on screen, so the files match what the user sees.
  */
 export function normalityTables(res: NormResult): Table[] {
@@ -33,19 +33,19 @@ export function normalityTables(res: NormResult): Table[] {
     const cols = [{ key: 'item', label: res.rows.length > 1 ? rw.target : 'Test for normal distribution', kind: 'text' as const },
       ...rw.groups.map((g, j) => ({ key: `g${j}`, label: g.group, kind: 'text' as const }))]
     const line = (item: string, cell: (g: GroupNorm) => string) => ({ item, ...Object.fromEntries(rw.groups.map((g, j) => [`g${j}`, cell(g)])) })
-    const rows: Table['rows'] = PRISM_TESTS.flatMap((t) => {
+    const rows: Table['rows'] = NORMALITY_TESTS.flatMap((t) => {
       const ks = t.key === 'ks'
       return [
         { item: t.name },
         line(t.stat, (g) => statTxt(g.tests[t.key], ks)),
-        line('P value', (g) => pPrism(g.tests[t.key].p, ks)),
+        line('P value', (g) => pFixed4(g.tests[t.key].p, ks)),
         line('Passed normality test (alpha=0.05)?', (g) => { const p = g.tests[t.key].p; return p == null ? '' : p > 0.05 ? 'Yes' : 'No' }),
         line('P value summary', (g) => { const p = g.tests[t.key].p; return p == null ? '' : stars(p) }),
       ]
     })
     rows.push(line('Number of values', (g) => String(g.n)))
     if (!res.log) rows.push(line('P(lognormal)', (g) => (g.lognormal == null ? '' : `${Math.round(g.lognormal * 100)}%`)))
-    if (rw.equalSD) rows.push({ item: `Equal SDs (${rw.equalSD.name})`, g0: `p = ${pPrism(rw.equalSD.p)}${passMark(rw.equalSD.p)}` })
+    if (rw.equalSD) rows.push({ item: `Equal SDs (${rw.equalSD.name})`, g0: `p = ${pFixed4(rw.equalSD.p)}${passMark(rw.equalSD.p)}` })
     return { id: res.rows.length > 1 ? `normality_${i + 1}` : 'normality', title: res.rows.length > 1 ? `Normality: ${rw.target}` : 'Normality tests', cols, rows }
   })
   const r = res.recommendation

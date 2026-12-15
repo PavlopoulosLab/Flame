@@ -25,7 +25,7 @@ async function figurePng(): Promise<string | null> {
 /** The table to export: the one chosen while it still exists (e.g. not the two-way ANOVA after a one-way test), else all. */
 export const exportChoice = (which: string, ids: string[]) => (which === 'all' || ids.includes(which) ? which : 'all')
 
-/** Export the statistics as tables, in many formats, or copy one table to paste into Excel or Prism. */
+/** Export the statistics as tables, in many formats, or copy one table to paste into Excel or another program. */
 export function BenchExport({ res, name = '' }: { res: ExportResult; /** One gene / readout shown: in the file names. */ name?: string }) {
   const tables = useMemo(() => resultTables(res), [res])
   const [pick, setWhich] = useState('all')
@@ -69,7 +69,7 @@ export function BenchExport({ res, name = '' }: { res: ExportResult; /** One gen
             <button key={f.id} type="button" className="btn btn-secondary btn-sm" title={f.title} disabled={!!busy} onClick={() => save(f.id)}>{busy === f.id ? '…' : f.label}</button>
           ))}
         </span>
-        <button type="button" className="btn btn-ghost btn-sm" title="Copy the table (tab-separated) to paste into Excel, Prism or a lab notebook" onClick={copy}>{copied ? 'Copied' : 'Copy as table'}</button>
+        <button type="button" className="btn btn-ghost btn-sm" title="Copy the table (tab-separated) to paste into Excel, another program or a lab notebook" onClick={copy}>{copied ? 'Copied' : 'Copy as table'}</button>
       </div>
       <p className="muted small">{which === 'all' ? 'Everything: comparisons, descriptive statistics, values' : chosen[0]?.title}
         {which === 'all' && tables.length > 3 ? `, ${tables.slice(3).map((t) => t.title.toLowerCase()).join(', ')}` : ''}.

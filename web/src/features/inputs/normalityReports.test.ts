@@ -24,7 +24,7 @@ describe('normalityTables', () => {
     expect(row('Passed normality test (alpha=0.05)?', 2)).toMatchObject({ g0: 'Yes', g1: 'No' })
     expect(row('P value summary', 2)).toMatchObject({ g0: 'ns', g1: '**' })
     expect(row('A2*')).toMatchObject({ g0: 'n too small' })
-    expect(row('P value', 3)).toMatchObject({ g0: '>0.1000' })                               // KS, as Prism
+    expect(row('P value', 3)).toMatchObject({ g0: '>0.1000' })                               // KS: only known to be > 0.1
     expect(row('Number of values')).toMatchObject({ g0: '6', g1: '6' })
     expect(row('P(lognormal)')).toMatchObject({ g0: '42%' })
     expect(row('Equal SDs (Brown-Forsythe test)')).toMatchObject({ g0: 'p = 0.3100 ✓' })

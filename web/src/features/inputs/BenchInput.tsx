@@ -18,7 +18,7 @@ import { plural } from '../../lib/format'
 
 type Helper = 'none' | 'qpcr' | 'western' | 'facs'
 interface Comparison { a: string; b: string; diff: number; lo: number | null; hi: number | null; p: number; stars: string; fold?: number; pRaw?: number
-  /** Test details (pooled-error and Welch-type multiple comparisons, as Prism): group means and n, SE of the difference, statistic, DF. */
+  /** Test details (pooled-error and Welch-type multiple comparisons): group means and n, SE of the difference, statistic, DF. */
   m1?: number; m2?: number; n1?: number; n2?: number; se?: number; stat?: number; df?: number; statName?: 'q' | 't' }
 interface Target {
   target: string; error?: string; notes?: string[]
@@ -64,8 +64,8 @@ export const benchStatNames = (cs: { stat?: number; statName?: 'q' | 't' }[]) =>
   const s = [...new Set(cs.filter((c) => c.stat != null).map((c) => c.statName ?? 't'))]
   return s.length ? s.join(' / ') : 't'
 }
-/** Prism's P value summary. */
-export const prismStars = (p: number) => (p < 0.0001 ? '****' : p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : 'ns')
+/** P value summary as stars. */
+export const pStars = (p: number) => (p < 0.0001 ? '****' : p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : 'ns')
 /** Stacked bars need two or more tested rows (not the reference genes or the normalising row). */
 export const benchCanStack = (rowNames: string[], helper: string, refs: string[], loading: string) =>
   rowNames.filter((r) => !(helper === 'qpcr' && refs.includes(r)) && r !== loading).length > 1
@@ -108,7 +108,7 @@ const num = (x: number | null | undefined, d = 2) => (x == null || !Number.isFin
 /**
  * Bench Data: paste a small table (qPCR Ct, band intensities, FACS percentages or any measurements
  * per group), get a sensible test and a clean figure, and send the genes to Flame. A quick, generic
- * tool, not a replacement for Prism, qbase+ or FlowJo.
+ * tool, not a replacement for dedicated statistics or analysis software.
  */
 export function BenchInput({ title, example, onClose, onCreated }: { title: string; example?: boolean; onClose: () => void; onCreated: (l: AnalyteList) => void }) {
   const [text, setText] = useState('')
@@ -298,7 +298,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
           }}
           options={[{ value: 'normality', label: 'Which test? (normality)' }, { value: 'generic', label: 'Bench Data (values ready)' }, { value: 'ddct', label: 'qPCR ΔΔCt (raw Ct values)' }]} />
         <p className="muted small">{mode === 'normality'
-          ? 'Not sure which test to use? Upload your values and group the samples: GraphPad Prism\'s normality tests (D\'Agostino–Pearson, Anderson–Darling, Shapiro–Wilk, Kolmogorov–Smirnov) and an equal-SD check suggest a t test, ANOVA or non-parametric test, which you can then run here.'
+          ? 'Not sure which test to use? Upload your values and group the samples: normality tests (D\'Agostino–Pearson, Anderson–Darling, Shapiro–Wilk, Kolmogorov–Smirnov) and an equal-SD check suggest a t test, ANOVA or non-parametric test, which you can then run here.'
           : mode === 'ddct'
             ? 'Raw Ct values, genes in rows and samples in columns, including one or more reference genes: Flame computes ΔCt, ΔΔCt and the fold changes (2^−ΔΔCt).'
             : 'Values you already have, e.g. processed in Excel: fold changes (including qPCR 2^−ΔΔCt), normalised band intensities, % viability, pg/mL, reporter ratios, % of cells. Samples in columns, genes or readouts in rows. Normalising to a row is optional.'}</p>
@@ -464,7 +464,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
             </table></div>
             {tested.some((t) => t.comparisons!.some((c) => c.stat != null)) && (
               <details className="stack-sm">
-                <summary className="small"><strong>Test details</strong> (group means, SE of the difference, {statNames} and degrees of freedom, as in Prism)</summary>
+                <summary className="small"><strong>Test details</strong> (group means, SE of the difference, {statNames} and degrees of freedom)</summary>
                 <div className="table-scroll"><table className="table compact">
                   <thead><tr>{tested.length > 1 && <th>Gene / target</th>}<th>Comparison</th><th className="num">Mean 1</th><th className="num">Mean 2</th><th className="num">Mean diff.</th><th className="num">SE of diff.</th>
                     <th className="num">n1</th><th className="num">n2</th><th className="num">{statNames}</th><th className="num">DF</th><th className="num">Adjusted p (multiple comparisons)</th><th>Summary</th>
@@ -473,7 +473,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
                     <tr key={`d-${t.target}-${c.a}-${c.b}`}>{tested.length > 1 && <td>{t.target}</td>}<td className="small">{c.a} vs {c.b}</td>
                       <td className="num">{num(c.m1, 4)}</td><td className="num">{num(c.m2, 4)}</td><td className="num">{num(c.diff, 4)}</td><td className="num">{num(c.se, 4)}</td>
                       <td className="num">{c.n1}</td><td className="num">{c.n2}</td><td className="num">{num(c.stat, 3)}{statNames.includes('/') ? ` (${c.statName ?? 't'})` : ''}</td><td className="num">{num(c.df, c.df != null && Number.isInteger(c.df) ? 0 : 2)}</td>
-                      <td className="num">{dp.post < 0.0001 ? '<0.0001' : dp.post.toFixed(4)}</td><td><strong>{prismStars(dp.post)}</strong></td>
+                      <td className="num">{dp.post < 0.0001 ? '<0.0001' : dp.post.toFixed(4)}</td><td><strong>{pStars(dp.post)}</strong></td>
                       {acrossCol && <td className="num">{dp.across != null ? fmtP(dp.across) : ''}</td>}</tr>
                   ) }))}</tbody>
                 </table></div>

@@ -1,7 +1,7 @@
 # =============================================================================
 # FLAME core: bench data (quick statistics and figures for small experiments)
 # =============================================================================
-# A generic, quick tool, not a replacement for Prism, qbase+ or FlowJo: paste a
+# A generic, quick tool, not a replacement for dedicated statistics or analysis software: paste a
 # small table, get a sensible test and a figure, and send the genes to Flame.
 #
 #   Column table   one column per group, one row per replicate (one target)
