@@ -15,7 +15,7 @@ import { UndoRedoButtons } from '../components/Undo'
 import { useHistory } from '../lib/history'
 import { useNetworkStyle } from '../lib/networkStyle'
 import { LayoutSelect, NetworkOptions } from '../components/NetworkOptions'
-import { BarchartView, ChordView, CircosView, DotplotView, HeatmapView, HiveView, NetworkView, SankeyView, ScatterView, TABLE_COLUMNS, TableView, defaultBarColor, type ViewProps, type ViewSettings } from '../features/results/views'
+import { BarchartView, ChordView, CircosView, DotplotView, HeatmapView, HiveView, NetworkView, PathwayLinks, SankeyView, ScatterView, TABLE_COLUMNS, TableView, defaultBarColor, type ViewProps, type ViewSettings } from '../features/results/views'
 import { svgSource } from '../components/viz'
 import { openImageExport, usePlainSelection } from '../lib/imageExport'
 import { saveXlsx, sheetsByCategory, termSheetRows } from '../lib/xlsx'
@@ -820,33 +820,6 @@ export function ExportMenu({ items, label = 'Export' }: { items: { label: string
   )
 }
 
-/** Pathway maps (KEGG with the genes coloured, Reactome with genes flagged), ontology pages and cross-database searches for one term. */
-function PathwayLinks({ runId, termId }: { runId: string; termId: string }) {
-  const q = useQuery({
-    queryKey: ['pathway-links', getWorkspaceId(), runId, termId],
-    queryFn: () => api<{ links: { label: string; url: string; group: string }[]; notes: string[] }>(`/runs/${encodeURIComponent(runId)}/pathway-links`, { body: { termId } }),
-    staleTime: Infinity,
-  })
-  if (q.isLoading) return <p className="muted small">Finding pathway maps…</p>
-  if (!q.data) return null
-  const groups = [...new Set(q.data.links.map((l) => l.group))]
-  return (
-    <div className="pathway-links">
-      {groups.map((g) => (
-        <div key={g}>
-          <div className="link-menu-group">{g}</div>
-          <ul className="plain-list">
-            {q.data!.links.filter((l) => l.group === g && isHttpUrl(l.url)).map((l) => (
-              <li key={l.url}><a href={l.url} target="_blank" rel="noopener noreferrer">{l.label} ↗</a></li>
-            ))}
-          </ul>
-        </div>
-      ))}
-      {q.data.notes.map((n) => <p key={n} className="muted small">{n}</p>)}
-    </div>
-  )
-}
-
 type GeneRank = 'selected' | 'all' | 'score' | 'input'
 interface RankedGene { gene: string; inSelected: number; inAll: number; score: number | null; position: number | null; terms: string[] }
 
@@ -1016,7 +989,7 @@ function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onCle
                 <div className="gene-chips">{splitGenes(t.genes).slice(0, 40).map((g) => <span key={g} className="gene"><LinkMenu label={g} links={geneLinks(g, taxid)} /></span>)}
                   {splitGenes(t.genes).length > 40 && <span className="muted small">+{splitGenes(t.genes).length - 40} more (copy to get all)</span>}</div>
                 {isHttpUrl(t.link) && <a href={t.link} target="_blank" rel="noopener noreferrer">Open in {termLinkProvider(t.link, t.source, config?.linkProviders)} ↗</a>}
-                <PathwayLinks runId={runOf(t)} termId={t.id} />
+                <PathwayLinks from={{ runId: runOf(t) }} termId={t.id} />
               </div>
             )}
           </li>

@@ -354,6 +354,7 @@ const TOPICS: Topic[] = [
           <li><strong>Bubble plot</strong> — mean fold enrichment against combined significance; bubble size = agreement.</li>
           <li><strong>Heatmap</strong> — −log10 p per term and run; blank cells mean the run did not report the term.</li>
         </ul>
+        <p><strong>KEGG maps.</strong> As in a run's results, a KEGG term's ID has a <em>● map</em> badge in the table, and the <em>Selected</em> panel lists the maps below the term's genes. The badge opens the organism's KEGG map with the genes of the active runs that found the term, <strong>coloured by run</strong> — red for genes every one of those runs found, one colour per run for the genes only that run found (blue, orange, green…), and pink for genes some of the runs found (three runs or more). The <em>Selected</em> panel also lists one map per run, as in that run's own results (red, or coloured by score for ranked lists), with the Reactome, ontology and search links of the other terms. A term only one run found opens that run's map.</p>
         <h3>Statistics</h3>
         <p>The <em>Statistics</em> tab measures how far the runs agree — whether they are different tools on the same list, the same tool on different lists, or different strategies (ORA vs GSEA):</p>
         <ul>

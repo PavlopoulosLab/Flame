@@ -24,6 +24,7 @@ import { useHistory } from '../lib/history'
 import { formatNum, formatP, plural, splitGenes, toCsv, toHtmlTable } from '../lib/format'
 import { categoricalColor, PaletteScope, reverseScale, roleColors, sequentialScale, usePaletteKey, usePaletteMode } from '../lib/palette'
 import { PaletteSelect } from '../components/PaletteSelect'
+import { PathwayLinks, type PathwayLinksSource } from '../features/results/views'
 
 type View = 'table' | 'top' | 'ranks' | 'themes' | 'overview' | 'bubble' | 'heatmap' | 'upset' | 'chord' | 'circos' | 'stats' | 'network'
 const SORTS = [
@@ -196,6 +197,9 @@ function ComparePageBody() {
   // The source tab that is open: 'all', one source, or none when several (but not all) are ticked in the filters.
   const sourceTab = !filters.sources || filters.sources.length === allSources.length ? 'all' : filters.sources.length === 1 ? filters.sources[0] : null
   const activeRuns = filters.runs ?? runs.map((r) => r.id)
+  // Pathway maps of a term: the genes of the active runs that found it (KEGG: one map coloured by run, one per run).
+  const linksFrom = useMemo<PathwayLinksSource>(() => ({ runIds, runs: activeRuns }), [runIds.join(), activeRuns.join()])  // eslint-disable-line react-hooks/exhaustive-deps
+  const [linksOpen, setLinksOpen] = useState<Set<string>>(new Set())
   const selectedTerms = [...selected].map((id) => index.get(id)).filter((t): t is ComparisonTerm => !!t)
 
   const onSelect = (ids: string[], additive: boolean) => setSelected((s) => {
@@ -367,7 +371,7 @@ function ComparePageBody() {
           })()}
           {view === 'table' && q.data && (
             <CompareTable terms={q.data.terms} runs={q.data.runs.filter((r) => q.data!.activeRunIds.includes(r.id))} selected={selected}
-              onSelect={onSelect} labels={labels}
+              onSelect={onSelect} linksFrom={linksFrom}
               colors={Object.fromEntries(q.data.runs.map((r, i, all) => [r.id, categoricalColor(pm, r.tool, all.map((x) => x.tool), ['#f97316', '#8b5cf6', '#e11d48', '#6366f1'][i % 4])]))} />
           )}
           {view === 'ranks' && q.data && (
@@ -490,7 +494,7 @@ function ComparePageBody() {
           )}
           {!selectedTerms.length && <p className="muted small">Click bubbles, pins, points or cells to collect terms here.</p>}
           <ul className="plain-list">
-            {selectedTerms.slice(0, 300).map((t) => (
+            {selectedTerms.slice(0, 300).map((t, i) => (
               <li key={t.id} className="sel-item">
                 <div className="row between"><span className="sel-title"><span className="dot" style={{ background: config.datasourceColors[t.source] }} />{t.name}</span>
                   <span className="row">
@@ -500,6 +504,9 @@ function ComparePageBody() {
                 <div className="small muted">{t.id} · {t.tools} · p = {formatP(t.combPvalue)}</div>
                 <div className="gene-chips">{splitGenes(t.unionHits).slice(0, 40).map((g) => <span key={g} className="gene">{g}</span>)}
                   {splitGenes(t.unionHits).length > 40 && <span className="muted small">+{splitGenes(t.unionHits).length - 40} more (copy to get all)</span>}</div>
+                {/* As in a run's results: the pathway maps below the genes. Past the first terms, on request (each asks KEGG). */}
+                {i < LINKS_SHOWN || linksOpen.has(t.id) ? <PathwayLinks from={linksFrom} termId={t.id} />
+                  : <button type="button" className="gene-list-toggle sel-links-toggle" onClick={() => setLinksOpen((o) => new Set(o).add(t.id))}>Show pathway maps ▾</button>}
               </li>
             ))}
           </ul>
@@ -509,6 +516,9 @@ function ComparePageBody() {
     </div>
   )
 }
+
+/** Selected terms that list their pathway maps at once; the others show them on request. */
+const LINKS_SHOWN = 20
 
 function SelectionExports({ terms }: { terms: ComparisonTerm[] }) {
   const cols = [{ key: 'source', label: 'Source' }, { key: 'id', label: 'Term ID' }, { key: 'name', label: 'Term' }, { key: 'tools', label: 'Found by' },

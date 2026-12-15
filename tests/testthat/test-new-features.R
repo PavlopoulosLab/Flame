@@ -363,3 +363,38 @@ test_that("microRNA targets from miRDB (online: msigdbr data)", {
   expect_true(all(vapply(r$genes, `[[`, 0L, "count") >= 1))
   expect_true(length(r$selected) < r$totalTargets)
 })
+
+test_that("comparison KEGG map colours genes by the runs that found them", {
+  kid <- c(TP53 = "hsa:7157", MDM2 = "hsa:4193", CDK1 = "hsa:983", MYC = "hsa:4609")
+  u <- kegg_compare_url("04110", 9606, kid, list(TP53 = 1:3, MDM2 = 1L, CDK1 = 2L, MYC = c(1L, 3L)), 3)
+  expect_match(u, "^https://www\\.kegg\\.jp/kegg-bin/show_pathway\\?map=hsa04110&multi_query=")
+  q <- strsplit(utils::URLdecode(sub(".*multi_query=", "", u)), "\r\n")[[1]]
+  expect_equal(q, c("hsa:7157 #ff0000,black", "hsa:4193 #2563eb,white", "hsa:983 #f59e0b,black", "hsa:4609 #f9a8d4,black"))
+})
+
+test_that("comparison pathway links: one map coloured by run, then one map per run", {
+  local_mocked_bindings(kegg_gene_ids = function(genes, taxid) c(TP53 = "hsa:7157", MDM2 = "hsa:4193", CDK1 = "hsa:983")[intersect(genes, c("TP53", "MDM2", "CDK1"))])
+  runs <- list(list(label = "g:Profiler (1)", taxid = 9606, genes = c("TP53", "MDM2"), scores = NULL),
+               list(label = "Enrichr (2)", taxid = 9606, genes = c("TP53", "CDK1", "NOTKEGG"), scores = list(TP53 = 1.5, CDK1 = -2)))
+  l <- comparison_pathway_links(list(id = "map04110", source = "KEGG", name = "Cell cycle"), runs)
+  labels <- vapply(l$links, `[[`, "", "label")
+  expect_equal(labels[1:3], c("KEGG map with the genes of the 2 runs, coloured by run",
+                              "KEGG map: the 2 genes of g:Profiler (1)", "KEGG map: the 2 genes of Enrichr (2), coloured by score"))
+  expect_false(any(grepl("highlighted in red", labels)))
+  q <- strsplit(utils::URLdecode(sub(".*multi_query=", "", l$links[[1]]$url)), "\r\n")[[1]]
+  expect_equal(q, c("hsa:7157 #ff0000,black", "hsa:4193 #2563eb,white", "hsa:983 #f59e0b,black"))
+  q2 <- strsplit(utils::URLdecode(sub(".*multi_query=", "", l$links[[3]]$url)), "\r\n")[[1]]
+  expect_equal(q2, c("hsa:7157 #ff0000,black", "hsa:983 #2563eb,white"))
+  notes <- unlist(l$notes)
+  expect_true(any(grepl("red = found by both runs; blue = only g:Profiler \\(1\\); orange = only Enrichr \\(2\\)", notes)))
+  expect_true(any(grepl("1 of 4 genes have no KEGG entry", notes)))
+  # A term found by one run only: that run's map, without a copy per run.
+  o <- comparison_pathway_links(list(id = "map04110", source = "KEGG", name = "Cell cycle"), runs[1])
+  ol <- vapply(o$links, `[[`, "", "label")
+  expect_equal(ol[1], "KEGG map with the 2 genes of g:Profiler (1) highlighted in red")
+  expect_false(any(grepl("KEGG map: the", ol)))
+  expect_match(unlist(o$notes)[1], "^Only g:Profiler \\(1\\) found this term")
+  # Reactome terms keep the ordinary links, with the genes of every run.
+  r <- comparison_pathway_links(list(id = "R-HSA-69278", source = "REAC", name = "Cell Cycle, Mitotic"), runs)
+  expect_true(any(grepl("FLG=TP53%2CMDM2%2CCDK1%2CNOTKEGG", vapply(r$links, `[[`, "", "url"))))
+})

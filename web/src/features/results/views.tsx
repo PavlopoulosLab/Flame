@@ -1,5 +1,6 @@
+import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
-import { api } from '../../api/client'
+import { api, getWorkspaceId } from '../../api/client'
 import type { AppConfig, Term, ViewData } from '../../api/types'
 import { NetworkGraph, Plot, type NetworkHandle, type PlotHandle } from '../../components/charts'
 import type { NetworkStyle } from '../../lib/networkStyle'
@@ -579,22 +580,36 @@ export function CircosView({ data, config, settings, selected, onSelect, svgRef,
 
 /** KEGG pathway terms (any tool's ID format: KEGG:04110, hsa04110, map04110). */
 // KEGG MEDICUS sets (MSigDB) are KEGG networks, not pathway maps: no map link.
-export const isKeggTerm = (t: Term) => (/KEGG/i.test(t.source) && !/MEDICUS/i.test(t.source)) || /^(KEGG:|path:)?(map|hsa|mmu|rno|dre|dme|cel|sce|[a-z]{3,4})\d{5}$/.test(t.id)
+export const isKeggTerm = (t: { source: string; id: string }) => (/KEGG/i.test(t.source) && !/MEDICUS/i.test(t.source)) || /^(KEGG:|path:)?(map|hsa|mmu|rno|dre|dme|cel|sce|[a-z]{3,4})\d{5}$/.test(t.id)
+
+export interface PathwayLink { label: string; url: string; group: string }
+export interface PathwayLinksData { links: PathwayLink[]; notes: string[] }
+/** Where a term's pathway links come from: a run's own term, or a term of a comparison of runs. */
+export type PathwayLinksSource = { runId: string } | { runIds: string[]; runs?: string[] }
+const linksRequest = (from: PathwayLinksSource, termId: string) => 'runId' in from
+  ? { path: `/runs/${encodeURIComponent(from.runId)}/pathway-links`, body: { termId } }
+  : { path: '/comparisons/pathway-links', body: { runIds: from.runIds, runs: from.runs, termId } }
+export const fetchPathwayLinks = (from: PathwayLinksSource, termId: string) => { const r = linksRequest(from, termId); return api<PathwayLinksData>(r.path, { body: r.body }) }
 
 /**
- * Link that opens the KEGG pathway map with the run's genes highlighted in red
- * (KEGG Mapper coloring; gene IDs mapped through the KEGG API on the server).
+ * Link that opens the KEGG pathway map with the genes highlighted (KEGG Mapper coloring; gene IDs mapped through the
+ * KEGG API on the server): a run's genes in red, or, in a comparison, the genes of every run coloured by run.
  */
-export function KeggMapLink({ runId, term }: { runId: string; term: Term }) {
+export function KeggMapLink({ runId, from, term, children, title, badgeOnly }: {
+  runId?: string; from?: PathwayLinksSource; term: { id: string; link?: string | null }; children?: React.ReactNode; title?: string
+  /** Only the "● map" badge, without the term ID. */
+  badgeOnly?: boolean
+}) {
   const [busy, setBusy] = useState(false)
+  const src: PathwayLinksSource = from ?? { runId: runId! }
   const open = (e: React.MouseEvent) => {
     e.preventDefault(); e.stopPropagation()
     if (busy) return
     setBusy(true)
     const win = window.open('', '_blank')   // opened in the click so popup blockers allow it
-    api<{ links: { label: string; url: string }[] }>(`/runs/${encodeURIComponent(runId)}/pathway-links`, { body: { termId: term.id } })
+    fetchPathwayLinks(src, term.id)
       .then((r) => {
-        const best = r.links.find((l) => /highlighted/.test(l.label)) ?? r.links.find((l) => /KEGG map/.test(l.label))
+        const best = r.links.find((l) => /highlighted|coloured by run/.test(l.label)) ?? r.links.find((l) => /KEGG map/.test(l.label))
         const url = best?.url ?? term.link
         if (url && isHttpUrl(url)) { if (win) { win.opener = null; win.location.href = url } else window.open(url, '_blank', 'noopener') }
         else win?.close()
@@ -604,8 +619,35 @@ export function KeggMapLink({ runId, term }: { runId: string; term: Term }) {
   }
   return (
     <a href={term.link ?? '#'} target="_blank" rel="noopener noreferrer" onClick={open} className="kegg-link"
-      title="Open the KEGG pathway map with your genes highlighted in red">
-      {term.id} <span className="kegg-badge" aria-hidden="true">{busy ? '…' : '● map'}</span>
+      title={title ?? 'Open the KEGG pathway map with your genes highlighted in red'}>
+      {!badgeOnly && <>{children ?? term.id} </>}<span className="kegg-badge" aria-hidden="true">{busy ? '…' : '● map'}</span>
     </a>
+  )
+}
+
+/** Pathway maps (KEGG with the genes coloured, Reactome with genes flagged), ontology pages and cross-database searches for one term. */
+export function PathwayLinks({ from, termId }: { from: PathwayLinksSource; termId: string }) {
+  const q = useQuery({
+    queryKey: ['pathway-links', getWorkspaceId(), from, termId],
+    queryFn: () => fetchPathwayLinks(from, termId),
+    staleTime: Infinity,
+  })
+  if (q.isLoading) return <p className="muted small">Finding pathway maps…</p>
+  if (!q.data) return null
+  const groups = [...new Set(q.data.links.map((l) => l.group))]
+  return (
+    <div className="pathway-links">
+      {groups.map((g) => (
+        <div key={g}>
+          <div className="link-menu-group">{g}</div>
+          <ul className="plain-list">
+            {q.data!.links.filter((l) => l.group === g && isHttpUrl(l.url)).map((l) => (
+              <li key={l.url}><a href={l.url} target="_blank" rel="noopener noreferrer">{l.label} ↗</a></li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {q.data.notes.map((n) => <p key={n} className="muted small">{n}</p>)}
+    </div>
   )
 }

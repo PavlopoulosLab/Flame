@@ -122,3 +122,31 @@ function(req, res) {
     tryCatch(comparison_themes(cs, b$filters %||% list(), max(0.05, min(0.95, cutoff))), error = function(e) api_abort(422, conditionMessage(e)))
   })
 }
+
+#* Links from one term of the comparison to pathway databases. KEGG terms get one map with the genes of every run
+#* that found the term, coloured by the runs that found each gene, and one map per run as in its own results.
+#* Body: { runIds, termId, runs?: [runId] }  (runs: the active runs; default all)
+#* @post /pathway-links
+#* @serializer flamejson
+function(req, res) {
+  api_handle(res, {
+    ws <- require_workspace(req)
+    b <- body_of(req)
+    cs <- .comparison_for(ws, b$runIds)
+    termId <- as.character(b$termId %||% "")[1]
+    if (is.na(termId) || !nzchar(termId)) api_abort(400, "termId is required.")
+    meta <- comparison_runs_meta(cs)
+    active <- as.character(unlist(b$runs %||% vapply(meta, `[[`, "", "id")))
+    found <- list(); term <- NULL
+    for (m in meta) {
+      if (!m$id %in% active) next
+      r <- get_run_row(ws, m$id)
+      t <- run_term_genes(ws, r, termId, canonical = TRUE)
+      if (is.null(t)) next
+      term <- term %||% list(id = termId, source = t$source, name = t$name)
+      found[[length(found) + 1]] <- list(label = m$label, taxid = r$taxid, genes = t$genes, scores = t$scores)
+    }
+    if (is.null(term)) api_abort(404, "Term not found in the compared runs.")
+    comparison_pathway_links(term, found)
+  })
+}

@@ -126,6 +126,25 @@ describe('KEGG map link fallback', () => {
   })
 })
 
+// Compare: a KEGG term opens the map with the genes of every compared run, coloured by run.
+describe('KEGG map link in a comparison', () => {
+  it('asks the comparison for its links and opens the map coloured by run', async () => {
+    const win = { opener: {} as unknown, location: { href: '' }, close: vi.fn() }
+    vi.stubGlobal('window', { open: vi.fn(() => win) })
+    const calls: unknown[][] = []
+    net.api = (...a: unknown[]) => { calls.push(a); return Promise.resolve({ notes: [], links: [
+      { label: 'KEGG map: the 2 genes of g:Profiler (1)', url: 'https://www.kegg.jp/run1', group: 'KEGG map of each run' },
+      { label: 'KEGG map with the genes of the 2 runs, coloured by run', url: 'https://www.kegg.jp/both', group: 'Pathway maps' }] }) }
+    const t = { id: 'map04110', source: 'KEGG', name: 'Cell cycle' }
+    const a = views.KeggMapLink({ from: { runIds: ['r1', 'r2'], runs: ['r1', 'r2'] }, term: t, badgeOnly: true }) as unknown as { props: { onClick: (e: unknown) => void } }
+    a.props.onClick({ preventDefault: () => {}, stopPropagation: () => {} })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(calls[0]).toEqual(['/comparisons/pathway-links', { body: { runIds: ['r1', 'r2'], runs: ['r1', 'r2'], termId: 'map04110' } }])
+    expect(win.location.href).toBe('https://www.kegg.jp/both')
+    expect(views.isKeggTerm(t)).toBe(true)
+  })
+})
+
 // L34 and L44: GSEA plot captions and export names.
 describe('GSEA plots', () => {
   const base = 'negative regulation of transcription by '

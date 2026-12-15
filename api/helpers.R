@@ -466,6 +466,35 @@ run_record <- function(ws, runId) {
        backgroundSize = out$backgroundSize)
 }
 
+#' The genes of one term of a run, as the user's own IDs, with their scores when the run's list is ranked.
+#' Some tools report their own IDs (e.g. STRING 9606.ENSP...): they are mapped back through the run's ID mapping.
+#' canonical = TRUE matches KEGG and Reactome IDs the way comparisons write them ("map04110" for "KEGG:04110").
+#' NULL when the run did not report the term.
+run_term_genes <- function(ws, r, termId, canonical = FALSE) {
+  out <- run_output(ws, r$id)
+  df <- out$results
+  if (canonical) df <- canonical_kegg_ids(df)
+  if (is.null(df) || !nrow(df)) return(NULL)
+  row <- df[as.character(df$Term_ID_noLinks %||% df$Term_ID) == termId, , drop = FALSE]
+  if (!nrow(row)) return(NULL)
+  genes <- .split_hits(row$`Positive Hits`[1])
+  ct <- out$conversionTable
+  if (!is.null(ct) && nrow(ct) && all(c("input", "target") %in% names(ct))) {
+    back <- ct$input[match(genes, ct$target)]
+    byName <- if ("name" %in% names(ct)) ct$input[match(genes, ct$name)] else rep(NA_character_, length(genes))
+    genes <- unique(ifelse(!is.na(back), back, ifelse(!is.na(byName), byName, sub("^[0-9]+\\.", "", genes))))
+  }
+  scores <- NULL
+  if (!is.na(r$list_id %||% NA)) {
+    l <- db_query("SELECT ids_json, scores_json FROM lists WHERE ws = ? AND id = ?", list(ws, r$list_id))
+    if (nrow(l) && !is.na(l$scores_json) && nzchar(l$scores_json)) {
+      ids <- as.character(unlist(from_json(l$ids_json))); sc <- as.numeric(unlist(from_json(l$scores_json)))
+      if (length(ids) == length(sc)) scores <- as.list(stats::setNames(sc, ids)[intersect(genes, ids)])
+    }
+  }
+  list(source = row$Source[1], name = row$Function[1], genes = genes, scores = scores)
+}
+
 # ---- JSON serializer used by every route (#* @serializer flamejson) ---------
 plumber::register_serializer("flamejson", function(...) {
   plumber::serializer_content_type("application/json; charset=utf-8", function(val) {
