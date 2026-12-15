@@ -4,12 +4,12 @@ import { Plot } from '../../components/charts'
 import { BusyBar, ErrorNote, Field, Note } from '../../components/ui'
 import type { TestId } from './benchTests'
 import { delimited, download, type Table } from './benchReports'
-import { normalityDelimited, normalityMarkdown, normalityTables, normalityText, normalityXlsx, passMark as pass, pPrism, PRISM_TESTS, stars, statTxt, type NormResult } from './normalityReports'
+import { normalityDelimited, normalityMarkdown, normalityTables, normalityText, normalityXlsx, passMark as pass, pFixed4, NORMALITY_TESTS, stars, statTxt, type NormResult } from './normalityReports'
 
 export interface Recommendation { test: TestId; log: boolean }
 
 /**
- * "Which test?": GraphPad Prism's normality tests for every group (and row), the equal-SD check, QQ plots,
+ * "Which test?": normality tests for every group (and row), the equal-SD check, QQ plots,
  * and the test they point to, which the user can then run in Bench Data.
  */
 export function BenchNormality({ text, fileName, swap = false, groupsBody, colors, auto, onUse, layout, helper = 'none', loading = '' }: {
@@ -68,7 +68,7 @@ export function BenchNormality({ text, fileName, swap = false, groupsBody, color
         <label className="check small" title="The same experiment, donor, blot or plate in every group"><input type="checkbox" checked={matched} onChange={(e) => setMatched(e.target.checked)} /> The samples are matched (the same experiment or donor in every group)</label>
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={run}>{res ? 'Run again' : 'Run normality tests'}</button>
       </div>
-      <p className="muted small">GraphPad Prism's normality tests for each group: D'Agostino–Pearson (n ≥ 8, the one Prism suggests), Anderson–Darling (n ≥ 8), Shapiro–Wilk and Kolmogorov–Smirnov. p ≥ 0.05 (✓): no evidence against a Gaussian distribution. Plus the equal-SD check and, for positive values, how likely a lognormal distribution is.</p>
+      <p className="muted small">Normality tests for each group: D'Agostino–Pearson (n ≥ 8, the one to read first), Anderson–Darling (n ≥ 8), Shapiro–Wilk and Kolmogorov–Smirnov. p ≥ 0.05 (✓): no evidence against a Gaussian distribution. Plus the equal-SD check and, for positive values, how likely a lognormal distribution is.</p>
       {western && <p className="muted small">The values tested are the ratios to {loading}, on a log2 scale, as in the analysis.</p>}
       {busy && <BusyBar label="Testing normality" expect={2} />}
       <ErrorNote error={err} />
@@ -84,29 +84,29 @@ export function BenchNormality({ text, fileName, swap = false, groupsBody, color
           {res.warnings.map((w) => <Note key={w} kind="warning">{w}</Note>)}
           {res.rows.map((rw) => (
             <div key={rw.target} className="table-scroll">
-              {/* As GraphPad Prism: one column per group, the statistic, p-value and verdict of each test below. */}
-              <table className="table compact norm-prism">
+              {/* One column per group, the statistic, p-value and verdict of each test below. */}
+              <table className="table compact norm-table">
                 <thead><tr><th>{res.rows.length > 1 ? rw.target : 'Test for normal distribution'}</th>{rw.groups.map((g) => <th key={g.group} className="num">{g.group}</th>)}</tr></thead>
                 <tbody>
-                  {PRISM_TESTS.flatMap((t) => {
+                  {NORMALITY_TESTS.flatMap((t) => {
                     const ks = t.key === 'ks'
                     return [
                       <tr key={`${t.key}-h`}><th colSpan={rw.groups.length + 1}>{t.name}</th></tr>,
                       <tr key={`${t.key}-s`}><td>{t.stat}</td>{rw.groups.map((g) => <td key={g.group} className="num">{statTxt(g.tests[t.key], ks)}</td>)}</tr>,
-                      <tr key={`${t.key}-p`}><td>P value</td>{rw.groups.map((g) => <td key={g.group} className="num">{pPrism(g.tests[t.key].p, ks)}</td>)}</tr>,
+                      <tr key={`${t.key}-p`}><td>P value</td>{rw.groups.map((g) => <td key={g.group} className="num">{pFixed4(g.tests[t.key].p, ks)}</td>)}</tr>,
                       <tr key={`${t.key}-ok`}><td>Passed normality test (alpha=0.05)?</td>{rw.groups.map((g) => { const p = g.tests[t.key].p; return <td key={g.group} className="num">{p == null ? '' : p > 0.05 ? 'Yes' : 'No'}</td> })}</tr>,
                       <tr key={`${t.key}-sum`}><td>P value summary</td>{rw.groups.map((g) => { const p = g.tests[t.key].p; return <td key={g.group} className="num">{p == null ? '' : stars(p)}</td> })}</tr>,
                     ]
                   })}
                   <tr><th>Number of values</th>{rw.groups.map((g) => <td key={g.group} className="num">{g.n}</td>)}</tr>
                   {!res.log && <tr><td>P(lognormal)</td>{rw.groups.map((g) => <td key={g.group} className="num">{g.lognormal == null ? '' : `${Math.round(g.lognormal * 100)}%`}</td>)}</tr>}
-                  {rw.equalSD && <tr><td>Equal SDs ({rw.equalSD.name})</td><td colSpan={rw.groups.length}>p = {pPrism(rw.equalSD.p)}{pass(rw.equalSD.p)}</td></tr>}
+                  {rw.equalSD && <tr><td>Equal SDs ({rw.equalSD.name})</td><td colSpan={rw.groups.length}>p = {pFixed4(rw.equalSD.p)}{pass(rw.equalSD.p)}</td></tr>}
                 </tbody>
               </table>
             </div>
           ))}
           <NormalityExport res={res} />
-          <p className="muted small">"Invalid input data": every value of the group is the same, so no distribution can be fitted (e.g. a control set to 100). The Kolmogorov–Smirnov p-value is shown as &gt;0.1000 above 0.1, as in Prism.</p>
+          <p className="muted small">"Invalid input data": every value of the group is the same, so no distribution can be fitted (e.g. a control set to 100). The Kolmogorov–Smirnov p-value is shown as &gt;0.1000 above 0.1.</p>
           {qq && (
             <div className="stack-sm">
               <div className="row wrap">
@@ -129,7 +129,7 @@ export function BenchNormality({ text, fileName, swap = false, groupsBody, color
 export const normalityClipboard = (tables: Table[]) =>
   tables.length === 1 ? delimited(tables[0], '\t') : tables.map((t) => `${t.title.replace(/[\t\r\n]+/g, ' ')}\r\n${delimited(t, '\t')}`).join('\r\n')
 
-/** Export the normality tables (as on screen) to Excel, CSV, TSV, text or Markdown, or copy them to paste into Excel or Prism. */
+/** Export the normality tables (as on screen) to Excel, CSV, TSV, text or Markdown, or copy them to paste into Excel or another program. */
 function NormalityExport({ res }: { res: NormResult }) {
   const tables = useMemo(() => normalityTables(res), [res])
   const [pick, setPick] = useState('all')
@@ -168,7 +168,7 @@ function NormalityExport({ res }: { res: NormResult }) {
         <button type="button" className="btn btn-secondary btn-sm" title="Plain text with aligned tables" onClick={() => save('txt')}>TXT</button>
         <button type="button" className="btn btn-secondary btn-sm" title="Markdown tables (e.g. for an electronic lab notebook)" onClick={() => save('md')}>Markdown</button>
       </span>
-      <button type="button" className="btn btn-ghost btn-sm" title={chosen.length > 1 ? `Copy all ${chosen.length} tables (tab-separated, each under its title) to paste into Excel, Prism or a lab notebook` : 'Copy the table (tab-separated) to paste into Excel, Prism or a lab notebook'}
+      <button type="button" className="btn btn-ghost btn-sm" title={chosen.length > 1 ? `Copy all ${chosen.length} tables (tab-separated, each under its title) to paste into Excel, another program or a lab notebook` : 'Copy the table (tab-separated) to paste into Excel, another program or a lab notebook'}
         onClick={copy}>{copied ? (chosen.length > 1 ? `Copied ${chosen.length} tables` : 'Copied') : chosen.length > 1 ? `Copy as tables (${chosen.length})` : 'Copy as table'}</button>
       {copied && <span className="sr-only" role="status">{chosen.length > 1 ? `Copied ${chosen.length} tables` : 'Copied'}</span>}
     </div>

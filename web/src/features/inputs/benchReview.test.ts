@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_PLOT, figWidths, minFigWidth, pairShown, type PlotOpts } from './benchPlot'
 import { pairActions } from './BenchPlotControls'
-import { benchDetailP, benchStatNames, prismStars } from './BenchInput'
+import { benchDetailP, benchStatNames, pStars } from './BenchInput'
 import { normalityClipboard } from './BenchNormality'
 import { delimited, type Table } from './benchReports'
 
@@ -63,9 +63,9 @@ describe('Test details: the post-hoc p, the across-rows p and the statistic name
   it('shows the post-hoc p (pRaw) as the adjusted p, and the across-rows value apart', () => {
     expect(benchDetailP({ p: 0.06, pRaw: 0.03 })).toEqual({ post: 0.03, across: 0.06 })
     expect(benchDetailP({ p: 0.03 })).toEqual({ post: 0.03, across: null })
-    expect(prismStars(0.03)).toBe('*')
-    expect(prismStars(0.06)).toBe('ns')
-    expect(prismStars(0.00005)).toBe('****')
+    expect(pStars(0.03)).toBe('*')
+    expect(pStars(0.06)).toBe('ns')
+    expect(pStars(0.00005)).toBe('****')
   })
   it('names the statistic from the comparisons (q for Tukey and Games-Howell)', () => {
     expect(benchStatNames([{ stat: 5, statName: 'q' }, { stat: 3, statName: 'q' }])).toBe('q')

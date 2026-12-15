@@ -148,7 +148,7 @@ test_that("the six example experiments load and give the expected results", {
   expect_lt(fold(l, "NF-kB firefly luciferase", "TNF + IKK inhibitor"), 3)
 })
 
-test_that("GraphPad's tests: each equals R's reference implementation", {
+test_that("Bench tests: each equals R's reference implementation", {
   # 3 groups x 4 replicates (pairs = replicate number), one target
   A <- c(10.1, 11.4, 9.8, 10.9); B <- c(13.2, 14.9, 12.1, 15.3); C <- c(10.5, 12.8, 9.1, 13.6)
   txt3 <- paste(c("Gene\tA 1\tA 2\tA 3\tA 4\tB 1\tB 2\tB 3\tB 4\tC 1\tC 2\tC 3\tC 4", paste(c("X", A, B, C), collapse = "\t")), collapse = "\n")
@@ -260,7 +260,7 @@ test_that("normality tests equal the reference implementations", {
     expect_equal(flame:::.norm_lilliefors(x)$p, nortest::lillie.test(x)$p.value, tolerance = 1e-10)
     expect_equal(flame:::.norm_shapiro(x)$p, shapiro.test(x)$p.value)
   }
-  expect_true(is.na(flame:::.norm_dagostino(rnorm(7))$p))                            # needs n >= 8, as in Prism
+  expect_true(is.na(flame:::.norm_dagostino(rnorm(7))$p))                            # needs n >= 8
 })
 
 test_that("the normality step recommends a test", {

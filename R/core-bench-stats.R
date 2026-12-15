@@ -1,5 +1,5 @@
 # =============================================================================
-# FLAME core: Bench Data, the statistical tests (GraphPad Prism's set)
+# FLAME core: Bench Data, the statistical tests
 # =============================================================================
 #   Two groups      unpaired t (Student), Welch t, paired t, ratio paired t,
 #                   Mann-Whitney, Kolmogorov-Smirnov, Wilcoxon matched pairs
@@ -75,7 +75,7 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
     tukey = stats::ptukey(abs(t) * sqrt(2), k, df, lower.tail = FALSE))
   crit <- switch(method, fisher = stats::qt(0.975, df), bonferroni = stats::qt(1 - 0.025 / m, df),
                  sidak = stats::qt(1 - (1 - 0.95^(1 / m)) / 2, df), tukey = stats::qtukey(0.95, k, df) / sqrt(2), holm_sidak = NA_real_)
-  # Prism's details: the SE of the difference and the statistic (Tukey: q = |t|·√2; the others: t).
+  # Test details: the SE of the difference and the statistic (Tukey: q = |t|·√2; the others: t).
   tk <- method == "tukey"
   data.frame(a = a, b = b, diff = diff, lo = unname(diff - crit * se), hi = unname(diff + crit * se), p = unname(p),
              m1 = unname(means[a]), m2 = unname(means[b]), n1 = unname(ns[a]), n2 = unname(ns[b]), se = unname(se),
@@ -237,13 +237,13 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
 }
 
 #' Two-way ANOVA over all targets (rows x groups): main effects and interaction, and the comparisons
-#' within each row from the pooled error (a family per row, as in Prism).
+#' within each row from the pooled error (a family per row).
 .bench_twoway <- function(d, groups, ctrl, ch) {
   d <- d[d$group %in% groups, , drop = FALSE]
   d$group <- factor(d$group, levels = groups); d$target <- factor(d$target, levels = unique(d$target))
   if (nlevels(d$target) < 2) stop("A two-way ANOVA needs two or more rows (genes or readouts) besides the reference or normalising rows.")
   if (any(table(d$target, d$group) < 2)) stop("Each row needs at least 2 values in every group for a two-way ANOVA.")
-  # Type III sums of squares (sum-to-zero contrasts), as Prism: with unequal n each effect is adjusted for the others.
+  # Type III sums of squares (sum-to-zero contrasts): with unequal n each effect is adjusted for the others.
   fit <- stats::lm(y ~ target * group, data = d, contrasts = list(target = "contr.sum", group = "contr.sum"))
   tab <- stats::drop1(fit, . ~ ., test = "F"); rn <- trimws(rownames(tab))
   df <- stats::df.residual(fit); mse <- sum(stats::resid(fit)^2) / df
@@ -273,7 +273,7 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
 }
 
 # =============================================================================
-# Normality tests (GraphPad Prism's set), to help choose a test
+# Normality tests, to help choose a test
 # =============================================================================
 #   D'Agostino-Pearson omnibus K2 (n >= 8), Anderson-Darling (n >= 8),
 #   Shapiro-Wilk (n 3-5000), Kolmogorov-Smirnov with the Dallal-Wilkinson-
@@ -308,12 +308,12 @@ BENCH_POSTHOC <- c(dunnett = "Dunnett's test", tukey = "Tukey's test", sidak = "
   else if (AA < 0.34) 1 - exp(-8.318 + 42.796 * AA - 59.938 * AA^2)
   else if (AA < 0.6) exp(0.9177 - 4.279 * AA - 1.38 * AA^2)
   else if (AA < 10) exp(1.2937 - 5.709 * AA + 0.0186 * AA^2) else 3.7e-24
-  list(stat = -n - mean(h), p = pv)                            # A2* as Prism reports it; the p-value uses the small-sample correction
+  list(stat = -n - mean(h), p = pv)                            # A2* (the adjusted statistic); the p-value uses the small-sample correction
 }
 
 .norm_lilliefors <- function(x) {
   n <- length(x); if (n < 5) return(list(stat = NA_real_, p = NA_real_))
-  # Every value the same: no Gaussian fits (Prism: distance 1, p < 0.0001).
+  # Every value the same: no Gaussian fits (distance 1, p < 0.0001).
   if (stats::sd(x) == 0) return(list(stat = 1, p = 0))
   p <- stats::pnorm((sort(x) - mean(x)) / stats::sd(x))
   K <- max(seq_len(n) / n - p, p - (seq_len(n) - 1) / n)
@@ -365,7 +365,7 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
     d <- .bench_transform(p, helper, refs, loading); d$value <- d$y; log <- TRUE
     if (!nrow(d)) stop("No values are left to test after the normalisation.")
   } else if (isTRUE(log)) { if (any(d$value <= 0)) stop("A log scale needs positive values."); d$value <- log2(d$value) }
-  # Each test: its statistic, p-value and what happened ("ok", "small": too few values, "invalid": no variation), as Prism's table.
+  # Each test: its statistic, p-value and what happened ("ok", "small": too few values, "invalid": no variation).
   one <- function(x) {
     n <- length(x); flat <- n > 0 && length(unique(x)) == 1
     tt <- function(r, minN) { st <- if (n < minN) "small" else if (flat && !is.finite(r$stat)) "invalid" else "ok"
@@ -375,7 +375,7 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
     list(n = n, flat = n >= 2 && flat, shapiro = t$shapiro$p, dagostino = t$dagostino$p, anderson = t$anderson$p, ks = t$ks$p, tests = t,
          lognormal = if (isTRUE(log)) NA_real_ else .prob_lognormal(x))
   }
-  # the test Prism suggests reading: D'Agostino-Pearson from n = 8, Shapiro-Wilk below
+  # the test to read first: D'Agostino-Pearson from n = 8, Shapiro-Wilk below
   primary <- function(r) if (is.finite(r$dagostino)) r$dagostino else r$shapiro
   rows <- lapply(unique(d$target), function(tg) {
     dt <- d[d$target == tg, , drop = FALSE]
@@ -413,7 +413,7 @@ bench_normality <- function(text, fileName = "", layout = "auto", sampleGroups =
   test <- if (k == 2) { if (!parametric) (if (matched) "wilcoxon" else "mann_whitney") else if (matched) (if (logSuggest) "t_ratio" else "t_paired") else if (sdOK) "t_unpaired" else "t_welch" }
           else { if (!parametric) (if (matched) "friedman" else "kruskal") else if (matched) "rm_anova" else if (sdOK) "anova" else "welch_anova" }
   # A group with the same value in every replicate (a control set to 100 or 1): its SD is 0, so equal SDs cannot be
-  # tested in that row (Prism: "Bartlett's test cannot be computed") and Welch ANOVA cannot weigh it. The pooled tests
+  # tested in that row (Bartlett's test cannot be computed) and Welch ANOVA cannot weigh it. The pooled tests
   # (Student's t, ordinary ANOVA) would count its zero-spread values as error df and give p-values that are too small.
   # So: two groups, Welch's t (with one SD at 0 it is the one-sample t of the other group against the constant);
   # three or more, Brown-Forsythe ANOVA, which accepts a zero-SD group. Other rows' equal-SD tests still count (sdOK).

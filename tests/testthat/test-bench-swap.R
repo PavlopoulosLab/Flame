@@ -47,7 +47,7 @@ test_that("'Which test?' follows the swap", {
   expect_error(bench_normality(e$text, e$fileName, swap = TRUE, helper = "western", loading = "NKT1"), "values that are ready")
 })
 
-test_that("normality: Prism's statistics, and a column with no variation", {
+test_that("normality: the statistics, and a column with no variation", {
   x <- c(2443.8826, 2178.0892, 2056.3825, 1904.4742, 1629.8708, 1839.1264, 1880.8857, 1642.8609)
   expect_equal(round(.norm_anderson(x)$stat, 4), 0.2511); expect_equal(round(.norm_anderson(x)$p, 4), 0.6333)
   expect_equal(round(.norm_dagostino(x)$stat, 4), 0.9682); expect_equal(round(.norm_shapiro(x)$stat, 4), 0.9398)
@@ -58,7 +58,7 @@ test_that("normality: Prism's statistics, and a column with no variation", {
   expect_equal(g[[1]]$tests$shapiro$status, "invalid"); expect_equal(g[[1]]$tests$ks$stat, 1); expect_equal(g[[2]]$tests$dagostino$status, "ok")
 })
 
-test_that("Tukey all pairs gives Prism's q, SE and DF", {
+test_that("Tukey all pairs gives q, SE and DF", {
   txt <- "0\tTGF-b\tTGF-bDP\n100\t2443.8826\t443.10741\n100\t2178.0892\t210.61133\n100\t2056.3825\t346.70687\n100\t1904.4742\t262.78896\n100\t1629.8708\t698.22816\n100\t1839.1264\t654.5609\n100\t1880.8857\t352.88186\n100\t1642.8609\t511.81089"
   cm <- bench_analyse(txt, test = "anova", posthoc = "tukey", allPairs = TRUE)$targets[[1]]$comparisons
   expect_equal(length(cm), 3)
