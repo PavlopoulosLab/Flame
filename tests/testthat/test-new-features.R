@@ -333,12 +333,12 @@ test_that("expression matrices: gene-of-interest correlation and group values", 
 test_that("examples come from the published datasets", {
   up <- strsplit(example_input("upload")$text, "\n")[[1]]
   pool <- example_gene_pool()
-  expect_length(pool, 500)
-  expect_true(all(c("DUSP1", "KLF15", "PER1") %in% pool))         # glucocorticoid-response genes
+  expect_length(pool, 250)
+  expect_true(all(c("CDK1", "CCNB1", "TOP2A", "MKI67", "PLK1") %in% pool))   # cell division: KEGG Cell cycle
   expect_length(up, 200)
   expect_equal(anyDuplicated(up), 0L)
   expect_true(all(up %in% pool))
-  # every load is a new random draw of 200 from the pool of 500
+  # every load is a new random draw of 200 from the pool of 250
   expect_false(setequal(up, strsplit(example_input("upload")$text, "\n")[[1]]))
   d <- example_input("de_lists")
   expect_true("ZBTB16" %in% d$up)

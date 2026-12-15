@@ -39,7 +39,7 @@ const FORMATS: Format[] = [
   { id: 'list', title: 'Gene or protein list', ext: '.txt', use: 'Paste or upload IDs', file: '/inputs/examples/upload/file', example: 'upload',
     columns: <>One identifier per line (commas, semicolons and tabs also work). Gene symbols, Ensembl, Entrez, UniProt and 15 more ID types; choose the type when uploading.</>,
     sample: 'CACNB2\nALOX15B\nDUSP1\nSTEAP2\nMAOA',
-    notes: <>Example: 200 genes drawn at random, on every load, from the 500 most changed by dexamethasone in airway smooth-muscle cells (Himes et al. 2014, <em>PLoS One</em>; GEO GSE52778).</> },
+    notes: <>Example: 200 genes drawn at random, on every load, from the 250 most significantly up-regulated (at least 4-fold) in liver tumours vs normal liver (TCGA LIHC, the volcano example's table; Cancer Genome Atlas Research Network 2017, <em>Cell</em>). They are mostly cell-division genes, so KEGG finds Cell cycle, p53 signalling and related pathways. The ranked example (GSEA) is the airway dexamethasone experiment (Himes et al. 2014, <em>PLoS One</em>; GEO GSE52778).</> },
   { id: 'ranked', title: 'Ranked list (for GSEA)', ext: '.tsv', use: 'Paste or upload IDs → “IDs with scores”', file: '/inputs/examples/ranked/file', example: 'gsea',
     columns: <>Two tab-separated columns: <code>gene</code> and <code>score</code> (any number: log2 fold change, signed −log10 p, t-statistic). Include all measured genes. A header row is allowed (tick “skip first row”).</>,
     sample: 'gene\tscore\nCACNB2\t9.5884\nALOX15B\t9.2522\nDUSP1\t9.004\nDNM1\t-8.6878',

@@ -273,7 +273,7 @@ except Exception as e:
     check("OpenAPI spec", False, str(e)[:80])
 
 print("== Reactome, background analyses and fetched gene lists")
-lst = call("POST", "/lists", {"name": "e2e dexamethasone", "text": call("GET", "/inputs/examples/upload")[1]["text"], "organismTaxId": 9606})[1]
+lst = call("POST", "/lists", {"name": "e2e example genes", "text": call("GET", "/inputs/examples/upload")[1]["text"], "organismTaxId": 9606})[1]
 s, rr, _ = call("POST", "/runs", {"listId": lst["id"], "tools": ["reactome"], "datasources": ["REAC"]})
 check("Reactome run queued", s == 202 and len(rr.get("created", [])) == 1, str(rr)[:80])
 starts = {}

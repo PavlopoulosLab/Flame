@@ -318,27 +318,32 @@ FLY_IMMUNE_GENES <- c(
 }
 
 # The gene-list example is a random draw of EXAMPLE_GENES_N from this pool.
-EXAMPLE_POOL_N <- 500L
+EXAMPLE_POOL_N <- 250L
 EXAMPLE_GENES_N <- 200L
 
-#' The 500 human genes most significantly changed by dexamethasone (airway
-#' dataset, BH-adjusted p <= 0.05, |log2FC| >= 1), most significant first.
+#' The 250 human genes most significantly up-regulated (log2FC >= 2) in liver
+#' tumours vs normal liver (TCGA LIHC, the volcano example's table), most significant
+#' first. Mostly cell division, so any draw of 200 has clear KEGG pathways (Cell cycle,
+#' p53 signalling, oocyte meiosis, Fanconi anaemia, cellular senescence) and GO terms.
 example_gene_pool <- function() {
-  de <- .example_file("airway_dex_de.tsv")
-  utils::head(de$gene[de$padj <= 0.05 & abs(de$log2FC) >= 1], EXAMPLE_POOL_N)
+  g <- .tcga_tn()$cancers$LIHC$genes
+  if (is.null(g)) stop("The TCGA tumour-vs-normal table is missing (run data-raw/build_tcga_tumor_normal.R).")
+  g <- g[named_gene(g$gene) & !is.na(g$q) & !duplicated(g$gene), , drop = FALSE]
+  g <- g[order(g$q), , drop = FALSE]
+  utils::head(g$gene[g$log2FC >= 2], EXAMPLE_POOL_N)
 }
 
 example_input <- function(kind = EXAMPLE_KINDS) {
   kind <- match.arg(kind)
   airway <- function() .example_file("airway_dex_de.tsv")
   switch(kind,
-    # Gene list: a fresh random draw of 200 from the 500 genes most affected by
-    # dexamethasone (both directions), so each "Load example" gives a different list.
+    # Gene list: a fresh random draw of 200 from the 250 genes most up-regulated in liver
+    # tumours, so each "Load example" gives a different list (always with KEGG hits).
     upload = {
       pool <- example_gene_pool()
       list(text = paste(sample(pool, min(EXAMPLE_GENES_N, length(pool))), collapse = "\n"),
-           source = paste(sprintf("%d genes drawn at random from the %d most significantly changed by dexamethasone.",
-                                  min(EXAMPLE_GENES_N, length(pool)), length(pool)), EXAMPLE_SOURCES$airway))
+           source = paste(sprintf("%d genes drawn at random from the %d most significantly up-regulated (at least 4-fold) in liver tumours vs normal liver; mostly cell division, so KEGG shows Cell cycle, p53 signalling and related pathways.",
+                                  min(EXAMPLE_GENES_N, length(pool)), length(pool)), EXAMPLE_SOURCES$lihc_de))
     },
     # Every expressed gene, scored by sign(log2FC) x -log10 p: input for GSEA.
     ranked = {

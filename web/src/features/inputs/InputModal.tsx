@@ -239,9 +239,9 @@ function UploadPaste({ example, onClose, onCreated, title }: P) {
       <div className="row between">
         <span className="muted small">Gene symbols, Ensembl, Entrez, UniProt and 15 other formats are accepted.</span>
         <span className="row">
-          <button className="btn btn-ghost btn-sm" onClick={() => { setExampleKind('upload'); ex.load() }} disabled={ex.loading}>Load example</button>
           <button className="btn btn-ghost btn-sm" title="All 12,426 expressed genes of a differential-expression experiment with their scores: input for GSEA"
             onClick={() => { setExampleKind('ranked'); rankedEx.load() }} disabled={rankedEx.loading}>Load ranked example (GSEA)</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => { setExampleKind('upload'); ex.load() }} disabled={ex.loading}>Load example</button>
         </span>
       </div>
       <textarea className="input mono" rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder={'TP53\nBRCA1\nEGFR'} aria-label="IDs" />
