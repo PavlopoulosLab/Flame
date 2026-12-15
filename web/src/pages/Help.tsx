@@ -503,7 +503,7 @@ const TOPICS: Topic[] = [
     title: 'Sessions: save, load and status',
     body: (
       <>
-        <p>Your workspace link is the only key to your data — keep it to yourself unless you want to share results. A workspace is deleted after <RetentionDays /> days without use; every visit restarts the clock.</p>
+        <p>Your workspace link is the only key to your data — keep it to yourself unless you want to share results. <em>QR code</em>, next to the link (in the <em>Bookmark this link</em> bar and in the Session dialog), shows the link as a QR code to scan with a phone or tablet, and downloads it as PNG or SVG, e.g. for a poster or slide. The code is made in your browser; the link is not sent anywhere. Anyone who scans it gets the same access as with the link. A workspace is deleted after <RetentionDays /> days without use; every visit restarts the clock.</p>
         <h3>Status</h3>
         <p>The bar under the workspace link shows whether everything is in your last session file (<em>Saved</em>), whether you changed anything since (<em>Changes since last save</em>) or never saved (<em>Not saved to a file</em>), how many jobs are still running, and until when the workspace is kept. The <em>Status</em> tab of the Session dialog adds counts of lists, runs, analyses and gene sets, and the amount of stored data.</p>
         <h3>Save</h3>
