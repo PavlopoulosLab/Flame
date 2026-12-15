@@ -13,6 +13,10 @@ import { hex2 } from './chartText'
  */
 export type ChartColours = Record<string, string>
 
+/** Trace `meta` of series that have colour controls of their own (e.g. highlighted genes): no role here, never recoloured. */
+export const OWN_COLOURS = 'flame-own-colours'
+const ownColours = (t: Obj) => t.meta === OWN_COLOURS
+
 export interface ColourRole {
   key: string
   label: string
@@ -154,6 +158,7 @@ function colourArrays(t: Obj): unknown[][] {
 
 /** Traces drawn invisibly (e.g. an empty trace that only sets up a second axis) have no colour to choose. */
 function hidden(t: Obj): boolean {
+  if (ownColours(t)) return true
   if (t.visible === false || t.opacity === 0 || (isObj(t.marker) && t.marker.opacity === 0 && !lineOnly(t))) return true
   return t.showlegend === false && t.hoverinfo === 'skip' && !t.name && !SCALE_TYPES.has(String(t.type))
 }
@@ -222,7 +227,7 @@ export function applyChartColours<L extends Obj>(data: Obj[], layout: L, chosen:
   const pointMap = new Map<string, string>()
   roles.forEach((r) => { const c = chosen[r.key]; if (c && r.key.startsWith('c:')) pointMap.set(r.color, c) })
   const out = data.map((t, i) => {
-    if (t.visible === false) return t
+    if (t.visible === false || ownColours(t)) return t
     let next: Obj = t
     const edit = (patch: Obj) => { next = { ...next, ...patch } }
     // Colour scale: replaced by the chosen low (middle) high stops.

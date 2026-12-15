@@ -91,6 +91,23 @@ export function usePlainSelection<T>(selection: T, empty: T): T {
 
 export const openImageExport = (s: ImageSource) => useImageExport.getState().open(s)
 
+/**
+ * Text halos drawn by Plotly as a CSS text-shadow ring (copies of the text all around it in one colour,
+ * no blur; see haloShadow) become a real SVG outline: stroke under the fill. Illustration programs
+ * ignore text-shadow, and the outline is the same in every format. Other shadows are left as they are.
+ */
+export function textHaloToStroke(svg: string): string {
+  return svg.replace(/text-shadow:\s*([^;"]+);?/g, (all, list: string) => {
+    const parts = [...list.matchAll(/(rgba?\([^)]*\)|#[0-9a-f]{3,8}|[a-z]+)\s+(-?[\d.]+)px\s+(-?[\d.]+)px(?:\s+(-?[\d.]+)px)?/gi)]
+    if (parts.length < 8) return all
+    const color = parts[0][1].replace(/\s+/g, '')
+    if (parts.some((m) => m[1].replace(/\s+/g, '') !== color || Number(m[4] ?? 0) !== 0)) return all
+    const width = Math.max(...parts.map((m) => Math.hypot(Number(m[2]), Number(m[3]))))
+    if (!(width > 0)) return all
+    return `stroke: ${color}; stroke-width: ${+(2 * width).toFixed(1)}px; stroke-linejoin: round; paint-order: stroke fill;`
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Theme helpers
 // ---------------------------------------------------------------------------

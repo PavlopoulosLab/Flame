@@ -12,7 +12,7 @@ import { ChartTextButton } from './ChartTextControls'
 import { ChartColorButton } from './ChartColorControls'
 import { applyChartColours, colourRoles, setChartColours, useChartColours, type ChartColours } from '../lib/chartColors'
 import { applyChartLabels, applyChartText, chartLabels, NO_LABELS, useChartText, type ChartLabels } from '../lib/chartText'
-import { LIGHT, openImageExport, type ImageSource, type RenderOptions } from '../lib/imageExport'
+import { LIGHT, openImageExport, textHaloToStroke, type ImageSource, type RenderOptions } from '../lib/imageExport'
 import { plotlySafeDeep } from '../lib/format'
 
 type PlotData = Partial<Plotly.PlotData>[]
@@ -79,7 +79,7 @@ export function plotSource(el: HTMLElement, name: string, selectable: boolean): 
     features: { legend: plotHasLegend(gd), selection: selectable },
     svg: async (o) => {
       const url = await Plotly.toImage(exportFigure(gd, o) as never, { format: 'svg', width: gd.clientWidth, height: gd.clientHeight })
-      return decodeURIComponent(url.replace(/^data:image\/svg\+xml,/, ''))
+      return textHaloToStroke(decodeURIComponent(url.replace(/^data:image\/svg\+xml,/, '')))
     },
   }
 }
@@ -97,6 +97,7 @@ export function Plot({
   handleRef,
   dragmode,
   onShapesMoved,
+  onAnnotationsMoved,
   exportName = 'flame_plot',
   tools = true,
   textButton = true,
@@ -114,6 +115,8 @@ export function Plot({
   dragmode?: 'zoom' | 'select' | 'lasso' | 'pan'
   /** Makes layout shapes draggable; receives Plotly's relayout update (e.g. "shapes[0].y0"). */
   onShapesMoved?: (update: Record<string, number>) => void
+  /** Makes annotations draggable; receives the new offsets (ax, ay in px) of the moved ones, by annotation `name`. */
+  onAnnotationsMoved?: (moved: { name: string; ax: number; ay: number }[]) => void
   /** Default file name when the chart is saved as an image. */
   exportName?: string
   /** false: no box/lasso/zoom/pan controls — the chart is only clicked (e.g. a bar chart of genes). */
@@ -147,6 +150,8 @@ export function Plot({
   clickRef.current = onPointClick
   const shapesRef = useRef(onShapesMoved)
   shapesRef.current = onShapesMoved
+  const annRef = useRef(onAnnotationsMoved)
+  annRef.current = onAnnotationsMoved
   const nameRef = useRef(exportName)
   nameRef.current = exportName
   // Box / lasso selection works on point-like traces (scatter, bar, box, histogram).
@@ -193,7 +198,7 @@ export function Plot({
         responsive: true,
         displaylogo: false,
         ...(tools ? {} : { displayModeBar: false }),
-        ...(onShapesMoved ? { edits: { shapePosition: true } } : {}),
+        ...(onShapesMoved || onAnnotationsMoved ? { edits: { ...(onShapesMoved ? { shapePosition: true } : {}), ...(onAnnotationsMoved ? { annotationTail: true } : {}) } } : {}),
         modeBarButtonsToRemove: ['toImage'],
       }),
     ).finally(() => setTimeout(() => (redrawing.current = false), 50))
@@ -206,6 +211,12 @@ export function Plot({
     ;(gd.on as unknown as (event: string, cb: (ev: Record<string, unknown>) => void) => void).call(gd, 'plotly_relayout', (ev: Record<string, unknown>) => {
       const moved = Object.fromEntries(Object.entries(ev).filter(([k, v]) => k.startsWith('shapes[') && typeof v === 'number')) as Record<string, number>
       if (Object.keys(moved).length) shapesRef.current?.(moved)
+      // A dragged label: annotations[i].ax / .ay, named by the chart's own annotation `name`.
+      const anns = ((gd as unknown as Gd).layout.annotations ?? []) as { name?: string; ax?: number; ay?: number }[]
+      const idx = new Set(Object.keys(ev).map((k) => k.match(/^annotations\[(\d+)\]\.a[xy]$/)?.[1]).filter((x): x is string => !!x).map(Number))
+      const movedAnns = [...idx].map((i) => anns[i]).filter((a) => a?.name && typeof a.ax === 'number' && typeof a.ay === 'number')
+        .map((a) => ({ name: a.name!, ax: a.ax!, ay: a.ay! }))
+      if (movedAnns.length) annRef.current?.(movedAnns)
     })
     gd.on('plotly_click', (ev: Plotly.PlotMouseEvent) => {
       const native = (ev as unknown as { event?: MouseEvent }).event
