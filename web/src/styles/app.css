@@ -1029,3 +1029,28 @@ html, body { overflow-x: clip; }
 .network-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .network-legend-dot { display: inline-block; width: 13px; height: 13px; border-radius: 50%; }
 .network-legend-line { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }
+
+/* Volcano: highlighted genes (VolcanoHighlights) */
+.hl-panel { padding: var(--spacing-md); }
+.hl-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hl-target { display: inline-flex; align-items: center; gap: 6px; }
+.hl-target select { width: auto; max-width: 180px; }
+.hl-query { flex: 1 1 260px; min-width: 200px; }
+.hl-group { border: 1px solid var(--card-border); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
+.hl-group.active { border-color: var(--link-color); }
+.hl-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hl-name { width: 180px; }
+.hl-spacer { flex: 1; }
+.hl-preview { flex: none; }
+.hl-genes { display: flex; flex-wrap: wrap; gap: 4px; max-height: 120px; overflow-y: auto; }
+.hl-gene { display: inline-flex; align-items: center; gap: 2px; padding: 0 2px 0 8px; border: 1px solid var(--border-color); border-radius: 999px; font-size: 0.78rem; font-family: var(--font-mono, monospace); }
+.hl-gene.missing { opacity: 0.5; text-decoration: line-through; }
+.hl-gene button { border: 0; background: none; cursor: pointer; color: var(--muted-color); padding: 0 4px; font-size: 0.9rem; line-height: 1; }
+.hl-gene button:hover { color: var(--heading-color); }
+.hl-style { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border-radius: 6px; background: var(--select-bg); }
+.hl-style-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.hl-style-title { width: 56px; font-weight: 600; }
+.hl-range { display: inline-flex; align-items: center; gap: 6px; }
+.hl-range input[type=range] { width: 100px; }
+.hl-range select { width: auto; }
+.hl-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 4px; border-top: 1px solid var(--border-color); }

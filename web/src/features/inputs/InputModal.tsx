@@ -25,7 +25,10 @@ import { NutritionInput } from './NutritionInput'
 import { BenchInput } from './BenchInput'
 import { InteractorsInput } from './InteractorsInput'
 import { PathwayInput } from './PathwayInput'
+import { VolcanoHighlights } from './VolcanoHighlights'
+import { BASE_OPACITY, EMPTY_HIGHLIGHTS, highlightLabels, highlightTraces, sanitizeHighlights, type Highlights } from '../../lib/volcanoHighlight'
 const NO_SET = new Set<string>()
+const HL_KEY = 'flame-volcano-highlights'
 const NO_BARS: string[] = []
 
 interface Props {
@@ -236,9 +239,9 @@ function UploadPaste({ example, onClose, onCreated, title }: P) {
       <div className="row between">
         <span className="muted small">Gene symbols, Ensembl, Entrez, UniProt and 15 other formats are accepted.</span>
         <span className="row">
-          <button className="btn btn-ghost btn-sm" onClick={() => { setExampleKind('upload'); ex.load() }} disabled={ex.loading}>Load example</button>
           <button className="btn btn-ghost btn-sm" title="All 12,426 expressed genes of a differential-expression experiment with their scores: input for GSEA"
             onClick={() => { setExampleKind('ranked'); rankedEx.load() }} disabled={rankedEx.loading}>Load ranked example (GSEA)</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => { setExampleKind('upload'); ex.load() }} disabled={ex.loading}>Load example</button>
         </span>
       </div>
       <textarea className="input mono" rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder={'TP53\nBRCA1\nEGFR'} aria-label="IDs" />
@@ -587,6 +590,11 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
   const exAirway = useExample('volcano_airway', false, (t, f) => { setText(t); setFileName(f ?? ''); setExKind('airway') })
   const pm = usePaletteMode()
   const rc = roleColors(pm)
+  // Highlighted genes (volcano): kept for the session, so they survive a redraw or reopening the selector.
+  const [hl, setHlState] = useState<Highlights>(() => {
+    try { return sanitizeHighlights(JSON.parse(sessionStorage.getItem(HL_KEY) ?? 'null')) } catch { return EMPTY_HIGHLIGHTS }
+  })
+  const setHl = (h: Highlights) => { setHlState(h); try { sessionStorage.setItem(HL_KEY, JSON.stringify(h)) } catch { /* storage unavailable */ } }
 
   useEffect(() => {
     if (!text.trim()) return
@@ -640,16 +648,19 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
       const groups: Record<string, { name: string; color: string }> = {
         up: { name: 'Up-regulated', color: rc.up }, down: { name: 'Down-regulated', color: rc.down }, ns: { name: 'Not significant', color: rc.ns },
       }
-      return Object.entries(groups).map(([k, g]) => {
+      const hlOn = hl.groups.some((g) => g.visible && g.genes.length)
+      const base = Object.entries(groups).map(([k, g]) => {
         const pts = (points.points as VolcanoPoint[]).filter((x) => statusOf(x) === k)
         return {
           type: (big ? 'scattergl' : 'scatter') as 'scatter', mode: 'markers' as const, name: g.name,
           x: pts.map((x) => x.logfc), y: pts.map((x) => x.negLog10p), customdata: pts.map((x) => x.pointId),
           text: pts.map((x) => `${x.id}<br>log2FC ${x.logfc.toFixed(2)}<br>p ${x.pvalue.toExponential(2)}`),
           hoverinfo: 'text' as const,
-          marker: { color: g.color, size: 6, opacity: 0.75, line: { width: pts.map((x) => (selV.has(x.pointId) ? 2 : 0)), color: '#f97316' } },
+          marker: { color: g.color, size: 6, opacity: hlOn ? hl.options.othersOpacity : BASE_OPACITY, line: { width: pts.map((x) => (selV.has(x.pointId) ? 2 : 0)), color: '#f97316' } },
         }
       })
+      // Highlighted genes on top, in the same kind of trace (WebGL draws over SVG).
+      return [...base, ...highlightTraces(points.points as VolcanoPoint[], hl, { gl: big, selected: selV })]
     }
     const pts = points.points as ReductionPoint[]
     const cats = points.colorType === 'categorical' ? [...new Set(pts.map((x) => String(x.color)))] : ['all']
@@ -667,7 +678,9 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, isVolcano, selV, mapping.color, rc, p, lfc])
+  }, [points, isVolcano, selV, mapping.color, rc, p, lfc, hl.groups, hl.options])
+  const hlLabels = useMemo(() => (isVolcano && points ? highlightLabels(points.points as VolcanoPoint[], hl) : { annotations: [], dropped: 0 }), [points, isVolcano, hl])
+  const tableGeneIds = useMemo(() => [...new Set((points?.points ?? []).map((x) => x.id))], [points])
 
   const quick = (status: 'sig' | 'up' | 'down') => {
     const pts = (points?.points ?? []) as VolcanoPoint[]
@@ -756,7 +769,8 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
             </div>
           )}
           {!isVolcano && <div className="row"><button className="btn btn-ghost btn-sm" onClick={() => setSel(new Set())}>Clear selection</button></div>}
-          <Plot colorKey={isVolcano ? 'flame_volcano' : 'flame_reduction'} data={showPAxis ? [...plotData, { type: 'scatter' as const, mode: 'markers' as const, x: [0], y: [0], yaxis: 'y2', showlegend: false, hoverinfo: 'skip' as const, marker: { opacity: 0 } }] as never : plotData} height={420} dragmode="select"
+          <Plot colorKey={isVolcano ? 'flame_volcano' : 'flame_reduction'}
+            onAnnotationsMoved={isVolcano ? (moved) => setHl({ ...hl, offsets: { ...hl.offsets, ...Object.fromEntries(moved.map((m) => [m.name, { ax: m.ax, ay: m.ay }])) } }) : undefined} data={showPAxis ? [...plotData, { type: 'scatter' as const, mode: 'markers' as const, x: [0], y: [0], yaxis: 'y2', showlegend: false, hoverinfo: 'skip' as const, marker: { opacity: 0 } }] as never : plotData} height={420} dragmode="select"
             onShapesMoved={isVolcano ? (u) => {
               const y = u['shapes[0].y0'] ?? u['shapes[0].y1']
               if (y !== undefined && y > 0) setPText(fmtP(Math.min(1, 10 ** -y)))
@@ -776,9 +790,11 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
                 { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: -Math.log10(p), y1: -Math.log10(p), line: { color: '#dc2626', dash: 'dot', width: 1 } },
                 { type: 'line', yref: 'paper', y0: 0, y1: 1, x0: lfc, x1: lfc, line: { color: '#dc2626', dash: 'dot', width: 1 } },
                 { type: 'line', yref: 'paper', y0: 0, y1: 1, x0: -lfc, x1: -lfc, line: { color: '#dc2626', dash: 'dot', width: 1 } },
-              ] : [] }}
+              ] : [],
+              ...(isVolcano && hlLabels.annotations.length ? { annotations: hlLabels.annotations } : {}) }}
             onSelect={(ids, add) => setSel((s) => new Set(add ? [...s, ...ids] : ids))} />
           <p className="muted small">Plotted {points.plotted.toLocaleString()} of {points.total.toLocaleString()} rows · {plural(selectedIds.length, 'gene')} selected{selectedIds.length > maxIds ? ` (a list holds at most ${maxIds.toLocaleString()} IDs)` : ''}</p>
+          {isVolcano && <VolcanoHighlights value={hl} onChange={setHl} geneIds={tableGeneIds} selectedGenes={selectedIds} labelsDropped={hlLabels.dropped} />}
           <SelectedGenes isVolcano={isVolcano} colorLabel={mapping.color || undefined}
             points={[...sel].map((pid) => byId.get(pid)).filter((x): x is VolcanoPoint | ReductionPoint => !!x)}
             onRemove={(geneId) => setSel((cur) => new Set([...cur].filter((pid) => byId.get(pid)?.id !== geneId)))}
