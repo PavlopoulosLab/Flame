@@ -1,4 +1,5 @@
 import { CHART_TEXT_KEY, getChartText, hasSavedChartText, sanitizeChartText, setChartText } from '../../lib/chartText'
+import { QrCodeButton } from '../../components/QrCode'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -198,7 +199,7 @@ function StatusPanel({ ws, status, onSave }: { ws: string; status?: SessionStatu
         {status.state !== 'saved' && status.state !== 'empty' && <button className="btn btn-primary btn-sm" onClick={onSave}>Save now</button>}
       </div>
       <dl className="details session-details">
-        <dt>Workspace link</dt><dd className="row wrap"><code className="share-url">{url}</code><CopyButton text={url} label="Copy" /></dd>
+        <dt>Workspace link</dt><dd className="row wrap"><code className="share-url">{url}</code><CopyButton text={url} label="Copy" /><QrCodeButton url={url} /></dd>
         <dt>Created</dt><dd>{new Date(status.created * 1000).toLocaleString()}</dd>
         <dt>Last active</dt><dd>{ago(status.lastActive)}</dd>
         <dt>Kept until</dt><dd>{date(status.expires)} ({plural(daysLeft, 'day')} left; the clock restarts whenever you use the workspace)</dd>

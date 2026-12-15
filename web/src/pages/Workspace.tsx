@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { QrCodeButton } from '../components/QrCode'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -491,6 +492,7 @@ function ShareBanner({ ws, expires }: { ws: string; expires?: number }) {
       </span>
       <code className="share-url">{url}</code>
       <CopyButton text={url} label="Copy link" />
+      <QrCodeButton url={url} />
     </div>
   )
 }

@@ -1057,3 +1057,8 @@ html, body { overflow-x: clip; }
 .hl-range input[type=range] { width: 100px; }
 .hl-range select { width: auto; }
 .hl-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 4px; border-top: 1px solid var(--border-color); }
+/* Workspace link as a QR code */
+.qr-panel { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.qr-code { line-height: 0; border: 1px solid var(--border-color); border-radius: var(--radius-sm); }
+.qr-code svg { display: block; width: 240px; height: 240px; }
+.qr-url { justify-content: center; max-width: 100%; }
