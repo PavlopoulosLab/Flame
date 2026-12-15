@@ -121,6 +121,7 @@ BODIES <- list(
                                          top = .s("string", "Number of terms, or \"all\"."), sortBy = STR(), settings = .s("object")),
                                     "runIds", example = list(runIds = list("<run id 1>", "<run id 2>"), view = "overview", top = "all")),
   "POST /api/v1/comparisons/statistics" = .obj(list(runIds = STRS(), filters = FILTERS), "runIds", example = list(runIds = list("<run id 1>", "<run id 2>"))),
+  "POST /api/v1/comparisons/pathway-links" = .obj(list(runIds = STRS(), termId = STR("Term id as the comparison writes it, e.g. map04110 for KEGG."), runs = STRS()), c("runIds", "termId"), example = list(runIds = list("<run id 1>", "<run id 2>"), termId = "map04110")),
   "POST /api/v1/comparisons/themes" = .obj(list(runIds = STRS(), filters = FILTERS, cutoff = NUM()), "runIds", example = list(runIds = list("<run id 1>", "<run id 2>"), cutoff = 0.35)),
   "POST /api/v1/comparisons/overview-terms" = .obj(list(runIds = STRS(), filters = FILTERS, kind = STR("bubble (one run; needs runId) | pin (across runs)"),
                                                         runId = STR("bubble: the run."), metric = STR("bubble: termsFound | exclusiveTerms | consensusBlocker; pin: uniqueTerms | consensus | singleRun")),

@@ -142,6 +142,94 @@ pathway_links <- function(term, genes, taxid, scores = NULL) {
   list(links = links, notes = as.list(notes))
 }
 
+# Comparison maps: colours of the genes found by only one run (run 1, 2, ... of those that found the term),
+# and of genes found by every run (red) or by some of them (pink, with three runs or more).
+KEGG_RUN_COLOURS <- c("#2563eb,white", "#f59e0b,black", "#16a34a,white", "#9333ea,white", "#0891b2,white",
+                      "#a16207,white", "#db2777,white", "#4b5563,white", "#65a30d,black", "#7c2d12,white")
+KEGG_COLOUR_NAMES <- c("blue", "orange", "green", "purple", "teal", "brown", "magenta", "grey", "lime", "dark red")
+KEGG_SHARED_COLOUR <- "#ff0000,black"
+KEGG_SOME_COLOUR <- "#f9a8d4,black"
+
+#' KEGG map URL with each gene coloured by the runs that found it.
+#' keggIds: named by gene; runsOf: named list gene -> indices of the runs that found it; nRuns: runs that found the term.
+kegg_compare_url <- function(mapNumber, taxid, keggIds, runsOf, nRuns) {
+  org <- KEGG_ORG[[as.character(taxid)]]
+  keggIds <- utils::head(keggIds, KEGG_MAX_GENES)
+  colour <- function(g) {
+    r <- runsOf[[g]]
+    if (length(r) >= nRuns) KEGG_SHARED_COLOUR else if (length(r) == 1) KEGG_RUN_COLOURS[(r - 1) %% length(KEGG_RUN_COLOURS) + 1] else KEGG_SOME_COLOUR
+  }
+  # A KEGG ID shared by two genes (aliases) keeps the colour of its first gene.
+  keep <- !duplicated(keggIds)
+  lines <- vapply(names(keggIds)[keep], function(g) paste(keggIds[[g]], colour(g)), "")
+  paste0("https://www.kegg.jp/kegg-bin/show_pathway?map=", org, mapNumber,
+         "&multi_query=", .enc(paste(lines, collapse = "\r\n")))
+}
+
+#' Pathway links for a term of a comparison of runs.
+#' term: list(id, source, name); runs: one entry per run that found the term, list(label, taxid, genes, scores).
+#' KEGG terms get one map with the genes of all these runs, coloured by the runs that found each gene, then one map
+#' per run as in the run's own results (genes in red, or coloured by score for ranked lists).
+#' The other links (Reactome, GO, searches) are those of the genes found by any of the runs.
+comparison_pathway_links <- function(term, runs) {
+  if (!length(runs)) return(list(links = list(), notes = list()))
+  taxid <- runs[[1]]$taxid
+  same <- vapply(runs, function(r) identical(as.character(r$taxid), as.character(taxid)), TRUE)
+  union <- unique(unlist(lapply(runs[same], `[[`, "genes")))
+  base <- pathway_links(term, union, taxid)
+  id <- as.character(term$id); src <- toupper(as.character(term$source))
+  org <- KEGG_ORG[[as.character(taxid)]] %||% NA_character_
+  num <- if (grepl("KEGG", src) || grepl("^(KEGG:|path:|map|[a-z]{2,4})[0-9]{5}$", id)) kegg_map_number(id) else NA_character_
+  if (is.na(num) || is.na(org)) return(base)
+  # The map of the union: replaced by the map coloured by run.
+  links <- Filter(function(l) !grepl("highlighted|coloured by score", l$label), base$links)
+  notes <- character(0)
+  sel <- runs[same]
+  # The same genes as pathway_links() maps above, so KEGG is asked once (kegg_gene_ids caches by gene set).
+  all <- utils::head(unique(union[grepl("^[A-Za-z0-9._:-]+$", union)]), KEGG_MAX_GENES)
+  genes <- lapply(sel, function(r) intersect(r$genes, all))
+  kid <- kegg_gene_ids(all, taxid)
+  perRun <- list()
+  if (length(kid)) {
+    runsOf <- lapply(stats::setNames(names(kid), names(kid)), function(g) which(vapply(genes, function(x) g %in% x, TRUE)))
+    n <- length(sel)
+    labels <- vapply(sel, function(r) as.character(r$label), "")
+    if (n == 1) {
+      # Found by one run only: its own map, as in its results.
+      combined <- .pl(sprintf("KEGG map with the %d genes of %s %s", length(kid), labels[1], if (is.null(sel[[1]]$scores)) "highlighted in red" else "coloured by score"),
+                      kegg_colored_url(num, taxid, kid, sel[[1]]$scores), "Pathway maps")
+      notes <- c(notes, sprintf("Only %s found this term. %s", labels[1],
+                                if (is.null(sel[[1]]$scores)) "Its genes are highlighted in red on the KEGG map." else "KEGG colours: red = positive score, blue = negative score, grey = zero."))
+    } else {
+      combined <- .pl(sprintf("KEGG map with the genes of the %d runs, coloured by run", n),
+                      kegg_compare_url(num, taxid, kid, runsOf, n), "Pathway maps")
+      legend <- c(sprintf("red = found by %s", if (n == 2) "both runs" else sprintf("all %d runs", n)),
+                  vapply(seq_len(n), function(i) sprintf("%s = only %s", KEGG_COLOUR_NAMES[(i - 1) %% length(KEGG_COLOUR_NAMES) + 1], labels[i]), ""),
+                  if (n > 2) "pink = found by some of the runs")
+      notes <- c(notes, paste0("KEGG colours: ", paste(legend, collapse = "; "), "."))
+    }
+    if (length(kid) < length(all)) notes <- c(notes, sprintf("%d of %d genes have no KEGG entry.", length(all) - length(kid), length(all)))
+    if (n > 1) for (i in seq_along(sel)) {
+      k <- kid[intersect(names(kid), genes[[i]])]
+      if (!length(k)) next
+      perRun[[length(perRun) + 1]] <- .pl(sprintf("KEGG map: the %d genes of %s%s", length(k), labels[i], if (is.null(sel[[i]]$scores)) "" else ", coloured by score"),
+                                          kegg_colored_url(num, taxid, k, sel[[i]]$scores), "KEGG map of each run")
+    }
+    if (n > 1 && any(!vapply(sel, function(r) is.null(r$scores), TRUE))) notes <- c(notes, "Maps of ranked lists: red = positive score, blue = negative score.")
+  } else {
+    combined <- NULL
+    notes <- c(notes, "None of the genes could be mapped to KEGG; the map opens uncoloured.")
+  }
+  if (!all(same)) notes <- c(notes, sprintf("%d run(s) on another organism are left out of the maps.", sum(!same)))
+  first <- which(vapply(links, function(l) identical(l$group, "Pathway maps"), TRUE))[1]
+  if (is.na(first)) first <- 1L
+  links <- append(links, c(if (!is.null(combined)) list(combined), perRun), after = first - 1L)
+  # Notes of pathway_links() about its own KEGG map are replaced by the ones above.
+  other <- unlist(base$notes)
+  other <- other[!grepl("KEGG", other) & !grepl("genes have no KEGG entry", other)]
+  list(links = links, notes = as.list(c(notes, other)))
+}
+
 # =============================================================================
 # Input card "From a pathway or GO term": gene lists from a pathway, a network
 # or a GO term (live APIs only, through .idb_http in R/core-idb.R)

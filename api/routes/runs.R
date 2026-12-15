@@ -376,27 +376,9 @@ function(req, res, id) {
     ws <- require_workspace(req)
     termId <- as.character(body_of(req)$termId %||% "")[1]
     r <- get_run_row(ws, id)
-    out <- run_output(ws, id)
-    df <- out$results
-    row <- df[as.character(df$Term_ID_noLinks %||% df$Term_ID) == termId, , drop = FALSE]
-    if (!nrow(row)) api_abort(404, "Term not found in this run.")
-    genes <- .split_hits(row$`Positive Hits`[1])
-    # Some tools report their own IDs (e.g. STRING 9606.ENSP...): map back to the user's IDs.
-    ct <- out$conversionTable
-    if (!is.null(ct) && nrow(ct) && all(c("input", "target") %in% names(ct))) {
-      back <- ct$input[match(genes, ct$target)]
-      byName <- if ("name" %in% names(ct)) ct$input[match(genes, ct$name)] else rep(NA_character_, length(genes))
-      genes <- unique(ifelse(!is.na(back), back, ifelse(!is.na(byName), byName, sub("^[0-9]+\\.", "", genes))))
-    }
-    scores <- NULL
-    if (!is.na(r$list_id %||% NA)) {
-      l <- db_query("SELECT ids_json, scores_json FROM lists WHERE ws = ? AND id = ?", list(ws, r$list_id))
-      if (nrow(l) && !is.na(l$scores_json) && nzchar(l$scores_json)) {
-        ids <- as.character(unlist(from_json(l$ids_json))); sc <- as.numeric(unlist(from_json(l$scores_json)))
-        if (length(ids) == length(sc)) scores <- as.list(stats::setNames(sc, ids)[intersect(genes, ids)])
-      }
-    }
-    pathway_links(list(id = termId, source = row$Source[1], name = row$Function[1]), genes, r$taxid, scores)
+    t <- run_term_genes(ws, r, termId)
+    if (is.null(t)) api_abort(404, "Term not found in this run.")
+    pathway_links(list(id = termId, source = t$source, name = t$name), t$genes, r$taxid, t$scores)
   })
 }
 

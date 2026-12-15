@@ -6,6 +6,7 @@ import { ToolLogo } from '../../components/ToolLogo'
 import { formatP, toCsv, tsvCell } from '../../lib/format'
 import { aggregateRanks } from '../../lib/rankAgg'
 import { saveXlsx, sheetsByCategory } from '../../lib/xlsx'
+import { isKeggTerm, KeggMapLink, type PathwayLinksSource } from '../results/views'
 
 type ByRun = Record<string, { p: number; genes: number } | null | Record<string, never>>
 export type Row = ComparisonTerm & { byRun?: ByRun }
@@ -22,9 +23,11 @@ export const hit = (t: Row, r: string) => { const x = t.byRun?.[r]; return x && 
  * strategies) that found it, each run's own p-value and gene count, the
  * agreement and Fisher's combined p-value.
  */
-export function CompareTable({ terms, runs, colors, selected, onSelect, labels }: {
+export function CompareTable({ terms, runs, colors, selected, onSelect, linksFrom }: {
   terms: Row[]; runs: ComparisonRunMeta[]; colors: Record<string, string>
-  selected: Set<string>; onSelect: (ids: string[], additive: boolean) => void; labels: 'Function' | 'Term_ID'
+  selected: Set<string>; onSelect: (ids: string[], additive: boolean) => void
+  /** The compared runs, for the KEGG map of a KEGG term (the genes of every run, coloured by run). */
+  linksFrom?: PathwayLinksSource
 }) {
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: 'rank', dir: 1 })
   const [cells, setCells] = useState<'p' | 'rank'>('p')
@@ -43,6 +46,7 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, labels }
       if (sort.key === 'mean') return agg.get(t.id)?.meanRank ?? 1e9
       if (sort.key === 'agree') return found(t).length
       if (sort.key === 'name') return t.name.toLowerCase()
+      if (sort.key === 'id') return t.id
       if (sort.key === 'source') return t.source
       if (sort.key === 'genes') return t.intersectionCount ?? 0
       return cells === 'rank' ? agg.get(t.id)?.ranks[sort.key] ?? 1e9 : hit(t, sort.key)?.p ?? 2
@@ -51,6 +55,10 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, labels }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terms, sort, only, ids.join(), agg, cells])
+  // As in a run's table: the Term ID column, where a KEGG term's ID opens its map (here with the genes of the compared runs, coloured by run).
+  const keggId = (t: Row) => (linksFrom && isKeggTerm(t)
+    ? <KeggMapLink from={linksFrom} term={t} title="Open the KEGG pathway map with the genes of the compared runs, coloured by the runs that found them" />
+    : t.id)
   const head = (key: string, label: React.ReactNode, defDir: 1 | -1 = 1) => (
     <th className="sortable" aria-sort={sort.key === key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
       onClick={() => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: defDir }))}>
@@ -84,8 +92,9 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, labels }
         <table className="table">
           <thead>
             <tr>
-              {head('name', 'Term')}
               {head('source', 'Source')}
+              {head('id', 'Term ID')}
+              {head('name', 'Term')}
               <th>Found by</th>
               {head('rank', <span title="Consensus rank across runs: Robust Rank Aggregation of each run's p-value ranks (Kolde et al. 2012)">Consensus rank</span>)}
               {head('agree', 'Agreement', -1)}
@@ -106,8 +115,9 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, labels }
               const f = found(t)
               return (
                 <tr key={t.id} className={`clickable${selected.has(t.id) ? ' selected' : ''}`} onClick={(e) => onSelect([t.id], e.shiftKey || e.metaKey || e.ctrlKey)}>
-                  <td className="term-cell" title={`${t.name} (${t.id})`}>{labels === 'Term_ID' ? t.id : t.name}<span className="muted small"> {labels === 'Term_ID' ? t.name : t.id}</span></td>
                   <td>{t.source}</td>
+                  <td className="id-cell">{keggId(t)}</td>
+                  <td className="term-cell" title={`${t.name} (${t.id})`}>{t.name}</td>
                   <td><span className="found-by">{runs.map((r) => (
                     <span key={r.id} className={`found-chip${f.includes(r.id) ? ' on' : ''}`} style={f.includes(r.id) ? { borderColor: colors[r.id], background: `color-mix(in srgb, ${colors[r.id]} 14%, transparent)` } : undefined}
                       title={`${r.label}: ${f.includes(r.id) ? 'found' : 'not found'}`}><ToolLogo tool={r.tool} size={14} /></span>

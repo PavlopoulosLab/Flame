@@ -604,6 +604,9 @@ tr.clickable:hover td { background: var(--select-bg); }
 .idb-tile-logo { display: flex; align-items: center; min-height: 32px; margin-bottom: 2px; }
 .run-title { display: inline-flex; align-items: center; gap: 8px; }
 .kegg-badge { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 999px; font-size: 0.7rem; color: #fff; background: #e60000; vertical-align: 1px; }
+/* A narrow Term ID column, as in a run's table: the map badge wraps under the ID. */
+.compare-table .id-cell { width: 120px; }
+.sel-links-toggle { align-self: flex-start; margin-left: 0; }
 
 /* ===== Comparison table ===== */
 .compare-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
