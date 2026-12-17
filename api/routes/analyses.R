@@ -69,7 +69,8 @@ function(req, res) {
                         paste(c(if (!is.null(up)) paste(up$name, "(up)"), if (!is.null(down)) paste(down$name, "(down)")), collapse = " / "))
         submit_task(ws, type, "drug_connectivity", list(up = up$ids %||% character(0), down = down$ids %||% character(0),
                                                          kind = if (identical(b$kind, "crispr")) "crispr" else "chemical"),
-                    label, as.character(b$upListId %||% b$downListId %||% ""))
+                    label, as.character(b$upListId %||% b$downListId %||% ""),
+                    list(kind = if (identical(b$kind, "crispr")) "crispr" else "chemical", upList = up$name, downList = down$name))
       },
       modules = {
         g <- .analysis_genes(ws, b)

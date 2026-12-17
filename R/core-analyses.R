@@ -97,6 +97,7 @@ ppi_modules <- function(ids, taxid, score = 700L, networkType = "functional", so
          density = round(igraph::edge_density(igraph::induced_subgraph(g, groups[[k]])), 3))
   })
   list(modules = modules, membership = as.list(stats::setNames(as.integer(modId), names(memb))), score = score,
+       networkType = networkType, minSize = minSize, sources = as.list(sources),
        modularity = round(igraph::modularity(cl), 3), nodes = igraph::vcount(g), edges = igraph::ecount(g),
        links = lapply(seq_len(nrow(e)), function(i) list(from = e$from[i], to = e$to[i], score = e$score[i])),
        method = paste0("STRING ", networkType, " network (confidence >= score/1000) split with Louvain community detection; each module enriched with g:Profiler (FDR < 0.05)."))
@@ -143,7 +144,7 @@ enrichment_robustness <- function(ids, taxid, sources = c("GO:BP", "REAC"), nBoo
   list(query = length(query), universe = length(universe), sets = length(byTerm), significant = length(sig),
        randomSignificant = as.list(colSums(rnd)), medianRandom = stats::median(colSums(rnd)),
        stable = sum(stab[sig] >= 0.8), terms = unname(terms),   # every significant term (about 2 MB for 2,000 genes and six collections)
-       thresholds = thresholds, nBoot = nBoot, nRandom = nRandom,
+       thresholds = thresholds, nBoot = nBoot, nRandom = nRandom, fraction = fraction, fdr = fdr,
        method = paste0(sprintf("Hypergeometric test with Benjamini–Hochberg (FDR < %.2f) on MSigDB sets of %s. Stability = share of %d subsamples (%.0f%% of the genes) in which a term stays significant. Random rate = share of %d random lists of the same size in which it is significant.",
                         fdr, paste(used, collapse = ", "), nBoot, fraction * 100, nRandom),
                 if ("KEGG" %in% setdiff(sources, used)) " KEGG was not tested: MSigDB has no current KEGG pathway sets." else ""),

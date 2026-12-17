@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, getWorkspaceId, saveText } from '../api/client'
 import { useConfig, useWorkspace } from '../api/hooks'
@@ -26,6 +26,7 @@ import { PaletteScope, usePaletteKey, usePaletteMode } from '../lib/palette'
 import { ColorPicker } from '../components/ChartTextControls'
 import { formatNum, formatP, isHttpUrl, plural, slug, splitGenes, toCsv, toHtmlTable } from '../lib/format'
 import { RenameTitle } from '../components/RenameTitle'
+import { RunParameters } from '../features/results/RunParameters'
 
 const LAYOUT_LABELS: Record<string, string> = {
   force: 'Force-directed (igraph)', graphopt: 'GraphOpt', kk: 'Kamada–Kawai', mds: 'Multidimensional scaling', tree: 'Tree',
@@ -800,7 +801,8 @@ function ResultsPageBody() {
             </section>
 
             <SelectionPanel terms={selectedTerms} config={config} baseName={baseName} taxid={run.organismTaxId} runOf={runOf} onRemove={(id) => onSelect([id], true)} onClear={() => setSelected(new Set())}
-              allTerms={all.data?.terms ?? []} listName={run.listName} runId={runId} partnerRunId={pair?.partnerRun?.id} onSelect={onSelect} />
+              allTerms={all.data?.terms ?? []} listName={run.listName} runId={runId} partnerRunId={pair?.partnerRun?.id} onSelect={onSelect}
+              top={<RunParameters run={run} onMore={() => setShowDetails(true)} />} />
           </div>
         </>
       )}
@@ -967,9 +969,11 @@ function GeneRanking({ terms, allTerms, listName, runId, partnerRunId, taxid, fo
   )
 }
 
-function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onClear, allTerms, listName, runId, partnerRunId, onSelect }: {
+function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onClear, allTerms, listName, runId, partnerRunId, onSelect, top }: {
   terms: Term[]; config: ReturnType<typeof useConfig>['data']; baseName: string; taxid: number; runOf: (t: Term) => string; onRemove: (id: string) => void; onClear: () => void
   allTerms: Term[]; listName: string; runId: string; partnerRunId?: string; onSelect: (ids: string[], additive: boolean) => void
+  /** Shown above the selection: the run's parameters. */
+  top?: ReactNode
 }) {
   const [open, setOpen] = useState<string | null>(null)
   const [chosenFocus, setFocus] = useState<string | null>(null)
@@ -984,6 +988,7 @@ function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onCle
   const sheetRows = termSheetRows(terms).map((r, i) => (dirs ? { Direction: terms[i].direction ?? '', ...r } : r))
   return (
     <aside className="selection" aria-label="Selected terms">
+      {top}
       <div className="row between">
         <h2>Selected <span className="count">{terms.length}</span></h2>
         {terms.length > 0 && <button className="btn btn-ghost btn-sm" onClick={() => { setFocus(null); onClear() }}>Clear</button>}

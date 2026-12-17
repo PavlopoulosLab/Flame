@@ -2,7 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, getWorkspaceId, saveText } from '../api/client'
-import { useCreateList } from '../api/hooks'
+import { useConfig, useCreateList } from '../api/hooks'
+import { count, ParamsBox } from '../components/ParamsBox'
 import { ListsPanel } from '../components/ListsPanel'
 import { Plot, type PlotHandle } from '../components/charts'
 import { BackToWorkspace, EmptyState, ErrorNote, Field, FileDrop, LinkMenu, Note, OpenExternalButton, Segmented, Spinner } from '../components/ui'
@@ -104,7 +105,7 @@ function VariantsPageBody() {
         </div>
         {analysisId && <PaletteSelect />}
       </header>
-      <div className="variants-layout">
+      <div className={`variants-layout${current ? ' with-params' : ''}`}>
         <aside className="stack">
           <ListsPanel boxed />
           <NewAnalysis example={params.get('example')} onStarted={(id) => {
@@ -135,6 +136,7 @@ function VariantsPageBody() {
             </EmptyState>
           )}
         </section>
+        {current && <aside className="variants-params" aria-label="Parameters"><VariantParams id={current} /></aside>}
       </div>
     </div>
   )
@@ -186,6 +188,28 @@ function NewAnalysis({ example, onStarted }: { example: string | null; onStarted
           .then((r) => { setText(''); setName(''); onStarted(r.id) }).catch(setErr).finally(() => setBusy(false))
       }}>{busy ? 'Starting…' : `Annotate ${lines ? plural(lines, 'line') : ''}`}</button>
     </section>
+  )
+}
+
+/** The settings of the open variant analysis, in a small box on the left. */
+function VariantParams({ id }: { id: string }) {
+  // The same query as the report, so this needs no request of its own.
+  const q = useQuery({ queryKey: ['variant', getWorkspaceId(), id], queryFn: () => api<Analysis & { result?: Result }>(`/variants/${id}`) })
+  const { data: config } = useConfig()
+  const a = q.data
+  if (!a) return null
+  const r = a.result
+  const org = (config?.commonOrganisms.find((o) => Number(o.value) === a.organismTaxId)?.label ?? `NCBI taxonomy ${a.organismTaxId}`).replace(/ \[NCBI.*$/, '')
+  const when = a.finished ?? a.created
+  return (
+    <ParamsBox rows={[
+      ['Analysis', r ? (r.mode === 'gwas' ? 'GWAS summary statistics' : 'Variant annotation') : 'Variant annotation'],
+      ['Input', `${a.name} · ${count(a.inputCount, r?.mode === 'gwas' ? 'row' : 'variant')}`],
+      ['Organism', `${org}${a.organismTaxId === 9606 ? ' (GRCh38)' : ''}`],
+      ['Annotation', 'Ensembl VEP (consequence, impact, SIFT, PolyPhen, gnomAD); Ensembl Variation (traits)'],
+      r ? ['Annotated', `${r.annotatedCount.toLocaleString()} of ${r.inputCount.toLocaleString()}${r.skipped ? ` · ${r.skipped.toLocaleString()} skipped` : ''}`] : null,
+      ['Run on', when ? new Date(when * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''],
+    ]} />
   )
 }
 

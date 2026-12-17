@@ -311,7 +311,9 @@ execute_gsea_run <- function(lst, params, customSets = NULL) {
     gseaRanking = ranking,
     # modifyList replaces namespace and paradigm (c() would store them twice, and readers take the first).
     parameters = utils::modifyList(params, list(namespace = "ENTREZGENE_ACC", paradigm = "GSEA", rankedGenes = length(geneList),
-                                                scoreType = scoreType)),
+                                                scoreType = scoreType,
+                                                # The gene-set size limits fgsea used (see cp_enrich and the custom-set call above).
+                                                minSetSize = if (custom) 5L else 10L, maxSetSize = if (custom) 5000L else 500L)),
     # The IDs this run analysed, for Run details (the list may be edited later).
     conversionTable = ct, inputIds = as.character(unlist(lst$ids)), backgroundConversionTable = NULL, backgroundSize = NULL,
     noHitAnalytes = character(0), details = NULL, messages = unique(messages)
