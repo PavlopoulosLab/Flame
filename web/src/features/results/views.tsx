@@ -21,12 +21,19 @@ export function useSourceColor(config: AppConfig, sources: string[]) {
 export interface ViewSettings {
   labels?: 'name' | 'id'
   xAxis?: 'geneRatio' | 'foldEnrichment' | 'coverage' | 'nes'
-  palette?: 'OrRd' | 'Viridis' | 'Cividis' | 'Magma'
+  palette?: 'BlueRed' | 'OrRd' | 'Viridis' | 'Cividis' | 'Magma'
   heatScale?: string
   barMetric?: 'log10p' | 'coverage' | 'nes'
   /** Bar colours: by source (default), by significance with a colour scale, or one colour (barColor). */
   barColors?: 'source' | 'direction' | 'OrRd' | 'Viridis' | 'Cividis' | 'Magma' | 'single'
   barColor?: string
+  /** Lollipop plot. It shares the dot plot's x axis (xAxis) and significance palette (palette); its own choices are
+   *  sticks of −log10 p, colours other than by significance, head size and stick colour. */
+  lollipopX?: 'log10p'
+  lollipopColors?: 'source' | 'direction' | 'single'
+  lollipopColor?: string
+  lollipopSize?: 'genes' | 'fixed'
+  lollipopStems?: 'match' | 'grey'
   orientation?: 'terms-rows' | 'genes-rows'
   layout?: string
   similarityCutoff?: number
@@ -145,9 +152,12 @@ export const MAGMA: [number, string][] = ['#000004', '#1d1147', '#51127c', '#822
 // Dotplot row spacing and dot diameters (px).
 const ROW = 28, DOT_MIN = 7, DOT_MAX = 22
 
-/** The significance colour scale of the dot plot and the bar chart. */
-function significanceScale(choice: 'OrRd' | 'Viridis' | 'Cividis' | 'Magma', cb: ReturnType<typeof usePaletteMode>): string | [number, string][] {
-  return choice === 'OrRd' ? (cb === 'flame' ? ORRD : sequentialScale(cb, 'OrRd')) : choice === 'Magma' ? MAGMA : choice
+// Blue (less significant) → purple → red (most significant): no near-white end, so every stick stays visible.
+export const BLUE_RED: [number, string][] = [[0, '#2b1cf0'], [0.5, '#9b23b0'], [1, '#e8322b']]
+
+/** The significance colour scale of the dot plot, the bar chart and the lollipop plot. */
+function significanceScale(choice: 'BlueRed' | 'OrRd' | 'Viridis' | 'Cividis' | 'Magma', cb: ReturnType<typeof usePaletteMode>): string | [number, string][] {
+  return choice === 'BlueRed' ? BLUE_RED : choice === 'OrRd' ? (cb === 'flame' ? ORRD : sequentialScale(cb, 'OrRd')) : choice === 'Magma' ? MAGMA : choice
 }
 /** The default single bar colour: the palette's first colour. */
 export const defaultBarColor = (cb: ReturnType<typeof usePaletteMode>) => categoricalColor(cb, 'x', ['x'], '#f97316')
@@ -256,6 +266,119 @@ export function BarchartView({ data, config, settings, selected, onSelect, plotR
       xaxis: ud ? ud.xaxis : { title: { text: metricLabel } }, shapes: (ud?.shapes ?? []) as never,
       yaxis: { automargin: true, categoryorder: 'array', categoryarray: rows }, legend: { orientation: 'h', y: -0.15 },
       showlegend: (colors === 'direction' && upDown) || ((colors === 'source' || colors === 'direction') && new Set(terms.map((t) => t.source)).size > 1) }} />
+}
+
+export type LollipopAxis = 'foldEnrichment' | 'geneRatio' | 'coverage' | 'log10p' | 'nes'
+export const LOLLIPOP_AXES: Record<LollipopAxis, string> = {
+  foldEnrichment: 'Fold enrichment', geneRatio: 'Gene ratio', coverage: 'Term coverage (%)', log10p: '−log10 p-value', nes: 'Normalized enrichment score (NES)',
+}
+/** The lollipop's stick length: −log10 p if chosen, else the dot plot's x axis (gene ratio by default, NES for GSEA),
+ *  so the two plots draw the same terms in the same order. */
+export const lollipopAxis = (s: ViewSettings, terms: Term[]): LollipopAxis => s.lollipopX
+  ?? s.xAxis ?? (terms.some((t) => t.nes != null) ? 'nes' : 'geneRatio')
+/** Colours of the lollipop plot: its own choice (source, direction, one colour), else by direction on an up & down
+ *  figure, else by significance with the dot plot's palette. */
+export const lollipopColors = (s: ViewSettings, upDown: boolean) => s.lollipopColors ?? (upDown ? 'direction' : s.palette ?? 'OrRd')
+// Head diameter (px) when every head has the same size.
+const HEAD_FIXED = 13
+
+/**
+ * Lollipop plot: one row per term, a stick from 0 to the chosen value (fold enrichment by default) and a head
+ * sized by the number of your genes, coloured by significance (or source, direction, one colour). Sticks are thin
+ * bars and heads markers of the same series, so the Colours button, legend, selection and image export treat
+ * them as one.
+ */
+export function LollipopView({ data, config, settings, selected, onSelect, plotRef, exportName, title }: ViewProps) {
+  const cb = usePaletteMode()
+  const colorOf = useSourceColor(config, data.availableSources)
+  const upDown = data.terms.some((t) => t.section)
+  const xKey = lollipopAxis(settings, data.terms)
+  const chosen = lollipopColors(settings, upDown)
+  const colors = chosen === 'direction' && !upDown ? 'source' : chosen
+  const bySize = (settings.lollipopSize ?? 'genes') === 'genes'
+  const greyStems = settings.lollipopStems === 'grey'
+  const value = (t: Term) => dirSign(t) * (xKey === 'log10p' ? t.log10p : t[xKey] ?? 0)
+  // Longest stick at the top (Plotly draws the first category at the bottom); up & down: the sections, top-down.
+  const terms = upDown ? sortSections(data.terms, value) : [...data.terms].sort((a, b) => value(a) - value(b))
+  const yLabel = axisLabels(terms, settings)
+  const xLabel = LOLLIPOP_AXES[xKey]
+  const ud = upDown ? upDownLayout(terms, yLabel, terms.map(value), xLabel) : null
+  const rows = ud ? ud.rows : rowOrder(terms, yLabel)
+  const counts = terms.map((t) => t.intersection)
+  const kMin = Math.min(...counts), kMax = Math.max(...counts, 1)
+  const sizeOf = (k: number) => (bySize ? Math.max(DOT_MIN, DOT_MAX * Math.sqrt(k / kMax)) : HEAD_FIXED)
+  const height = Math.max(360, ROW * rows.length + 110)
+  const area = height - 60
+  const scaled = colors === 'BlueRed' || colors === 'OrRd' || colors === 'Viridis' || colors === 'Cividis' || colors === 'Magma'
+  const cbLen = Math.min(220, area * 0.5) / area
+  // Size legend under the colour bar (or at the top without one).
+  const legendY = scaled ? 1 - cbLen - 40 / area : 1
+  const legendCounts = bySize ? [...new Set(kMax === kMin ? [kMin] : [kMin, Math.round((kMin + kMax) / 2), kMax])] : []
+  const anySel = terms.some((t) => selected.has(t.id))
+  // Sticks about 4 px thick whatever the number of rows (a bar's width is a share of its row).
+  const stickWidth = Math.min(0.15, 4 / ((height - 60) / Math.max(rows.length, 1)))
+  const p = terms.map((t) => t.log10p)
+  const pMin = Math.min(...p), pMax = Math.max(...p, pMin + 1e-9)
+  const plot = useMemo(() => {
+    const series = (ts: Term[], name: string, colour: Record<string, unknown>, legend: boolean, scale = false) => {
+      const ids = ts.map((t) => t.id), x = ts.map(value), y = ts.map((t) => yLabel.get(t.id)!), text = ts.map(hover)
+      const stems = {
+        type: 'bar' as const, orientation: 'h' as const, width: stickWidth, showlegend: false, x, y, customdata: ids, text, hoverinfo: 'text' as const, textposition: 'none' as const,
+        // Grey sticks are their own colour role ("Sticks"); otherwise they share the heads' series and colours.
+        ...(greyStems ? { name: 'Sticks', legendgroup: 'sticks' } : name ? { name, legendgroup: name } : {}),
+        marker: { ...(greyStems ? { color: 'rgba(128,128,128,0.55)' } : colour), opacity: selOpacity(ids, selected, 1, anySel), line: { width: 0 } },
+      }
+      const heads = {
+        type: 'scatter' as const, mode: 'markers' as const, ...(name ? { name, legendgroup: name } : {}), showlegend: legend, x, y, customdata: ids, text, hoverinfo: 'text' as const,
+        marker: {
+          ...colour, size: ts.map((t) => sizeOf(t.intersection)), symbol: upDown ? ts.map((t) => (t.direction === 'down' ? 'diamond' : 'circle')) : 'circle',
+          line: selLine(ids, selected, { color: 'rgba(255,255,255,0.9)', width: 1 }), opacity: selOpacity(ids, selected, 1, anySel),
+          ...(scale ? { showscale: true, colorbar: { title: { text: '−log10 p' }, thickness: 12, len: cbLen, y: 1, yanchor: 'top' as const } } : {}),
+        },
+      }
+      // Heads first (Plotly draws bars below markers anyway): as the dot plot's only trace, an unnamed heads series
+      // has the dot plot's colour role ("#1"), and the sticks join it, so colours chosen with the Colours button are
+      // shared by both plots.
+      if (!name) return [heads, { ...stems, ...(greyStems ? {} : { name: undefined, legendgroup: '#1' }) }]
+      return [stems, heads]
+    }
+    if (colors === 'direction') {
+      const rc = roleColors(cb)
+      return (['up', 'down'] as const).flatMap((d) => series(terms.filter((t) => t.direction === d), DIR_LABEL[d], { color: d === 'up' ? rc.up : rc.down }, true))
+    }
+    if (colors === 'source') {
+      const many = new Set(terms.map((t) => t.source)).size > 1
+      return [...bySource(terms)].flatMap(([src, ts]) => series(ts, src, { color: colorOf(src) }, many))
+    }
+    if (colors === 'single') return series(terms, 'Terms', { color: settings.lollipopColor || defaultBarColor(cb) }, false)
+    const scale = significanceScale(colors, cb)
+    return series(terms, '', { color: terms.map((t) => t.log10p), colorscale: scale, reversescale: typeof scale === 'string' && reverseScale(scale), cmin: pMin, cmax: pMax }, false, true)
+  }, [terms, yLabel, xKey, colors, settings.lollipopColor, bySize, greyStems, selected, cb, config, stickWidth]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (xKey === 'foldEnrichment' && data.terms.every((t) => t.foldEnrichment == null)) {
+    return <p className="muted">Fold enrichment needs the background size, which this tool does not report. Choose another stick length (the dot plot's x axis changes with it).</p>
+  }
+  if (xKey === 'nes' && data.terms.every((t) => t.nes == null)) return <p className="muted">NES exists only for GSEA runs. Choose another stick length.</p>
+  const legendBelow = colors !== 'single' && (colors === 'direction' || (colors === 'source' && new Set(terms.map((t) => t.source)).size > 1))
+  return <Plot title={title} exportName={exportName} colorKey="flame_results_dotplot" data={plot as never} height={height} handleRef={plotRef} onSelect={onSelect}
+    layout={{
+      barmode: 'overlay', margin: { l: 320, r: scaled ? 20 : bySize ? 90 : 20, t: 10, b: legendBelow ? 80 : 50 },
+      xaxis: ud ? ud.xaxis : { title: { text: xLabel }, rangemode: 'tozero', zeroline: true },
+      yaxis: { automargin: true, categoryorder: 'array', categoryarray: rows },
+      showlegend: legendBelow, legend: { orientation: 'h', y: -0.12, yanchor: 'top' },
+      shapes: [...(ud ? ud.shapes : []), ...legendCounts.map((k, i) => {
+        const d = sizeOf(k), y = legendY - (28 + i * (DOT_MAX + 8) + DOT_MAX / 2) / area
+        return { name: `legend-size-${i}`, type: 'circle' as const, xref: 'paper' as const, yref: 'paper' as const, xsizemode: 'pixel' as const, ysizemode: 'pixel' as const,
+          xanchor: 1.03, yanchor: y, x0: DOT_MAX / 2 - d / 2, x1: DOT_MAX / 2 + d / 2, y0: -d / 2, y1: d / 2,
+          fillcolor: 'rgba(128,128,128,0.45)', line: { color: 'rgba(128,128,128,0.9)', width: 1 } }
+      })] as never,
+      annotations: ([
+        ...(upDown ? [{ name: 'legend-dir', xref: 'paper' as const, yref: 'paper' as const, x: 1.03, y: legendY - (40 + legendCounts.length * (DOT_MAX + 8)) / area, xanchor: 'left' as const, yanchor: 'top' as const,
+          text: '● up<br>◆ down', align: 'left' as const, showarrow: false, font: { size: 11 } }] : []),
+        ...(bySize ? [{ name: 'legend-title', xref: 'paper' as const, yref: 'paper' as const, x: 1.03, y: legendY, xanchor: 'left' as const, yanchor: 'top' as const, text: 'Genes', showarrow: false }] : []),
+        ...legendCounts.map((k, i) => ({ name: `legend-label-${i}`, xref: 'paper' as const, yref: 'paper' as const, x: 1.03, xshift: DOT_MAX + 8, xanchor: 'left' as const,
+          y: legendY - (28 + i * (DOT_MAX + 8) + DOT_MAX / 2) / area, yanchor: 'middle' as const, text: String(k), showarrow: false, font: { size: 11 } })),
+      ]) as never,
+    }} />
 }
 
 export function ScatterView({ data, config, selected, onSelect, plotRef, exportName, title }: ViewProps) {

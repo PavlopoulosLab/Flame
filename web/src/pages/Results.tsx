@@ -15,7 +15,7 @@ import { UndoRedoButtons } from '../components/Undo'
 import { useHistory } from '../lib/history'
 import { useNetworkStyle } from '../lib/networkStyle'
 import { LayoutSelect, NetworkOptions } from '../components/NetworkOptions'
-import { BarchartView, ChordView, CircosView, DotplotView, HeatmapView, HiveView, NetworkView, PathwayLinks, SankeyView, ScatterView, TABLE_COLUMNS, TableView, defaultBarColor, type ViewProps, type ViewSettings } from '../features/results/views'
+import { BarchartView, ChordView, CircosView, DotplotView, HeatmapView, HiveView, LOLLIPOP_AXES, LollipopView, NetworkView, PathwayLinks, SankeyView, ScatterView, TABLE_COLUMNS, TableView, defaultBarColor, lollipopAxis, lollipopColors, type LollipopAxis, type ViewProps, type ViewSettings } from '../features/results/views'
 import { svgSource } from '../components/viz'
 import { openImageExport, usePlainSelection } from '../lib/imageExport'
 import { saveXlsx, sheetsByCategory, termSheetRows } from '../lib/xlsx'
@@ -35,6 +35,7 @@ const LAYOUT_LABELS: Record<string, string> = {
 export const VIEW_HELP: Record<string, string> = {
   dotplot: 'Each dot is a term: position = gene ratio (or the chosen metric), size = number of your genes in the term, colour = significance.',
   barchart: 'Most significant terms, coloured by annotation source.',
+  lollipop: 'The dot plot\'s terms as sticks: each stick runs from 0 to the gene ratio (or the chosen value); the head size = number of your genes in the term, colour = significance. Ranking, x axis and colours are shared with the dot plot.',
   scatter: 'Significance (x) against the share of the term covered by your genes (y).',
   'heatmap-tg': 'Which of your genes belong to which terms.',
   'heatmap-tt': 'How much terms overlap: your genes found in both terms ÷ your genes found in either (Jaccard %).',
@@ -53,6 +54,7 @@ export const VIEW_HELP: Record<string, string> = {
 
 // Extra views built in the browser from existing data (server view in `from`).
 const EXTRA_TABS = [
+  { tabId: 'lollipop', label: 'Lollipop plot', icon: '', defaultVisible: true, hasArena3D: false, tabType: 'plotly', from: 'dotplot' },
   { tabId: 'gsea-plot', label: 'GSEA enrichment plot', icon: '', defaultVisible: false, hasArena3D: false, tabType: 'plotly', from: 'table' },
   { tabId: 'themes', label: 'Themes & word cloud', icon: '', defaultVisible: true, hasArena3D: false, tabType: 'custom', from: 'table' },
   { tabId: 'sankey', label: 'Sankey (genes → terms)', icon: '', defaultVisible: false, hasArena3D: false, tabType: 'plotly', from: 'heatmap-tg' },
@@ -176,10 +178,9 @@ export function selectionTerms(ids: string[], own: Map<string, Term>, partner: {
   return rows.map((r) => (mixed ? { ...r.t, direction: r.d } : r.t))
 }
 
-// Per-view default for the "by" ranking; views not listed rank by significance.
-const DEFAULT_SORT: Record<string, string> = { dotplot: 'Gene Ratio', barchart: '-log10Pvalue' }
-// Views that share one ranking: the table lists exactly the terms the dotplot draws, in the same order.
-const SORT_GROUP: Record<string, string> = { table: 'dotplot' }
+// One "by" ranking for every view, most significant first by default: the table and every plot show the same top terms
+// (each plot then orders its rows by its own axis, e.g. the dot plot by gene ratio).
+const DEFAULT_SORT = '-log10Pvalue'
 
 function useDebounced<T>(value: T, ms = 300) {
   const [v, setV] = useState(value)
@@ -190,8 +191,11 @@ function useDebounced<T>(value: T, ms = 300) {
   return v
 }
 
+/** Views that draw the up- and down-regulated terms of a volcano pair together. */
+const UP_DOWN_VIEWS = new Set(['dotplot', 'barchart', 'lollipop'])
+
 /** Views that can be drawn as one standalone plot per annotation source. */
-const SPLITTABLE = new Set(['dotplot', 'barchart', 'scatter', 'heatmap-tg', 'heatmap-tt', 'heatmap-gg', 'sankey', 'network-tg', 'network-tt', 'network-gg', 'chord'])
+const SPLITTABLE = new Set(['dotplot', 'barchart', 'lollipop', 'scatter', 'heatmap-tg', 'heatmap-tt', 'heatmap-gg', 'sankey', 'network-tg', 'network-tt', 'network-gg', 'chord'])
 
 function PlotView({ view, props, svgRef }: { view: string; props: ViewProps; svgRef: { current: SVGSVGElement | null } }) {
   if (view.startsWith('network')) return <NetworkView {...props} />
@@ -199,6 +203,7 @@ function PlotView({ view, props, svgRef }: { view: string; props: ViewProps; svg
     case 'chord': return <ChordView {...props} svgRef={svgRef} />
     case 'dotplot': return <DotplotView {...props} />
     case 'barchart': return <BarchartView {...props} />
+    case 'lollipop': return <LollipopView {...props} />
     case 'scatter': return <ScatterView {...props} />
     case 'sankey': return <SankeyView {...props} />
     default: return <HeatmapView {...props} />
@@ -247,10 +252,10 @@ function ResultsPageBody() {
   const tabs = [...(config?.resultTabs ?? []), ...EXTRA_TABS].filter((t) => t.tabId !== 'gsea-plot' || run?.paradigm === 'GSEA')
   const [visible, setVisible] = useState<string[]>(() => {
     try {
-      const saved = sessionStorage.getItem('flame-visible-tabs-v4')
+      const saved = sessionStorage.getItem('flame-visible-tabs-v5')
       if (saved) return JSON.parse(saved)
     } catch { /* ignore */ }
-    return ['table', 'dotplot', 'barchart', 'themes', 'network-tg']
+    return ['table', 'dotplot', 'barchart', 'lollipop', 'themes', 'network-tg']
   })
   // Results open on the table unless the URL names another view.
   const view = tab && tabs.some((t) => t.tabId === tab) ? tab : 'table'
@@ -264,12 +269,12 @@ function ResultsPageBody() {
     if (!visible.includes(view)) setVisible((v) => [...v, view])
   }, [view, visible])
   useEffect(() => {
-    try { sessionStorage.setItem('flame-visible-tabs-v4', JSON.stringify(visible)) } catch { /* ignore */ }
+    try { sessionStorage.setItem('flame-visible-tabs-v5', JSON.stringify(visible)) } catch { /* ignore */ }
   }, [visible])
 
   const [filters, setFilters] = useState<ResultFilters>({})
   const [top, setTop] = useState<number | 'all'>(20)
-  // The ranking is remembered per view, so the dotplot and barchart keep their own defaults.
+  // The ranking, shared by all views (kept as a record so saved undo steps keep their shape).
   const [sortByView, setSortByView] = useState<Record<string, string>>({})
   // The user's settings and columns; the run's defaults (NES for GSEA) are added by runDefaults.
   const [userSettings, setSettings] = useState<ViewSettings>({ labels: 'name', palette: 'OrRd', layout: 'force', similarityCutoff: 10, minShared: 3 })
@@ -284,8 +289,7 @@ function ResultsPageBody() {
     if (run?.paradigm === 'GSEA') setVisible((v) => (v.includes('gsea-plot') ? v : [...v, 'gsea-plot']))
   }, [run?.paradigm])
   const isGseaRun = run?.paradigm === 'GSEA'
-  // GSEA: the table keeps its own ranking (most significant first) while the dot plot ranks by |NES|.
-  const sortKey = (isGseaRun && view === 'table' ? undefined : SORT_GROUP[view]) ?? view
+  const sortKey = 'all'
   // All filtered terms, for the selection panel (independent of top-N).
   const all = useQuery({
     queryKey: ['view-all', ws, runId],
@@ -293,7 +297,7 @@ function ResultsPageBody() {
     enabled: run?.status === 'complete',
   })
   const sorts = sortChoices(isGseaRun, all.data?.terms)
-  const wantedSort = sortByView[sortKey] ?? (sortKey === 'dotplot' && isGseaRun ? 'NES' : DEFAULT_SORT[sortKey]) ?? '-log10Pvalue'
+  const wantedSort = sortByView[sortKey] ?? DEFAULT_SORT
   const sortBy = sorts.some((s) => s.value === wantedSort) ? wantedSort : '-log10Pvalue'
   const setSortBy = (v: string) => setSortByView((m) => ({ ...m, [sortKey]: v }))
   const [showDetails, setShowDetails] = useState(false)
@@ -334,11 +338,11 @@ function ResultsPageBody() {
     return { dir, other, partnerRun, pending: !partnerRun && summary.runs.some((r) => r.listId === other.id && (r.status === 'queued' || r.status === 'running') && pairs(r, run)) }
   }, [summary, run])
   const [dirMode, setDirMode] = useState<'off' | 'combined' | 'panels'>('combined')
-  const directional = !!pair?.partnerRun && dirMode !== 'off' && (view === 'dotplot' || view === 'barchart')
+  const directional = !!pair?.partnerRun && dirMode !== 'off' && UP_DOWN_VIEWS.has(view)
   const partnerId = pair?.partnerRun?.id ?? ''
   const partnerQ = useQuery({
     queryKey: ['view', ws, partnerId, view, debouncedFilters, top, sortBy, null],
-    queryFn: () => api<ViewData>(`/runs/${encodeURIComponent(partnerId)}/view`, { body: { view, filters: debouncedFilters, top, sortBy, settings: viewSettings } }),
+    queryFn: () => api<ViewData>(`/runs/${encodeURIComponent(partnerId)}/view`, { body: { view: apiViewOf(view), filters: debouncedFilters, top, sortBy, settings: viewSettings } }),
     enabled: directional,
     placeholderData: keepPreviousData,
   })
@@ -650,7 +654,7 @@ function ResultsPageBody() {
                     <option value="geneRatio">Gene ratio</option><option value="foldEnrichment">Fold enrichment</option><option value="coverage">Term coverage</option>
                     {isGsea && <option value="nes">NES (GSEA)</option>}</select></label>
                   <label>Colours <select className="input input-sm" value={settings.palette} onChange={(e) => setSettings({ ...settings, palette: e.target.value as ViewSettings['palette'] })}>
-                    <option>OrRd</option><option>Viridis</option><option>Cividis</option><option>Magma</option></select></label>
+                    <option value="BlueRed">Blue → red</option><option>OrRd</option><option>Viridis</option><option>Cividis</option><option>Magma</option></select></label>
                 </>}
                 {view === 'barchart' && <>
                   <label>Bars <select className="input input-sm" value={settings.barMetric ?? 'log10p'} onChange={(e) => setSettings({ ...settings, barMetric: e.target.value as 'log10p' | 'coverage' })}>
@@ -663,6 +667,27 @@ function ResultsPageBody() {
                   {settings.barColors === 'single' && <ColorPicker label="Bar colour" value={settings.barColor ?? ''} fallback={defaultBarColor(palMode)} defaultName="Palette colour"
                     onChange={(c) => setSettings({ ...settings, barColor: c || undefined })} />}
                 </>}
+                {view === 'lollipop' && (() => {
+                  const terms = q.data?.terms ?? []
+                  const lc = lollipopColors(settings, directional && dirMode === 'combined')
+                  return <>
+                    <label>Sticks <select className="input input-sm" aria-label="Stick length" value={lollipopAxis(settings, terms)}
+                      onChange={(e) => { const v = e.target.value as LollipopAxis; setSettings(v === 'log10p' ? { ...settings, lollipopX: 'log10p' } : { ...settings, lollipopX: undefined, xAxis: v }) }}>
+                      {(Object.keys(LOLLIPOP_AXES) as LollipopAxis[]).filter((k) => k !== 'nes' || isGsea).map((k) => <option key={k} value={k}>{LOLLIPOP_AXES[k]}</option>)}</select></label>
+                    <label>Colours <select className="input input-sm" aria-label="Lollipop colours" value={lc}
+                      onChange={(e) => { const v = e.target.value; setSettings(['source', 'direction', 'single'].includes(v) ? { ...settings, lollipopColors: v as ViewSettings['lollipopColors'] } : { ...settings, lollipopColors: undefined, palette: v as ViewSettings['palette'] }) }}>
+                      {directional && dirMode === 'combined' && <option value="direction">By direction (up / down)</option>}
+                      <optgroup label="By significance"><option value="BlueRed">Blue → red</option>{['OrRd', 'Viridis', 'Cividis', 'Magma'].map((c) => <option key={c} value={c}>{c}</option>)}</optgroup>
+                      <option value="source">By source</option>
+                      <option value="single">One colour</option></select></label>
+                    {lc === 'single' && <ColorPicker label="Lollipop colour" value={settings.lollipopColor ?? ''} fallback={defaultBarColor(palMode)} defaultName="Palette colour"
+                      onChange={(c) => setSettings({ ...settings, lollipopColor: c || undefined })} />}
+                    <label>Heads <select className="input input-sm" aria-label="Head size" value={settings.lollipopSize ?? 'genes'} onChange={(e) => setSettings({ ...settings, lollipopSize: e.target.value as 'genes' | 'fixed' })}>
+                      <option value="genes">Sized by genes</option><option value="fixed">All the same size</option></select></label>
+                    <label>Stick colour <select className="input input-sm" aria-label="Stick colour" value={settings.lollipopStems ?? 'match'} onChange={(e) => setSettings({ ...settings, lollipopStems: e.target.value as 'match' | 'grey' })}>
+                      <option value="match">As the heads</option><option value="grey">Grey</option></select></label>
+                  </>
+                })()}
                 {(view === 'heatmap-tt' || view === 'heatmap-gg') && (
                   <label>Colours <select className="input input-sm" value={settings.heatScale ?? ''} onChange={(e) => setSettings({ ...settings, heatScale: e.target.value || undefined })}>
                     <option value="">Palette default</option>{['Viridis', 'Cividis', 'YlOrRd', 'Blues', 'Greys', 'Hot'].map((c) => <option key={c} value={c}>{c}</option>)}</select></label>
@@ -686,7 +711,7 @@ function ResultsPageBody() {
                     onChange={(e) => setSettings({ ...settings, minShared: Number(e.target.value) })} /></label>
                 )}
                 {view === 'table' && <ColumnPicker columns={columns} setColumns={setColumns} />}
-                {pair?.partnerRun && (view === 'dotplot' || view === 'barchart') && (
+                {pair?.partnerRun && UP_DOWN_VIEWS.has(view) && (
                   <Segmented label="Up & down" value={dirMode} onChange={(v) => setDirMode(v as typeof dirMode)}
                     options={[{ value: 'combined', label: 'One figure' }, { value: 'panels', label: 'Two panels' }, { value: 'off', label: `This list only (${pair.dir})` }]} />
                 )}
@@ -710,7 +735,7 @@ function ResultsPageBody() {
                   ))}
                 </div>
               )}
-              {pair && !pair.partnerRun && (view === 'dotplot' || view === 'barchart') && (
+              {pair && !pair.partnerRun && UP_DOWN_VIEWS.has(view) && (
                 <Note kind="info">This list is the <strong>{pair.dir}-regulated</strong> half of a pair. {pair.pending
                   ? <>The run on <em>{pair.other.name}</em> is still going; the up &amp; down plots appear when it finishes.</>
                   : <>Run the same tool with the same settings on <em>{pair.other.name}</em> to plot up- and down-regulated terms together.{' '}
@@ -720,7 +745,7 @@ function ResultsPageBody() {
                 if (partnerQ.error) return <ErrorNote error={partnerQ.error} />
                 if (!partnerQ.data) return <Spinner label="Loading the other direction" />
                 const byDir = { [pair!.dir]: { data: q.data, name: run.listName }, [pair!.dir === 'up' ? 'down' : 'up']: { data: partnerQ.data, name: pair!.other.name } } as Record<'up' | 'down', { data: ViewData; name: string }>
-                const View = view === 'dotplot' ? DotplotView : BarchartView
+                const View = view === 'dotplot' ? DotplotView : view === 'lollipop' ? LollipopView : BarchartView
                 const props = { config, settings, selected: shownSelection, onSelect, networkRef, networkStyle: netStyle.style }
                 const cut = (pair!.other.meta?.cutoffs ?? {}) as { log2fc?: number; pvalue?: number }
                 const cutText = cut.log2fc != null && cut.pvalue != null ? ` (|log2FC| > ${cut.log2fc}, p < ${cut.pvalue})` : ''
@@ -758,6 +783,7 @@ function ResultsPageBody() {
                 switch (view) {
                   case 'dotplot': return <DotplotView {...props} />
                   case 'barchart': return <BarchartView {...props} />
+                  case 'lollipop': return <LollipopView {...props} />
                   case 'scatter': return <ScatterView {...props} />
                   case 'table': return <TableView {...props} columns={columns} runId={runId} />
                   case 'sankey': return <SankeyView {...props} />
