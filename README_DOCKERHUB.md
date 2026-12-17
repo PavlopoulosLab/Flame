@@ -61,8 +61,8 @@ reverse proxy needed to get started.
   and robustness checks (bootstrap stability, random-list control, FDR thresholds).
 * **Redundancy reduction**: one representative term per group of similar terms, by shared genes (any source), by GO
   semantic similarity (Wang measure, as in GOSemSim) or through the REVIGO web service.
-* **Results**: all annotation sources together or one tab per source (GO:BP, GO:CC, KEGG…); table, dot plot, bar chart
-  (coloured by source, significance or one colour), scatter, heatmaps, networks, Sankey, chord, hive and Circos (edge
+* **Results**: all annotation sources together or one tab per source (GO:BP, GO:CC, KEGG…); table, dot plot, lollipop plot, bar chart
+  (coloured by source, significance or one colour), all ranked alike so every view shows the same top terms, scatter, heatmaps, networks, Sankey, chord, hive and Circos (edge
   bundling) views; GSEA enrichment plots; functional **themes** and word clouds; a selection panel with ranked, clickable genes, GeneCards and genome
   browser links, and KEGG maps with the user's genes coloured; undo/redo; chart text styling (font, titles, axis titles, tick labels, legend; *Aa Text*); image export of every
   figure (PNG, SVG, PDF, JPEG, WebP) and CSV/HTML exports.
