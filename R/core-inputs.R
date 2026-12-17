@@ -273,7 +273,7 @@ flameComputeUpsetCombinations <- function(namedSets, mode = UpsetMode$INTERSECTI
 
 #' Example inputs used by every "Load example" button and the guided demo
 EXAMPLE_KINDS <- c("upload", "snps", "textmining", "volcano", "volcano_airway", "reduction", "ranked", "de_lists", "gmt", "expression", "mirna", "metabolites", "survival", "bench_qpcr", "bench_western", "bench_facs", "bench_column",
-                   "bench_viability", "bench_elisa", "bench_luciferase", "bench_qpcr_fold", "bench_nkt", "fly_immune")
+                   "bench_viability", "bench_elisa", "bench_luciferase", "bench_qpcr_fold", "bench_nkt", "fly_immune", "background")
 
 #' TRUE for recognisable gene names; FALSE for uncharacterised ORFs and
 #' placeholder symbols (C11orf24, LOC647225, KIAA0100, FAM100A, FLJ..., LINC...,
@@ -392,6 +392,15 @@ example_input <- function(kind = EXAMPLE_KINDS) {
       g <- g[order(g$q), , drop = FALSE]
       de <- data.frame(gene = g$gene, log2FC = round(g$log2FC, 4), padj = signif(pmax(g$q, 1e-300), 4), stringsAsFactors = FALSE)
       list(text = .table_text(de), fileName = "flame_example_tcga_liver_tumour_vs_normal.tsv", source = EXAMPLE_SOURCES$lihc_de)
+    },
+    # Background for the gene-list example: every gene measured in the same tumour-vs-normal table it is drawn from.
+    background = {
+      g <- .tcga_tn()$cancers$LIHC$genes
+      if (is.null(g)) stop("The TCGA tumour-vs-normal table is missing (run data-raw/build_tcga_tumor_normal.R).")
+      g <- g[named_gene(g$gene) & !is.na(g$q) & !duplicated(g$gene), , drop = FALSE]
+      list(text = paste(sort(g$gene), collapse = "\n"), fileName = "flame_example_background.txt", organismTaxId = 9606L,
+           source = paste(sprintf("All %s genes measured in liver tumours vs normal liver: the background of the gene-list example (its genes are drawn from this table).",
+                                  format(nrow(g), big.mark = ",")), EXAMPLE_SOURCES$lihc_de))
     },
     volcano_airway = {
       de <- airway()

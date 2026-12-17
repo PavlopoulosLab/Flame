@@ -622,26 +622,29 @@ ORAEnrichmentSession <- R6::R6Class(
     #' PANTHER-specific gene conversion
     pantherConvert = function(geneList) {
       url <- "https://pantherdb.org/services/oai/pantherdb/geneinfo"
-      params <- list(
-        "geneInputList" = paste0(geneList, collapse = ","),
-        "organism" = self$organism
-      )
-      request <- httr::POST(url, body = params, encode = "form")
-      if (httr::status_code(request) == 200) {
-        pantherResponse <- jsonlite::fromJSON(rawToChar(httr::content(request, "raw")))
-        if ("search" %in% names(pantherResponse) && "mapped_genes" %in% names(pantherResponse$search)) {
-          mappedGenes <- pantherResponse$search$mapped_genes$gene
-          if (length(mappedGenes) > 0) {
-            return(data.frame(
-              input = mappedGenes$mapped_id_list,
-              target = mappedGenes$accession,
-              name = mappedGenes$sf_name,
-              stringsAsFactors = FALSE
-            ))
-          }
-        }
-      }
-      NULL
+      # geneinfo refuses more than about 5,000 IDs at once ("more items than supported"), e.g. a
+      # background of all measured genes: ask in parts and join them.
+      parts <- split(geneList, ceiling(seq_along(geneList) / PANTHER_GENEINFO_BATCH))
+      tables <- lapply(parts, function(ids) {
+        params <- list("geneInputList" = paste0(ids, collapse = ","), "organism" = self$organism)
+        request <- tryCatch(httr::POST(url, body = params, encode = "form"), error = function(e) NULL)
+        if (is.null(request) || httr::status_code(request) != 200) return(NULL)
+        pantherResponse <- tryCatch(jsonlite::fromJSON(rawToChar(httr::content(request, "raw"))), error = function(e) NULL)
+        if (!"search" %in% names(pantherResponse) || !"mapped_genes" %in% names(pantherResponse$search)) return(NULL)
+        mappedGenes <- pantherResponse$search$mapped_genes$gene
+        if (length(mappedGenes) == 0) return(NULL)
+        data.frame(
+          input = as.character(mappedGenes$mapped_id_list),
+          target = as.character(mappedGenes$accession),
+          name = as.character(mappedGenes$sf_name),
+          stringsAsFactors = FALSE
+        )
+      })
+      tables <- Filter(Negate(is.null), tables)
+      if (length(tables) == 0) return(NULL)
+      out <- do.call(rbind, unname(tables))
+      rownames(out) <- NULL
+      out
     },
 
     #' gProfiler-based gene conversion

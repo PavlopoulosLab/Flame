@@ -104,6 +104,8 @@ ParadigmId <- list(
 # experiment) and ranked lists (IDs with scores, often every measured gene, for GSEA).
 MAX_LIST_IDS <- as.integer(Sys.getenv("FLAME_MAX_IDS", "20000"))
 MAX_RANKED_IDS <- as.integer(Sys.getenv("FLAME_MAX_RANKED_IDS", "60000"))
+# PANTHER geneinfo (ID mapping) takes at most about 5,000 IDs per request; longer lists are sent in parts.
+PANTHER_GENEINFO_BATCH <- 4000L
 
 ToolId <- list(
   GPROFILER = "gProfiler",

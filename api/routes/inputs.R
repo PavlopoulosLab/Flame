@@ -30,7 +30,7 @@ function(res, kind) {
              survival = "flame_example_survival_expression.tsv", survival_clinical = "flame_example_survival_clinical.tsv",
              bench_qpcr = "flame_example_bench_qpcr.tsv", bench_western = "flame_example_bench_western.tsv", bench_facs = "flame_example_bench_facs.tsv", bench_column = "flame_example_bench_column.tsv",
              bench_viability = "flame_example_bench_viability.tsv", bench_elisa = "flame_example_bench_elisa.tsv", bench_luciferase = "flame_example_bench_luciferase.tsv", bench_qpcr_fold = "flame_example_bench_qpcr_fold.tsv", bench_nkt = "flame_example_bench_nkt.tsv",
-             fly_immune = "flame_example_fly_immune_genes.txt")
+             fly_immune = "flame_example_fly_immune_genes.txt", background = "flame_example_background.txt")
   if (!kind %in% names(files)) { res$status <- 404; return("Unknown example") }
   res$setHeader("Content-Disposition", sprintf("attachment; filename=\"%s\"", files[[kind]]))
   if (kind == "survival_clinical") return(example_input("survival")$clinical)

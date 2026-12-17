@@ -64,13 +64,17 @@ clean_name <- function(x, field = "name") {
 }
 
 #' Clean analyte IDs: strip, de-duplicate (case-insensitive), validate charset
-clean_ids <- function(ids) {
+clean_ids <- function(ids, background = FALSE) {
   ids <- trimws(as.character(unlist(ids)))
   ids <- ids[nzchar(ids) & !is.na(ids)]
   ids <- ids[grepl("^[A-Za-z0-9_.:\\-]+$", ids)]
   ids <- ids[!duplicated(tolower(ids))]
   if (length(ids) == 0) api_abort(400, "No valid IDs were found.")
-  if (length(ids) > FLAME_LIMITS$maxIdsPerList)
+  # A background (all genes an experiment measured) may be as long as a ranked list.
+  if (background && length(ids) > FLAME_LIMITS$maxRankedIds)
+    api_abort(400, sprintf("A background list can contain at most %s IDs (got %s).",
+                           format(FLAME_LIMITS$maxRankedIds, big.mark = ","), format(length(ids), big.mark = ",")))
+  if (!background && length(ids) > FLAME_LIMITS$maxIdsPerList)
     api_abort(400, sprintf("A list can contain at most %s IDs (got %s). Lists with scores (ranked lists) can hold up to %s.",
                            format(FLAME_LIMITS$maxIdsPerList, big.mark = ","), format(length(ids), big.mark = ","),
                            format(FLAME_LIMITS$maxRankedIds, big.mark = ",")))
@@ -360,7 +364,7 @@ create_list <- function(ws, name, ids, taxid = 9606L, analyte = "GENE",
     if (length(ids) > FLAME_LIMITS$maxRankedIds)
       api_abort(400, sprintf("A ranked list can contain at most %s IDs (got %s).", format(FLAME_LIMITS$maxRankedIds, big.mark = ","), format(length(ids), big.mark = ",")))
   } else {
-    ids <- clean_ids(ids)
+    ids <- clean_ids(ids, background = identical(as.character(meta$role %||% "")[1], "background"))
   }
   n <- db_query("SELECT COUNT(*) AS n FROM lists WHERE ws = ?", list(ws))$n
   if (FLAME_LIMITS$maxLists > 0 && n >= FLAME_LIMITS$maxLists)
