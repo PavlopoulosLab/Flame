@@ -156,8 +156,8 @@ run_params_match <- function(a, b, organismA, organismB) {
 }
 
 .as_analyte_list <- function(lst) {
-  # A ranked list may hold up to MAX_RANKED_IDS IDs (e.g. a whole volcano table used as background).
-  cls <- if (is.null(lst$scores)) UnrankedAnalyteList else .LargeUnrankedAnalyteList
+  # A ranked list or an uploaded background may hold up to MAX_RANKED_IDS IDs (e.g. all measured genes).
+  cls <- if (is.null(lst$scores) && length(unlist(lst$ids)) <= MAX_LIST_IDS) UnrankedAnalyteList else .LargeUnrankedAnalyteList
   cls$new(
     name = lst$name,
     analyteType = normalizeAnalyteType(lst$analyteType %||% AnalyteType$GENE),

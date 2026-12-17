@@ -55,7 +55,8 @@ The workspace has four tabs: **Input** (every way to add a gene list), **Enrichm
   gene set enrichment (GSEA) of ranked lists on every MSigDB collection (H, C1–C9, grouped as on the MSigDB website)
   with the classic GSEA enrichment plot; literature enrichment (PubMed, GeneSigDB, Rummagene); cell types; your own
   pathway sets or a pasted signature (GMT, uploaded in the New run panel; ORA, or GSEA with a ranked list), custom
-  backgrounds (one of your lists, chosen per tool), per-tool settings. Up to 20 runs per workspace can be queued or
+  backgrounds (upload one, up to 60,000 IDs, or choose one of your lists, for all tools or per tool; tools that cannot use
+  a background are then left out), per-tool settings. Up to 20 runs per workspace can be queued or
   running at once.
 * **Up- and down-regulated genes**: a dedicated step runs GO enrichment (and optionally KEGG, Reactome,
   WikiPathways) of both halves of a volcano selection with several tools at once; the results show them in one

@@ -14,8 +14,9 @@ test_that("a ranked list of more than 20,000 IDs can be an ORA input or backgrou
   big <- c(human_list(paste0("G", 1:25000), name = "volcano"), list(scores = as.numeric(1:25000)))
   expect_equal(.as_analyte_list(big)$size(), 25000)
   expect_true(inherits(.as_analyte_list(big), "UnrankedAnalyteList"))
-  # Plain lists keep their limit, ranked lists keep theirs.
-  expect_error(.as_analyte_list(human_list(paste0("G", 1:25000))), "Too many items")
+  # An uploaded background (a plain list, capped at creation by the API) may be as long as a ranked list; no list longer.
+  expect_equal(.as_analyte_list(human_list(paste0("G", 1:25000)))$size(), 25000)
+  expect_error(.as_analyte_list(human_list(paste0("G", 1:(MAX_RANKED_IDS + 1)))), "Too many items")
   expect_error(.as_analyte_list(c(human_list(paste0("G", 1:(MAX_RANKED_IDS + 1))), list(scores = 1))), "Too many items")
 })
 

@@ -22,20 +22,51 @@ const METRIC_HELP: Record<string, string> = {
   none: 'Uncorrected p-value',
 }
 
+/** backgroundListId: a list id; GENOME = this tool uses the whole genome; unset = the background chosen for all tools. */
 interface ToolSettings { correction?: string; threshold?: number; backgroundListId?: string }
+export const GENOME = 'genome'
 
-/** Per-tool settings sent for one list: a background of another organism, or one of the analysed lists, is left out. */
-export function perToolFor(perTool: Record<string, ToolSettings>, l: AnalyteList, lists: AnalyteList[], listIds: string[], threshold: number) {
-  return Object.fromEntries(Object.entries(perTool).map(([k, v]) => {
-    const bg = lists.find((x) => x.id === v.backgroundListId)
+/** An uploaded background (statistical universe), kept apart from the lists to analyse. */
+export const isBackgroundList = (l: AnalyteList) => l.meta?.role === 'background'
+
+/** Per-tool settings sent for one list: a background of another organism, or one of the analysed lists, is left out.
+ *  `keys` are the tools to send settings for, `background` the list chosen for all tools (a tool's own choice wins). */
+export function perToolFor(perTool: Record<string, ToolSettings>, l: AnalyteList, lists: AnalyteList[], listIds: string[], threshold: number,
+  keys: string[] = [], background?: string) {
+  return Object.fromEntries([...new Set([...Object.keys(perTool), ...keys])].map((k) => {
+    const v = perTool[k] ?? {}
+    const want = v.backgroundListId === GENOME ? undefined : v.backgroundListId ?? background
+    const bg = lists.find((x) => x.id === want)
     const ok = !!bg && bg.organismTaxId === l.organismTaxId && !listIds.includes(bg.id)
     return [k, { ...v, threshold: v.threshold ?? threshold, backgroundListId: ok ? bg.id : undefined }]
   }))
 }
 
+/** Split IDs pasted or read from a file, as the server does for lists. With `firstColumn`, only the first cell of each line
+ *  (a table with counts or p-values beside the IDs); with `skipFirstRow`, the header line is left out. */
+export function parseBackgroundIds(text: string, firstColumn: boolean, skipFirstRow: boolean) {
+  let lines = text.split(/\r\n|\n|\r/)
+  if (skipFirstRow) lines = lines.slice(1)
+  const cells = firstColumn ? lines.map((x) => x.trim().split(/[\t,;]+|\s+/)[0] ?? '') : lines.flatMap((x) => x.split(/[\t,;\s]+/))
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const c of cells) {
+    const id = c.trim().replace(/^["']|["']$/g, '')
+    if (!id || !/^[A-Za-z0-9_.:-]+$/.test(id) || seen.has(id.toLowerCase())) continue
+    seen.add(id.toLowerCase()); ids.push(id)
+  }
+  return ids
+}
+
+/** Do most lines hold more than one cell (a table rather than a list of IDs)? */
+export const looksLikeTable = (text: string) => {
+  const lines = text.split(/\r?\n/).filter((x) => x.trim()).slice(0, 50)
+  return lines.length > 1 && lines.filter((x) => /[\t,;]/.test(x.trim())).length > lines.length / 2
+}
+
 /** Clears a chosen background that is no longer offered (the picked lists changed). Same object when nothing changes. */
 export function dropHiddenBackgrounds(perTool: Record<string, ToolSettings>, optionIds: string[]) {
-  const stale = Object.entries(perTool).filter(([, v]) => v.backgroundListId && !optionIds.includes(v.backgroundListId))
+  const stale = Object.entries(perTool).filter(([, v]) => v.backgroundListId && v.backgroundListId !== GENOME && !optionIds.includes(v.backgroundListId))
   if (!stale.length) return perTool
   return { ...perTool, ...Object.fromEntries(stale.map(([k, v]) => [k, { ...v, backgroundListId: undefined }])) }
 }
@@ -65,9 +96,11 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
   const startIds = withPartners((initialListIds?.length ? initialListIds : initialListId ? [initialListId] : []).filter((id) => lists.some((l) => l.id === id)))
   const initial = lists.find((l) => l.id === startIds[0])
   const [paradigm, setParadigm] = useState<'ORA' | 'GSEA'>(initial?.ranked ? 'GSEA' : 'ORA')
-  const usableLists = paradigm === 'GSEA' ? lists.filter((l) => l.ranked) : lists
+  // Uploaded backgrounds are offered under Background, not as lists to analyse (unless the panel was opened on one).
+  const analysable = lists.filter((l) => !isBackgroundList(l) || startIds.includes(l.id))
+  const usableLists = paradigm === 'GSEA' ? analysable.filter((l) => l.ranked) : analysable
   // One or more lists; the same tools and settings run on each of them.
-  const [listIds, setListIds] = useState<string[]>(startIds.length ? startIds : lists[0] ? [lists[0].id] : [])
+  const [listIds, setListIds] = useState<string[]>(startIds.length ? startIds : analysable[0] ? [analysable[0].id] : [])
   const picked = usableLists.filter((l) => listIds.includes(l.id))
   const list = picked[0]   // drives organism-specific options (tool support, background lists)
   const mixedOrganisms = new Set(picked.map((l) => l.organismTaxId)).size > 1
@@ -92,6 +125,8 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
   const [datasources, setDatasources] = useState<string[]>([])
   const [threshold, setThreshold] = useState(0.05)
   const [perTool, setPerTool] = useState<Record<string, ToolSettings>>({})
+  const [background, setBackground] = useState('')   // a list id: the background for every tool that takes one
+  const [showBgUpload, setShowBgUpload] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [result, setResult] = useState<{ created: string[]; reused: string[]; skipped: { tool: string; reason: string }[] } | null>(null)
 
@@ -130,7 +165,21 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
   const chosenSources = datasources.filter((d) => supportedSources.has(d))
   const backgroundOptions = lists.filter((l) => !listIds.includes(l.id) && l.organismTaxId === list?.organismTaxId)
   const bgOptionIds = backgroundOptions.map((l) => l.id).join(',')
-  useEffect(() => setPerTool((p) => dropHiddenBackgrounds(p, bgOptionIds.split(','))), [bgOptionIds])
+  useEffect(() => {
+    setPerTool((p) => dropHiddenBackgrounds(p, bgOptionIds.split(',')))
+    setBackground((b) => (b && !bgOptionIds.split(',').includes(b) ? '' : b))
+  }, [bgOptionIds])
+  const bgList = backgroundOptions.find((l) => l.id === background)
+  // With a background chosen, tools that cannot use one (Enrichr, Reactome) cannot be picked: they would ignore it.
+  const bgActive = paradigm === 'ORA' && !!bgList
+  const noBgTools = (config?.tools ?? []).filter((t) => toolOffers(t.key) && !t.supportsBackground)
+  const bgBlocked = (key: string) => bgActive && !toolCfg(key)?.supportsBackground
+  useEffect(() => {
+    if (bgActive) setTools((ts) => (ts.some(bgBlocked) ? ts.filter((k) => !bgBlocked(k)) : ts))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bgActive, tools.join(',')])
+  // Lists of the workspace that cannot be the background, with the reason (shown greyed out in the menu).
+  const bgUnavailable = (l: AnalyteList) => listIds.includes(l.id) ? 'being analysed' : l.organismTaxId !== list?.organismTaxId ? 'another organism' : null
   // A ticked tool that offers none of the chosen sources is not run (it would otherwise run on other sources).
   const idleTools = chosenSources.length ? tools.filter((k) => !offersAny(toolCfg(k), chosenSources)) : []
   const runTools = tools.filter((k) => !idleTools.includes(k))
@@ -146,7 +195,7 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
         if (picked.length > 1) setProgress(`Starting runs for ${l.name} (${i + 1} of ${picked.length})`)
         const r = await start.mutateAsync({
           listId: l.id, paradigm, tools: runTools, sourceIds: customIds, datasources: chosenSources, threshold,
-          perTool: perToolFor(perTool, l, lists, listIds, threshold),
+          perTool: perToolFor(perTool, l, lists, listIds, threshold, paradigm === 'ORA' ? [...runTools, ...(customIds.length ? ['custom'] : [])] : [], paradigm === 'ORA' ? background : undefined),
         })
         total.created.push(...r.created); total.reused.push(...r.reused)
         total.skipped.push(...r.skipped.map((x) => ({ tool: picked.length > 1 ? `${l.name} · ${x.tool}` : x.tool, reason: x.reason })))
@@ -227,6 +276,28 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
               {mixedOrganisms && <Note kind="warning">The selected lists are from different organisms. Tool availability below is shown for {list?.organismName.replace(/ \[NCBI.*$/, '')}; a tool that does not support another list's organism is skipped for that list and reported.</Note>}
             </Field>
           )}
+          {paradigm === 'ORA' && list && (
+            <div className="field">
+              <span className="field-label">Background <span className="muted small">(Optional but recommended)</span></span>
+              <div className="row wrap">
+                <select className="input" aria-label="Background for all tools" value={background} onChange={(e) => setBackground(e.target.value)}>
+                  <option value="">Whole genome (each tool's default)</option>
+                  {backgroundOptions.length > 0 && <optgroup label="Your lists">
+                    {backgroundOptions.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.size.toLocaleString()} IDs){isBackgroundList(l) ? ' · background' : ''}</option>)}
+                  </optgroup>}
+                  {lists.some(bgUnavailable) && <optgroup label="Not usable here">
+                    {lists.filter(bgUnavailable).map((l) => <option key={l.id} value={l.id} disabled>{l.name} ({l.size.toLocaleString()} IDs) · {bgUnavailable(l)}</option>)}
+                  </optgroup>}
+                </select>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowBgUpload(true)}
+                  title="Paste or upload the genes your experiment measured, to use as the background">Upload a background list…</button>
+              </div>
+              <span className="field-hint">{bgList
+                ? `Every chosen tool that accepts a background compares your list with these ${bgList.size.toLocaleString()} IDs instead of the whole genome.${mixedOrganisms ? ' Lists of another organism use the whole genome.' : ''}`
+                : 'By default, each tool compares your list with all annotated genes of the organism. Upload the genes your experiment could detect (e.g. all genes expressed or measured) for a fairer test.'}</span>
+              {bgActive && noBgTools.length > 0 && <Note kind="info">{noBgTools.map((t) => t.name).join(' and ')} cannot use your own background, so {noBgTools.length === 1 ? 'it is' : 'they are'} not available below. Choose <em>Whole genome</em> to use {noBgTools.length === 1 ? 'it' : 'them'}.</Note>}
+            </div>
+          )}
         </section>
 
         <section>
@@ -234,7 +305,7 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
             <h3>2 · Which tools</h3>
             <span className="row">
               <button className="btn btn-ghost btn-sm" title="Select every tool that offers this analysis type and supports the list's organism"
-                onClick={() => setTools((config?.tools ?? []).filter((t) => toolOffers(t.key) && supported(t.key) && !tooLong(t)).map((t) => t.key))}>Select all</button>
+                onClick={() => setTools((config?.tools ?? []).filter((t) => toolOffers(t.key) && supported(t.key) && !tooLong(t) && !bgBlocked(t.key)).map((t) => t.key))}>Select all</button>
               <button className="btn btn-ghost btn-sm" onClick={() => setTools([])}>Clear</button>
             </span>
           </div>
@@ -242,14 +313,15 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
             {(config?.tools ?? []).map((t) => {
               if (!toolOffers(t.key)) return null
               const long = tooLong(t)
-              const ok = supported(t.key) && !long
+              const noBg = bgBlocked(t.key)
+              const ok = supported(t.key) && !long && !noBg
               const on = tools.includes(t.key)
               return (
                 <button key={t.key} type="button" className={`tool-chip${on ? ' on' : ''}`} disabled={!ok} aria-pressed={on}
-                  title={long ? `${t.name} takes lists of up to ${t.maxIds!.toLocaleString()} IDs` : ok ? `${t.name}: ${t.organismCount.toLocaleString()} organisms` : `${t.name} does not support this organism`}
+                  title={noBg ? `${t.name} always uses its own background; choose "Whole genome" under Background to use it` : long ? `${t.name} takes lists of up to ${t.maxIds!.toLocaleString()} IDs` : ok ? `${t.name}: ${t.organismCount.toLocaleString()} organisms` : `${t.name} does not support this organism`}
                   style={{ ['--chip-color' as string]: t.color }}
                   onClick={() => setTools((s) => (on ? s.filter((x) => x !== t.key) : [...s, t.key]))}>
-                  <ToolLogo tool={t.key} size={18} />{t.name}{long ? <span className="small"> (lists up to {t.maxIds!.toLocaleString()} IDs)</span> : !ok && <span className="small"> (not for this organism)</span>}
+                  <ToolLogo tool={t.key} size={18} />{t.name}{noBg ? <span className="small"> (no custom background)</span> : long ? <span className="small"> (lists up to {t.maxIds!.toLocaleString()} IDs)</span> : !ok && <span className="small"> (not for this organism)</span>}
                 </button>
               )
             })}
@@ -295,9 +367,9 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
               <button className="btn btn-ghost btn-sm" onClick={() => setDatasources([...supportedSources])}>Select all</button>
               <button className="btn btn-ghost btn-sm" onClick={() => setDatasources((paradigm === 'GSEA' ? config?.gseaDefaultDatasources : config?.defaultDatasources) ?? [])}>Defaults</button>
               {cellTypeSources.length > 0 && <button className="btn btn-ghost btn-sm" title="PanglaoDB, CellMarker, Azimuth, Tabula Sapiens and MSigDB C8 marker sets (Enrichr and clusterProfiler)"
-                onClick={() => { setParadigm('ORA'); setTools((t) => [...new Set([...t.filter((k) => offersAny(toolCfg(k), cellTypeSources)), 'enrichr', 'clusterprofiler'])]); setDatasources(cellTypeSources) }}>Cell types</button>}
+                onClick={() => { setParadigm('ORA'); setTools((t) => [...new Set([...t.filter((k) => offersAny(toolCfg(k), cellTypeSources)), 'enrichr', 'clusterprofiler'])].filter((k) => !bgBlocked(k))); setDatasources(cellTypeSources) }}>Cell types</button>}
               {literatureSources.length > 0 && <button className="btn btn-ghost btn-sm" title="PubMed (STRING), GeneSigDB and Rummagene (Enrichr): published gene sets"
-                onClick={() => { setParadigm('ORA'); setTools((t) => [...new Set([...t.filter((k) => offersAny(toolCfg(k), literatureSources)), 'string', 'enrichr'])]); setDatasources(literatureSources) }}>Literature</button>}
+                onClick={() => { setParadigm('ORA'); setTools((t) => [...new Set([...t.filter((k) => offersAny(toolCfg(k), literatureSources)), 'string', 'enrichr'])].filter((k) => !bgBlocked(k))); setDatasources(literatureSources) }}>Literature</button>}
               <button className="btn btn-ghost btn-sm" onClick={() => setDatasources([])}>Clear</button>
             </span>
           </div>
@@ -377,10 +449,11 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
                     <Field label="Threshold">
                       <input className="input input-narrow" type="number" min="0.0001" max="1" step="0.01" value={s.threshold ?? threshold} onChange={(e) => setTool(k, { threshold: Number(e.target.value) })} />
                     </Field>
-                    {paradigm === 'ORA' && <Field label="Background (statistical universe)" hint={!t.supportsBackground ? 'This tool always uses its own background.' : mixedOrganisms ? 'A background list is used only for the lists of its own organism. The others use the whole genome.' : 'By default, all annotated genes of the organism. Use a list when your experiment measured only some genes.'}>
-                      <select className="input" disabled={!t.supportsBackground} value={s.backgroundListId ?? ''} onChange={(e) => setTool(k, { backgroundListId: e.target.value || undefined })}>
-                        <option value="">Tool default (whole genome)</option>
-                        {backgroundOptions.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.size} IDs)</option>)}
+                    {paradigm === 'ORA' && <Field label="Background (statistical universe)" hint={!t.supportsBackground ? 'This tool always uses its own background.' : mixedOrganisms ? 'A background list is used only for the lists of its own organism. The others use the whole genome.' : 'By default, the background chosen above for all tools. Pick another one for this tool only.'}>
+                      <select className="input" disabled={!t.supportsBackground} value={t.supportsBackground ? s.backgroundListId ?? '' : GENOME} onChange={(e) => setTool(k, { backgroundListId: e.target.value || undefined })}>
+                        <option value="">Same as for all tools ({bgList ? bgList.name : 'whole genome'})</option>
+                        <option value={GENOME}>Whole genome (tool default)</option>
+                        {backgroundOptions.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.size.toLocaleString()} IDs)</option>)}
                       </select>
                     </Field>}
                   </fieldset>
@@ -391,6 +464,8 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
         </section>
         <ErrorNote error={start.error} />
         {progress && <BusyBar label={progress} expect={6} />}
+        {showBgUpload && list && <BackgroundModal organismTaxId={list.organismTaxId} organismName={list.organismName.replace(/ \[NCBI.*$/, '')}
+          lists={lists} analysedIds={listIds} onClose={() => setShowBgUpload(false)} onCreated={(id) => setBackground(id)} />}
         {showGmt && <GmtModal onClose={() => setShowGmt(false)} onCreated={(id) => setCustomIds((c) => [...c, id])} />}
         {showSignature && <SignatureModal onClose={() => setShowSignature(false)} onCreated={(id) => setCustomIds((c) => [...c, id])} />}
         {result && (
@@ -401,6 +476,90 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
           </Note>
         )}
       </div>
+    </Modal>
+  )
+}
+
+/** Paste or upload a background (the genes an experiment measured). Saved as a list marked as a background, for the organism of the lists being analysed. */
+function BackgroundModal({ organismTaxId, organismName, lists, analysedIds, onClose, onCreated }: { organismTaxId: number; organismName: string; /** The workspace's lists, to start from one. */ lists: AnalyteList[]; analysedIds: string[]; onClose: () => void; onCreated: (listId: string) => void }) {
+  const [name, setName] = useState('My background')
+  // A list of the workspace loaded as it is: used directly instead of saving a copy.
+  const [from, setFrom] = useState<{ id: string; text: string } | null>(null)
+  const [loading, setLoading] = useState('')
+  const [text, setText] = useState('')
+  const [fileName, setFileName] = useState('')
+  const [firstColumn, setFirstColumn] = useState(false)
+  const [skipFirstRow, setSkipFirstRow] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<unknown>(null)
+  const { data: config } = useConfig()
+  const invalidate = useInvalidateWorkspace()
+  const max = config?.limits?.maxRankedIds ?? 60000
+  const ids = useMemo(() => parseBackgroundIds(text, firstColumn, skipFirstRow), [text, firstColumn, skipFirstRow])
+  const load = (t: string) => { setText(t); const table = looksLikeTable(t); setFirstColumn(table); setSkipFirstRow(table && /[a-z]/i.test((t.split(/\r?\n/)[0] ?? '').split(/[\t,;]/)[1] ?? '')) }
+  const unusable = (l: AnalyteList) => analysedIds.includes(l.id) ? 'being analysed' : l.organismTaxId !== organismTaxId ? 'another organism' : null
+  const fromList = async (id: string) => {
+    const l = lists.find((x) => x.id === id); if (!l) return
+    setLoading('list'); setErr(null)
+    try {
+      const full = await api<AnalyteList>(`/lists/${id}`)
+      const t = (full.ids ?? []).join('\n')
+      setText(t); setFirstColumn(false); setSkipFirstRow(false); setFileName(''); setName(isBackgroundList(l) ? l.name : `${l.name} (background)`.slice(0, 80))
+      setFrom({ id, text: t })
+    } catch (e) { setErr(e) } finally { setLoading('') }
+  }
+  const example = async () => {
+    setLoading('example'); setErr(null)
+    try {
+      const ex = await api<{ text: string }>('/inputs/examples/background')
+      load(ex.text); setFileName(''); setFrom(null); setName('Example background (liver tumour vs normal)')
+    } catch (e) { setErr(e) } finally { setLoading('') }
+  }
+  const save = async () => {
+    if (from && from.text === text && !firstColumn && !skipFirstRow) { onCreated(from.id); onClose(); return }
+    setBusy(true); setErr(null)
+    try {
+      const l = await api<{ id: string }>('/lists', { body: { name: name.trim(), ids, organismTaxId, uniqueName: true, meta: { source: 'upload', role: 'background' } } })
+      await invalidate(); onCreated(l.id); onClose()
+    } catch (e) { setErr(e) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title="Upload a background list" onClose={onClose} palette={false}
+      subtitle="The background is the set of genes your list was picked from: usually every gene your experiment could detect (e.g. all expressed genes of an RNA-seq, or all genes on an array)."
+      footer={<>
+        <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn btn-primary" disabled={busy || ids.length < 10 || ids.length > max || !name.trim()} onClick={save}>
+          {busy ? 'Saving…' : loading === 'list' ? 'Loading…' : `Use as background (${ids.length.toLocaleString()} IDs)`}</button>
+      </>}>
+      <p className="small">Organism: <strong>{organismName}</strong> (the organism of the lists you are analysing). Use the same kind of IDs as your lists; each tool maps them as it maps your list.</p>
+      <div className="row wrap">
+        <label className="field grow"><span className="field-label">Start from one of your lists</span>
+          <select className="input" aria-label="Start from one of your lists" value={from?.id ?? ''} disabled={!!loading} onChange={(e) => e.target.value && fromList(e.target.value)}>
+            <option value="">{lists.length ? 'Choose a list…' : 'No lists in this workspace yet'}</option>
+            {lists.map((l) => <option key={l.id} value={l.id} disabled={!!unusable(l)}>{l.name} ({l.size.toLocaleString()} IDs){unusable(l) ? ` · ${unusable(l)}` : ''}</option>)}
+          </select></label>
+        {organismTaxId === 9606 && <button type="button" className="btn btn-ghost btn-sm" disabled={!!loading} onClick={example}
+          title="All genes measured in the liver tumour vs normal experiment that the gene-list example comes from">{loading === 'example' ? 'Loading…' : 'Load example'}</button>}
+      </div>
+      <label className="field"><span className="field-label">Name</span>
+        <input className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></label>
+      <label className="field"><span className="field-label">…or a file <span className="muted small">.txt, .csv or .tsv: one ID per line, or a table with the IDs in its first column</span></span>
+        <input type="file" accept=".txt,.csv,.tsv,.tab" onChange={(e) => {
+          const f = e.target.files?.[0]; if (!f) return
+          setFileName(f.name); setFrom(null); if (name === 'My background') setName(f.name.replace(/\.[^.]+$/, '').slice(0, 80))
+          f.text().then(load)
+        }} /></label>
+      <label className="field"><span className="field-label">…or paste the IDs</span>
+        <textarea className="input mono" rows={8} value={text} onChange={(e) => { setFileName(''); setText(e.target.value); if (!text) load(e.target.value) }} placeholder={'TP53\nGAPDH\nACTB\n…'} aria-label="Background IDs" /></label>
+      <div className="row wrap">
+        <label className="check"><input type="checkbox" checked={firstColumn} onChange={(e) => setFirstColumn(e.target.checked)} /> Only the first column</label>
+        <label className="check"><input type="checkbox" checked={skipFirstRow} onChange={(e) => setSkipFirstRow(e.target.checked)} /> Skip the first row (header)</label>
+      </div>
+      <p className="muted small">{text ? `${ids.length.toLocaleString()} unique IDs${fileName ? ` in ${fileName}` : ''}.` : 'No IDs yet.'}{ids.length > 0 && ` First: ${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', …' : ''}`}</p>
+      {ids.length > max && <Note kind="warning">A background can hold up to {max.toLocaleString()} IDs.</Note>}
+      {text && ids.length < 10 && <Note kind="warning">A background needs at least 10 IDs.</Note>}
+      <p className="muted small">Your list's own genes should be in the background; tools leave out list genes that are not. Enrichr and Reactome cannot use your own background, so they cannot be picked while one is chosen.</p>
+      <ErrorNote error={err} />
     </Modal>
   )
 }
@@ -449,7 +608,7 @@ function GmtModal({ onClose, onCreated }: { onClose: () => void; onCreated?: (so
           api<{ id: string }>('/sources', { body: { name, text } }).then((s) => { invalidate(); onCreated?.(s.id); onClose() }).catch(setErr)}>Add collection ({sets} gene sets)</button>
       </>}>
       <Note kind="info">
-        <strong>Use this for</strong> your own pathways, published signatures or a collection Flame does not offer (e.g. MSigDB Hallmark). <strong>Not for a background:</strong> to restrict the statistical universe, add those genes as a normal list and choose it under <em>Background</em> in a run's per-tool settings. <strong>Works with</strong> over-representation (ORA) and, for ranked lists, GSEA runs.
+        <strong>Use this for</strong> your own pathways, published signatures or a collection Flame does not offer (e.g. MSigDB Hallmark). <strong>Not for a background:</strong> to restrict the statistical universe, use <em>Upload a background list…</em> under <em>Background</em> in this panel. <strong>Works with</strong> over-representation (ORA) and, for ranked lists, GSEA runs.
       </Note>
       <p className="small">Format: each line is <code>set ID ⇥ description ⇥ gene ⇥ gene …</code> (tab-separated, no header). The gene IDs must be of the same type as the IDs in your lists. <a href={`${API_BASE}/inputs/examples/gmt/file`}>Download an example file</a> (MSigDB Hallmark).</p>
       <label className="field"><span className="field-label">Name of the collection</span>
