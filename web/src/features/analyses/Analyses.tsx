@@ -14,7 +14,8 @@ import { CopyButton, EmptyState, ErrorNote, Field, GeneCardsLink, GeneChips, Gen
 import { formatP, plural, toCsv } from '../../lib/format'
 import { categorical, PaletteScope, usePaletteKey, usePaletteMode } from '../../lib/palette'
 import { SaveDerived } from '../utilities/QuickActions'
-import { useCreateList } from '../../api/hooks'
+import { useConfig, useCreateList } from '../../api/hooks'
+import { count, ParamsBox, type ParamRow } from '../../components/ParamsBox'
 import { saveXlsx, sheetsByCategory } from '../../lib/xlsx'
 import {
   CISTARGET_TAXIDS, KINASE_METHODS, negLog10P, startTask, TASK_INFO, taskTool, TF_METHODS, useTask, useTasks, type DrugResult, type DrugRow, type KinaseMethod,
@@ -266,6 +267,50 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
 // ---------------------------------------------------------------------------
 // Result modal
 // ---------------------------------------------------------------------------
+const SCORE_LEVELS: Record<number, string> = { 150: 'Low', 400: 'Medium', 700: 'High', 900: 'Highest' }
+
+/** The rows of an analysis's parameters box: what it was run on and with which settings (exported for tests). */
+export function taskParamRows(type: TaskType, result: unknown, meta: Record<string, unknown>, tool: string, list: AnalyteList | undefined,
+  label: string | undefined, started: number | undefined, organismLabel: (taxid: number) => string): ParamRow[] {
+  const r = (result ?? {}) as Record<string, unknown>
+  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null)
+  const listRow: ParamRow | null = list ? ['Input list', `${list.name} · ${count(list.size, 'ID')}`] : null
+  const taxid = num(r.taxid) ?? num(meta.taxid) ?? list?.organismTaxId ?? null
+  const rows: (ParamRow | null)[] = [['Analysis', TASK_INFO[type]?.title ?? type], ['Tool', tool]]
+  if (type === 'tf' || type === 'kinase') {
+    const queried = num(r.queried), total = num(r.total)
+    const libs = Array.isArray(r.libraries) ? (r.libraries as unknown[]).map(String) : []
+    rows.push(listRow, ['Organism', taxid ? organismLabel(taxid) : (r.species as string) ?? ''],
+      queried != null ? ['Genes sent', total != null && total !== queried ? `${queried.toLocaleString()} of ${total.toLocaleString()}` : queried.toLocaleString()] : null,
+      libs.length ? [libs.length === 1 ? 'Library' : `Libraries (${libs.length})`, libs.join('; ')] : null)
+  } else if (type === 'drugs') {
+    const kind = (r.kind ?? meta.kind) === 'crispr' ? 'CRISPR knock-outs' : 'Compounds'
+    const up = num(r.upCount), down = num(r.downCount)
+    const named = (name: unknown, n: number | null) => (name ? `${String(name)}${n != null ? ` · ${count(n, 'gene')}` : ''}` : n ? count(n, 'gene') : 'none')
+    rows.push(['Up-regulated', named(meta.upList, up)], ['Down-regulated', named(meta.downList, down)], ['Organism', organismLabel(9606)],
+      ['Signatures', kind], r.library ? ['Library', String(r.library)] : null)
+  } else if (type === 'modules') {
+    const score = num(r.score) ?? num(meta.score)
+    rows.push(listRow, ['Organism', taxid ? organismLabel(taxid) : ''],
+      ['Network', `STRING ${(r.networkType ?? meta.networkType) === 'physical' ? 'physical' : 'functional'} network`],
+      score != null ? ['Interaction score', `${SCORE_LEVELS[score] ? `${SCORE_LEVELS[score]} ` : ''}(≥ ${(score / 1000).toFixed(3)})`] : null,
+      ['Modules', `Louvain communities of ≥ ${num(r.minSize) ?? 4} proteins`],
+      ['Module enrichment', `g:Profiler ${(Array.isArray(r.sources) ? (r.sources as unknown[]).map(String) : ['GO:BP', 'KEGG', 'REAC']).join(', ')} (FDR < 0.05)`],
+      num(r.nodes) != null ? ['Network size', `${count(num(r.nodes)!, 'protein')}, ${count(num(r.edges) ?? 0, 'link')}`] : null)
+  } else if (type === 'robustness') {
+    const src = Array.isArray(meta.sources) ? (meta.sources as unknown[]).map(String) : []
+    const fdr = num(r.fdr) ?? 0.05, frac = num(r.fraction) ?? 0.8
+    rows.push(listRow, ['Organism', taxid ? organismLabel(taxid) : ''], src.length ? [src.length === 1 ? 'Source' : 'Sources', `MSigDB ${src.join(', ')}`] : null,
+      ['Test', `Hypergeometric, FDR (BH) < ${fdr}`],
+      num(r.nBoot) != null ? ['Subsamples', `${num(r.nBoot)} × ${Math.round(frac * 100)}% of the genes`] : null,
+      num(r.nRandom) != null ? ['Random lists', `${num(r.nRandom)} of the same size`] : null,
+      num(r.universe) != null ? ['Universe', count(num(r.universe)!, 'gene')] : null)
+  }
+  if (!list && type !== 'drugs' && label) rows.splice(2, 0, ['Title', label])
+  rows.push(started ? ['Started', new Date(started * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })] : null)
+  return rows.filter((x): x is ParamRow => !!x && x[1] !== '')
+}
+
 export function TaskResultModal({ id, lists, onClose }: { id: string; lists: AnalyteList[]; onClose: () => void }) {
   const q = useTask<unknown>(id)
   usePaletteKey(q.data?.type ?? '')
@@ -276,6 +321,8 @@ export function TaskResultModal({ id, lists, onClose }: { id: string; lists: Ana
   const taxid = (st?.type === 'modules' || st?.type === 'robustness') ? lists.find((l) => l.id === summary?.listId)?.organismTaxId : 9606
   // While it runs or after an error there is no result yet: the method it was started with names the tool (X2K, not KEA3).
   const tool = (st?.result as { tool?: string } | null | undefined)?.tool ?? (st ? taskTool({ type: st.type, meta: st.meta ?? summary?.meta }) : undefined) ?? info?.tool
+  const { data: config } = useConfig()
+  const organismLabel = (taxid: number) => (config?.commonOrganisms.find((o) => Number(o.value) === taxid)?.label ?? `NCBI taxonomy ${taxid}`).replace(/ \[NCBI.*$/, '')
   return (
     <Modal title={info?.title ?? 'Analysis'} subtitle={info ? `${tool} · ${info.text}` : undefined} size="xl" onClose={onClose} palette={st?.status === 'complete'}>
       {q.error ? <ErrorNote error={q.error} /> : !st || st.status === 'running' ? (
@@ -287,11 +334,19 @@ export function TaskResultModal({ id, lists, onClose }: { id: string; lists: Ana
           <Note kind="success">The metabolite enrichment is ready and was added to your enrichment runs.</Note>
           <button className="btn btn-primary" onClick={() => navigate(`/w/${getWorkspaceId()}/runs/${st.runId}`)}>Open results →</button>
         </div>
-      ) : st.type === 'tf' || st.type === 'kinase' ? <RegulatorsView r={st.result as RegulatorResult} onDone={onClose} taskId={id} />
-        : st.type === 'drugs' ? <DrugsView r={st.result as DrugResult} />
-        : st.type === 'modules' ? <ModulesView r={st.result as ModulesResult} taxid={taxid ?? 9606} onDone={onClose} />
-        : st.type === 'robustness' ? <RobustnessView r={st.result as RobustnessResult} />
-        : null}
+      ) : (
+        <div className="task-result">
+          <div className="task-result-main">
+            {st.type === 'tf' || st.type === 'kinase' ? <RegulatorsView r={st.result as RegulatorResult} onDone={onClose} taskId={id} />
+              : st.type === 'drugs' ? <DrugsView r={st.result as DrugResult} />
+              : st.type === 'modules' ? <ModulesView r={st.result as ModulesResult} taxid={taxid ?? 9606} onDone={onClose} />
+              : st.type === 'robustness' ? <RobustnessView r={st.result as RobustnessResult} />
+              : null}
+          </div>
+          <ParamsBox rows={taskParamRows(st.type, st.result, { ...(summary?.meta ?? {}), ...(st.meta ?? {}) }, tool ?? '',
+            lists.find((l) => l.id === summary?.listId), summary?.label, summary?.started, organismLabel)} />
+        </div>
+      )}
     </Modal>
   )
 }
