@@ -42,3 +42,32 @@ test_that("PANTHER returns no rows when every significant term is depleted (H3)"
                             panther_row("GO:0000004", "depleted term 2", "-", 0, 1e-3)))
   expect_equal(nrow(out), 0)
 })
+
+# --- PANTHER ID mapping in batches ---------------------------------------------
+
+test_that("a PANTHER batch that fails is asked again, and stops the run if it keeps failing", {
+  withr::local_options(flame.panther_retry_wait = 0)
+  mk <- function(name, ids) UnrankedAnalyteList$new(name = name, analyteType = AnalyteType$GENE, ids = ids, organismTaxId = 9606L, idFormat = "USERINPUT")
+  s <- ORAEnrichmentSession$new(id = "t", runId = "t", uniqueId = 1L, displayNumber = 1L, toolName = ToolId$PANTHER, organism = 9606L,
+                                input = mk("L", "G1"), paradigm = ParadigmId$ORA, background = NULL, parameters = list())
+  convert <- s$.__enclos_env__$private$pantherConvert
+  reply <- function(x, status = 200L) structure(list(url = "https://pantherdb.org/x", status_code = status, headers = list(`Content-Type` = "application/json"),
+                                                     content = charToRaw(as.character(jsonlite::toJSON(x, auto_unbox = TRUE)))), class = "response")
+  mapped <- function(ids) reply(list(search = list(mapped_genes = list(gene = lapply(ids, function(i) list(mapped_id_list = i, accession = paste0("P_", i), sf_name = i))))))
+  ids <- sprintf("G%d", 1:9000)   # three batches
+  calls <- 0L
+  flaky <- function(url, body, ...) { calls <<- calls + 1L; if (calls == 2L) reply(list(), 500L) else mapped(strsplit(body$geneInputList, ",")[[1]]) }
+  testthat::local_mocked_bindings(POST = flaky, .package = "httr")
+  expect_equal(convert(ids)$input, ids)
+  expect_equal(calls, 4L)
+
+  # The second batch never works: no partial table.
+  dead <- function(url, body, ...) { b <- strsplit(body$geneInputList, ",")[[1]]; if ("G4001" %in% b) reply(list(search = list(error = "busy"))) else mapped(b) }
+  testthat::local_mocked_bindings(POST = dead, .package = "httr")
+  expect_error(convert(ids), "did not answer for 4,000 of the 9,000 IDs")
+
+  # A batch with no gene known to PANTHER is an answer, not a failure.
+  none <- function(url, body, ...) { b <- strsplit(body$geneInputList, ",")[[1]]; if ("G4001" %in% b) reply(list(search = list(unmapped_list = list(unmapped = b)))) else mapped(b) }
+  testthat::local_mocked_bindings(POST = none, .package = "httr")
+  expect_equal(nrow(convert(ids)), 5000)
+})

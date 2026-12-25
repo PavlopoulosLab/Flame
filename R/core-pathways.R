@@ -20,7 +20,8 @@ KEGG_ORG <- c(
   "9940" = "oas", "511145" = "eco", "83333" = "eco", "284812" = "spo", "83332" = "mtu", "39947" = "osa",
   "4577" = "zma", "7460" = "ame", "13616" = "mdo", "9258" = "oaa"
 )
-KEGG_MAX_GENES <- 400L
+KEGG_MAX_GENES <- 400L      # genes coloured on one map (the map's address holds them all)
+REACTOME_MAX_FLAGS <- 100L  # genes flagged in the Reactome pathway browser
 .kegg_cache <- new.env()
 
 .pl <- function(label, url, group) list(label = label, url = url, group = group)
@@ -93,12 +94,23 @@ kegg_colored_url <- function(mapNumber, taxid, keggIds, scores = NULL) {
          "&multi_query=", .enc(paste(unique(lines), collapse = "\r\n")))
 }
 
+# The user's genes that can go into a map's address, all of them (maps take the first KEGG_MAX_GENES).
+.map_genes <- function(genes) unique(genes[grepl("^[A-Za-z0-9._:-]+$", genes)])
+
+# Note for a map that cannot take every gene, or NULL.
+.map_cap_note <- function(total, shown, map = "KEGG map") {
+  if (total <= shown) return(NULL)
+  n <- function(x) format(x, big.mark = ",")
+  sprintf("The %s shows the first %s of %s genes; the other %s are not coloured on it.", map, n(shown), n(total), n(total - shown))
+}
+
 #' All pathway / ontology links for one enriched term.
 #' term: list(id, source, name); genes: the user's genes in the term;
 #' scores: optional named numeric (ranked lists).
 pathway_links <- function(term, genes, taxid, scores = NULL) {
   id <- as.character(term$id); src <- toupper(as.character(term$source)); name <- as.character(term$name)
-  genes <- utils::head(unique(genes[grepl("^[A-Za-z0-9._:-]+$", genes)]), KEGG_MAX_GENES)
+  every <- .map_genes(genes)
+  genes <- utils::head(every, KEGG_MAX_GENES)
   links <- list(); notes <- character(0)
   org <- KEGG_ORG[[as.character(taxid)]] %||% NA_character_
   num <- if (grepl("KEGG", src) || grepl("^(KEGG:|path:|map|[a-z]{2,4})[0-9]{5}$", id)) kegg_map_number(id) else NA_character_
@@ -110,6 +122,7 @@ pathway_links <- function(term, genes, taxid, scores = NULL) {
                                            kegg_colored_url(num, taxid, kid, scores), "Pathway maps")
         notes <- c(notes, if (!is.null(scores)) "KEGG colours: red = positive score, blue = negative score, grey = zero." else "Your genes are highlighted in red on the KEGG map.")
         if (length(kid) < length(genes)) notes <- c(notes, sprintf("%d of %d genes have no KEGG entry.", length(genes) - length(kid), length(genes)))
+        notes <- c(notes, .map_cap_note(length(every), length(genes)))
       } else notes <- c(notes, "None of the genes could be mapped to KEGG; the map opens uncoloured.")
       links[[length(links) + 1]] <- .pl("KEGG map (this organism)", paste0("https://www.kegg.jp/pathway/", org, num), "Pathway maps")
     }
@@ -117,7 +130,9 @@ pathway_links <- function(term, genes, taxid, scores = NULL) {
   }
   rid <- if (grepl("REAC", src) || grepl("R-[A-Z]{3}-[0-9]+", id)) reactome_stable_id(id) else NA_character_
   if (!is.na(rid)) {
-    flg <- if (length(genes)) paste0("&FLG=", .enc(paste(utils::head(genes, 100), collapse = ","))) else ""
+    flg <- if (length(genes)) paste0("&FLG=", .enc(paste(utils::head(genes, REACTOME_MAX_FLAGS), collapse = ","))) else ""
+    if (length(every) > REACTOME_MAX_FLAGS)
+      notes <- c(notes, sprintf("The Reactome pathway browser flags the first %d of %s genes.", REACTOME_MAX_FLAGS, format(length(every), big.mark = ",")))
     links[[length(links) + 1]] <- .pl(sprintf("Reactome pathway browser%s", if (length(genes)) " with your genes flagged" else ""),
                                        paste0("https://reactome.org/PathwayBrowser/#/", rid, flg), "Pathway maps")
     links[[length(links) + 1]] <- .pl("Reactome pathway page", paste0("https://reactome.org/content/detail/", rid), "Pathway maps")
@@ -155,13 +170,12 @@ KEGG_SOME_COLOUR <- "#f9a8d4,black"
 kegg_compare_url <- function(mapNumber, taxid, keggIds, runsOf, nRuns) {
   org <- KEGG_ORG[[as.character(taxid)]]
   keggIds <- utils::head(keggIds, KEGG_MAX_GENES)
-  colour <- function(g) {
-    r <- runsOf[[g]]
+  # Runs can name one gene differently (CDK1, ENSG00000170312): a KEGG ID counts for every run that found any of its names.
+  colour <- function(id) {
+    r <- unique(unlist(runsOf[names(keggIds)[keggIds == id]]))
     if (length(r) >= nRuns) KEGG_SHARED_COLOUR else if (length(r) == 1) KEGG_RUN_COLOURS[(r - 1) %% length(KEGG_RUN_COLOURS) + 1] else KEGG_SOME_COLOUR
   }
-  # A KEGG ID shared by two genes (aliases) keeps the colour of its first gene.
-  keep <- !duplicated(keggIds)
-  lines <- vapply(names(keggIds)[keep], function(g) paste(keggIds[[g]], colour(g)), "")
+  lines <- vapply(unique(unname(keggIds)), function(id) paste(id, colour(id)), "")
   paste0("https://www.kegg.jp/kegg-bin/show_pathway?map=", org, mapNumber,
          "&multi_query=", .enc(paste(lines, collapse = "\r\n")))
 }
@@ -186,7 +200,8 @@ comparison_pathway_links <- function(term, runs) {
   notes <- character(0)
   sel <- runs[same]
   # The same genes as pathway_links() maps above, so KEGG is asked once (kegg_gene_ids caches by gene set).
-  all <- utils::head(unique(union[grepl("^[A-Za-z0-9._:-]+$", union)]), KEGG_MAX_GENES)
+  every <- .map_genes(union)
+  all <- utils::head(every, KEGG_MAX_GENES)
   genes <- lapply(sel, function(r) intersect(r$genes, all))
   kid <- kegg_gene_ids(all, taxid)
   perRun <- list()
@@ -209,6 +224,7 @@ comparison_pathway_links <- function(term, runs) {
       notes <- c(notes, paste0("KEGG colours: ", paste(legend, collapse = "; "), "."))
     }
     if (length(kid) < length(all)) notes <- c(notes, sprintf("%d of %d genes have no KEGG entry.", length(all) - length(kid), length(all)))
+    notes <- c(notes, .map_cap_note(length(every), length(all), if (n > 1) "KEGG maps" else "KEGG map"))
     if (n > 1) for (i in seq_along(sel)) {
       k <- kid[intersect(names(kid), genes[[i]])]
       if (!length(k)) next

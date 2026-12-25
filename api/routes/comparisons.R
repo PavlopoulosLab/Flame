@@ -147,6 +147,6 @@ function(req, res) {
       found[[length(found) + 1]] <- list(label = m$label, taxid = r$taxid, genes = t$genes, scores = t$scores)
     }
     if (is.null(term)) api_abort(404, "Term not found in the compared runs.")
-    comparison_pathway_links(term, found)
+    fetch_async(res, quote(comparison_pathway_links(term, found)), list(term = term, found = found))   # asks g:Profiler and KEGG
   })
 }

@@ -58,10 +58,37 @@ export function parseBackgroundIds(text: string, firstColumn: boolean, skipFirst
   return ids
 }
 
-/** Do most lines hold more than one cell (a table rather than a list of IDs)? */
-export const looksLikeTable = (text: string) => {
-  const lines = text.split(/\r?\n/).filter((x) => x.trim()).slice(0, 50)
-  return lines.length > 1 && lines.filter((x) => /[\t,;]/.test(x.trim())).length > lines.length / 2
+// Column names of gene tables, in lower case without punctuation.
+const HEADER_CELL = /^(genes?|genes?(id|name|symbol)s?|symbols?|ids?|names?|identifiers?|(ensembl|entrez|ncbi|uniprot|refseq|hgnc)(gene)?(id|name|symbol)?s?|proteins?|proteinids?|accessions?|probes?|probe(set)?ids?|transcripts?(id)?|description|chr|chrom(osome)?|start|end|strand|length|(gene)?(bio)?type|basemean|avg?expr|log2?(fc|foldchange|cpm|tpm)|foldchange|fc|lfcse|stat|t|b|p|pval(ue)?|padj|adjpval(ue)?|fdr|qval(ue)?|counts?|scores?|tpm|fpkm|rpkm|cpm)$/
+const cellsOf = (line: string) => line.split(/[\t,;]/).map((c) => c.trim().replace(/^["']|["']$/g, '').trim())
+const mostly = (n: number, of: number) => of > 0 && n > of / 2
+
+/**
+ * How a pasted or uploaded background is laid out. Several cells per line are either a table (IDs in the first column,
+ * then counts, p-values, a description, a chromosome…) or simply several IDs per line ("TP53, BRCA1, EGFR"), where every
+ * cell counts. `several`: most lines hold more than one cell; `table`: only the first column holds IDs; `header`: the
+ * first line names the columns.
+ */
+export function backgroundLayout(text: string): { several: boolean; table: boolean; header: boolean } {
+  const rows = text.split(/\r\n|\n|\r/).filter((x) => x.trim()).slice(0, 50).map(cellsOf)
+  const several = rows.length > 1 && mostly(rows.filter((r) => r.filter(Boolean).length > 1).length, rows.length)
+  if (!several) return { several, table: false, header: false }
+  const isNumber = (c: string) => c !== '' && Number.isFinite(Number(c))
+  const names = rows[0].filter((c) => HEADER_CELL.test(c.toLowerCase().replace(/[^a-z0-9]/g, ''))).length
+  const body = rows.slice(1)
+  const width = Math.max(...rows.map((r) => r.length))
+  const columns = Array.from({ length: width - 1 }, (_, i) => body.map((r) => r[i + 1] ?? '').filter(Boolean))
+  const numeric = columns.map((c) => mostly(c.filter((v) => isNumber(v) || /^(na|nan|-?inf)$/i.test(v)).length, c.length))
+  // Whole numbers in every column, the first one too, are NCBI Gene IDs unless a header says otherwise.
+  const geneNumbers = rows.flat().filter(Boolean).every((c) => /^\d+$/.test(c))
+  // A first line of names over columns of numbers (sample names over counts), or R's empty first header cell.
+  const overNumbers = numeric.some((n, i) => n && !!rows[0][i + 1] && !isNumber(rows[0][i + 1]))
+  const header = !geneNumbers && (names > 0 && (names > 1 || numeric.some(Boolean) || names >= rows[0].filter(Boolean).length / 2)
+    || overNumbers || (rows[0][0] === '' && rows[0].length > 1 && body.every((r) => r[0] !== '')))
+  // Columns that cannot be IDs: numbers, free text, or a few values repeated (a chromosome, a biotype).
+  const notIds = columns.some((c, i) => numeric[i] || mostly(c.filter((v) => !/^[A-Za-z0-9_.:-]+$/.test(v)).length, c.length)
+    || (c.length >= 6 && new Set(c.map((v) => v.toLowerCase())).size <= c.length / 3))
+  return { several, table: header || (notIds && !geneNumbers), header }
 }
 
 /** Clears a chosen background that is no longer offered (the picked lists changed). Same object when nothing changes. */
@@ -496,7 +523,8 @@ function BackgroundModal({ organismTaxId, organismName, lists, analysedIds, onCl
   const invalidate = useInvalidateWorkspace()
   const max = config?.limits?.maxRankedIds ?? 60000
   const ids = useMemo(() => parseBackgroundIds(text, firstColumn, skipFirstRow), [text, firstColumn, skipFirstRow])
-  const load = (t: string) => { setText(t); const table = looksLikeTable(t); setFirstColumn(table); setSkipFirstRow(table && /[a-z]/i.test((t.split(/\r?\n/)[0] ?? '').split(/[\t,;]/)[1] ?? '')) }
+  const load = (t: string) => { setText(t); const l = backgroundLayout(t); setFirstColumn(l.table); setSkipFirstRow(l.header) }
+  const several = useMemo(() => backgroundLayout(text).several, [text])
   const unusable = (l: AnalyteList) => analysedIds.includes(l.id) ? 'being analysed' : l.organismTaxId !== organismTaxId ? 'another organism' : null
   const fromList = async (id: string) => {
     const l = lists.find((x) => x.id === id); if (!l) return
@@ -556,6 +584,9 @@ function BackgroundModal({ organismTaxId, organismName, lists, analysedIds, onCl
         <label className="check"><input type="checkbox" checked={skipFirstRow} onChange={(e) => setSkipFirstRow(e.target.checked)} /> Skip the first row (header)</label>
       </div>
       <p className="muted small">{text ? `${ids.length.toLocaleString()} unique IDs${fileName ? ` in ${fileName}` : ''}.` : 'No IDs yet.'}{ids.length > 0 && ` First: ${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', …' : ''}`}</p>
+      {several && <Note kind="info">{firstColumn
+        ? 'Read as a table: only the first ID of each line is used. If every cell is an ID, untick “Only the first column”.'
+        : 'Read as several IDs per line: every cell is used. If this is a table with the IDs in its first column, tick “Only the first column”.'}</Note>}
       {ids.length > max && <Note kind="warning">A background can hold up to {max.toLocaleString()} IDs.</Note>}
       {text && ids.length < 10 && <Note kind="warning">A background needs at least 10 IDs.</Note>}
       <p className="muted small">Your list's own genes should be in the background; tools leave out list genes that are not. Enrichr and Reactome cannot use your own background, so they cannot be picked while one is chosen.</p>

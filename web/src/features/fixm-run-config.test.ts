@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AnalyteList } from '../api/types'
-import { GENOME, dropHiddenBackgrounds, looksLikeTable, parseBackgroundIds, perToolFor } from './NewRunPanel'
+import { GENOME, dropHiddenBackgrounds, backgroundLayout, parseBackgroundIds, perToolFor } from './NewRunPanel'
 import { offersAny } from './UpDownRunPanel'
 
 const list = (id: string, organismTaxId: number): AnalyteList =>
@@ -53,9 +53,27 @@ describe('parsing an uploaded background', () => {
   })
   it('takes only the first column of a table, after its header', () => {
     const t = 'gene,count,pvalue\nTP53,10,0.01\nGAPDH,200,0.5\n'
-    expect(looksLikeTable(t)).toBe(true)
+    expect(backgroundLayout(t)).toEqual({ several: true, table: true, header: true })
     expect(parseBackgroundIds(t, true, true)).toEqual(['TP53', 'GAPDH'])
-    expect(looksLikeTable('TP53\nGAPDH\nACTB')).toBe(false)
+    expect(backgroundLayout('TP53\nGAPDH\nACTB')).toEqual({ several: false, table: false, header: false })
+  })
+  it('keeps every ID of a list with several per line', () => {
+    const t = 'TP53, BRCA1, EGFR\nMYC, KRAS, PTEN\nCDK1, CDK2, CCNB1'
+    const l = backgroundLayout(t)
+    expect(l).toEqual({ several: true, table: false, header: false })
+    expect(parseBackgroundIds(t, l.table, l.header)).toHaveLength(9)
+    expect(backgroundLayout('7157, 672, 1956\n4609, 3845, 5728').table).toBe(false)   // NCBI Gene IDs
+    expect(backgroundLayout('TP53\tBRCA1\nMYC\tKRAS').table).toBe(false)
+  })
+  it('recognises tables with and without a header', () => {
+    const table = (t: string) => { const l = backgroundLayout(t); return [l.table, l.header] }
+    expect(table('TP53,10,0.01\nGAPDH,200,0.5\nACTB,3,NA')).toEqual([true, false])
+    expect(table('"","ctrl_1","ctrl_2"\n"TP53",10,12\n"GAPDH",200,180')).toEqual([true, true])      // R's write.csv
+    expect(table('Geneid\tS1\tS2\nTP53\t10\t12\nGAPDH\t200\t180')).toEqual([true, true])
+    expect(table('entrez,baseMean\n7157,100\n672,30')).toEqual([true, true])
+    expect(table('gene_id,gene_name\nENSG00000141510,TP53\nENSG00000012048,BRCA1')).toEqual([true, true])
+    expect(table(['TP53', 'EGFR', 'MYC', 'KRAS', 'PTEN', 'CDK1', 'CDK2', 'CCNB1', 'RB1', 'E2F1'].map((g, i) => `${g},${i % 2 ? 'chr1' : 'chr2'}`).join('\n'))).toEqual([true, false])
+    expect(table('TP53;tumour protein p53\nEGFR;epidermal growth factor receptor')).toEqual([true, false])
   })
 })
 

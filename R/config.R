@@ -106,6 +106,7 @@ MAX_LIST_IDS <- as.integer(Sys.getenv("FLAME_MAX_IDS", "20000"))
 MAX_RANKED_IDS <- as.integer(Sys.getenv("FLAME_MAX_RANKED_IDS", "60000"))
 # PANTHER geneinfo (ID mapping) takes at most about 5,000 IDs per request; longer lists are sent in parts.
 PANTHER_GENEINFO_BATCH <- 4000L
+PANTHER_GENEINFO_TRIES <- 3L   # requests per batch before the run is stopped
 
 ToolId <- list(
   GPROFILER = "gProfiler",

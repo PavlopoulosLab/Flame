@@ -378,7 +378,8 @@ function(req, res, id) {
     r <- get_run_row(ws, id)
     t <- run_term_genes(ws, r, termId)
     if (is.null(t)) api_abort(404, "Term not found in this run.")
-    pathway_links(list(id = termId, source = t$source, name = t$name), t$genes, r$taxid, t$scores)
+    fetch_async(res, quote(pathway_links(term, genes, taxid, scores)),   # asks g:Profiler and KEGG
+                list(term = list(id = termId, source = t$source, name = t$name), genes = t$genes, taxid = r$taxid, scores = t$scores))
   })
 }
 

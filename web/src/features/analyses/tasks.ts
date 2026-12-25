@@ -76,6 +76,8 @@ export interface RegulatorResult {
   method?: 'x2k' | 'rcistarget'; scoreLabel?: string; overlapLabel?: string
   /** RcisTarget: the list's organism (its genes are not human) and the enriched motifs. */
   taxid?: number; species?: string; motifs?: CisMotif[]
+  /** RcisTarget: all factors found, by confidence, and all enriched motifs (only the first low-confidence factors and motifs are sent). */
+  factorsFound?: { high: number; low: number }; motifsFound?: number
   /** X2K, first step: transcription factors whose targets are enriched in the list. */
   tfs?: { rank: number; name: string; source: string; pvalue: number; targets: string[] }[]
   /** X2K: transcription factors, the proteins that connect them, and the kinases. */

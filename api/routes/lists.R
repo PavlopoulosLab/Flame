@@ -120,7 +120,9 @@ function(req, res, id) {
         if (length(newIds) > FLAME_LIMITS$maxRankedIds)
           api_abort(400, sprintf("A ranked list can contain at most %s IDs.", format(FLAME_LIMITS$maxRankedIds, big.mark = ",")))
       } else {
-        newIds <- clean_ids(if (!is.null(text)) parse_id_text(text)$ids else b$ids)
+        # A background may be longer than an ordinary list, when it is created and when it is edited.
+        background <- identical(as.character((from_json(r$meta_json) %||% list())$role %||% "")[1], "background")
+        newIds <- clean_ids(if (!is.null(text)) parse_id_text(text)$ids else b$ids, background = background)
       }
     }
     if (!identical(name, r$name)) {

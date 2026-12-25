@@ -504,7 +504,7 @@ function ComparePageBody() {
                 <div className="small muted">{t.id} · {t.tools} · p = {formatP(t.combPvalue)}</div>
                 <div className="gene-chips">{splitGenes(t.unionHits).slice(0, 40).map((g) => <span key={g} className="gene">{g}</span>)}
                   {splitGenes(t.unionHits).length > 40 && <span className="muted small">+{splitGenes(t.unionHits).length - 40} more (copy to get all)</span>}</div>
-                {/* As in a run's results: the pathway maps below the genes. Past the first terms, on request (each asks KEGG). */}
+                {/* As in a run's results: the pathway maps below the genes. Past the first two terms, on request: each one asks KEGG. */}
                 {i < LINKS_SHOWN || linksOpen.has(t.id) ? <PathwayLinks from={linksFrom} termId={t.id} />
                   : <button type="button" className="gene-list-toggle sel-links-toggle" onClick={() => setLinksOpen((o) => new Set(o).add(t.id))}>Show pathway maps ▾</button>}
               </li>
@@ -518,7 +518,7 @@ function ComparePageBody() {
 }
 
 /** Selected terms that list their pathway maps at once; the others show them on request. */
-const LINKS_SHOWN = 20
+const LINKS_SHOWN = 2
 
 function SelectionExports({ terms }: { terms: ComparisonTerm[] }) {
   const cols = [{ key: 'source', label: 'Source' }, { key: 'id', label: 'Term ID' }, { key: 'name', label: 'Term' }, { key: 'tools', label: 'Found by' },

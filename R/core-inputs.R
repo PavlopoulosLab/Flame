@@ -273,7 +273,7 @@ flameComputeUpsetCombinations <- function(namedSets, mode = UpsetMode$INTERSECTI
 
 #' Example inputs used by every "Load example" button and the guided demo
 EXAMPLE_KINDS <- c("upload", "snps", "textmining", "volcano", "volcano_airway", "reduction", "ranked", "de_lists", "gmt", "expression", "mirna", "metabolites", "survival", "bench_qpcr", "bench_western", "bench_facs", "bench_column",
-                   "bench_viability", "bench_elisa", "bench_luciferase", "bench_qpcr_fold", "bench_nkt", "fly_immune", "background")
+                   "bench_viability", "bench_elisa", "bench_luciferase", "bench_qpcr_fold", "bench_nkt", "fly_immune", "background", "dex_genes")
 
 #' TRUE for recognisable gene names; FALSE for uncharacterised ORFs and
 #' placeholder symbols (C11orf24, LOC647225, KIAA0100, FAM100A, FLJ..., LINC...,
@@ -320,6 +320,7 @@ FLY_IMMUNE_GENES <- c(
 # The gene-list example is a random draw of EXAMPLE_GENES_N from this pool.
 EXAMPLE_POOL_N <- 250L
 EXAMPLE_GENES_N <- 200L
+EXAMPLE_DEX_POOL_N <- 500L   # pool of the dexamethasone gene list ("dex_genes")
 
 #' The 250 human genes most significantly up-regulated (log2FC >= 2) in liver
 #' tumours vs normal liver (TCGA LIHC, the volcano example's table), most significant
@@ -344,6 +345,15 @@ example_input <- function(kind = EXAMPLE_KINDS) {
       list(text = paste(sample(pool, min(EXAMPLE_GENES_N, length(pool))), collapse = "\n"),
            source = paste(sprintf("%d genes drawn at random from the %d most significantly up-regulated (at least 4-fold) in liver tumours vs normal liver; mostly cell division, so KEGG shows Cell cycle, p53 signalling and related pathways.",
                                   min(EXAMPLE_GENES_N, length(pool)), length(pool)), EXAMPLE_SOURCES$lihc_de))
+    },
+    # Like "upload", but from the dexamethasone experiment (both directions): for the examples about that experiment
+    # (set operations with its up and down lists, Reactome, literature, robustness).
+    dex_genes = {
+      de <- airway()
+      pool <- utils::head(de$gene[de$padj <= 0.05 & abs(de$log2FC) >= 1], EXAMPLE_DEX_POOL_N)   # most significant first
+      list(text = paste(sample(pool, min(EXAMPLE_GENES_N, length(pool))), collapse = "\n"), fileName = "flame_example_dex_genes.txt",
+           source = paste(sprintf("%d genes drawn at random from the %d most significantly changed by dexamethasone.",
+                                  min(EXAMPLE_GENES_N, length(pool)), length(pool)), EXAMPLE_SOURCES$airway))
     },
     # Every expressed gene, scored by sign(log2FC) x -log10 p: input for GSEA.
     ranked = {

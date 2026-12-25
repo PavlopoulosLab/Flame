@@ -351,6 +351,8 @@ export function TaskResultModal({ id, lists, onClose }: { id: string; lists: Ana
   )
 }
 
+const ALL_FACTORS = 1e6
+
 function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () => void; taskId?: string }) {
   const [sel, setSel] = useState<string[]>([])
   const selV = usePlainSelection(sel, NO_IDS) // none while an image is exported without highlighting
@@ -361,6 +363,8 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
   const shown = rcis && !withLow ? r.regulators.filter((x) => x.confidence !== 'low') : r.regulators
   const pos = (x: { rank: number }, i: number) => (rcis ? i + 1 : x.rank)   // ranks among the factors shown
   const top = shown.slice(0, limit)
+  // Every factor found with the chosen annotations, including low-confidence ones the server did not send.
+  const found = r.factorsFound ? r.factorsFound.high + (withLow ? r.factorsFound.low : 0) : shown.length
   const taxid = r.taxid ?? 9606
   const human = taxid === 9606
   const genes = [...new Set(r.regulators.filter((x) => sel.includes(x.name)).flatMap((x) => x.overlap))]
@@ -390,7 +394,8 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
       <p className="small">{r.note} {r.queried.toLocaleString('en-US')} {r.queried === 1 ? 'gene' : 'genes'} queried{r.total != null && r.total > r.queried ? ` of ${r.total.toLocaleString('en-US')} entries in the list` : ''}.
         {r.dropped?.length ? <> <CopyButton label={`Copy the ${r.dropped.length.toLocaleString('en-US')} left out`} text={r.dropped.join('\n')} /></> : null}</p>
       <div className="toolbar">
-        <label>Show <select className="input input-sm" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[15, 25, 40, 60].map((n) => <option key={n} value={n}>top {n}</option>)}</select></label>
+        <label>Show <select className="input input-sm" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[15, 25, 40, 60].map((n) => <option key={n} value={n}>top {n}</option>)}{rcis && <option value={ALL_FACTORS}>all</option>}</select></label>
+        {rcis && <span className="muted small">{top.length.toLocaleString('en-US')} of {found.toLocaleString('en-US')} factors shown{found > shown.length ? ` (${shown.length.toLocaleString('en-US')} kept)` : ''}</span>}
         {rcis && <label className="chip-check" title="Factors whose only link to an enriched motif is a similar motif (lower confidence)"><input type="checkbox" checked={withLow} onChange={(e) => setWithLow(e.target.checked)} /> Include motif-similarity annotations</label>}
         <span className="muted small">Drag a box over bars (or click) to select {what}s; their {x2k ? 'substrates in the network' : 'target genes from your list'} appear below.</span>
         <span className="toolbar-spacer" />

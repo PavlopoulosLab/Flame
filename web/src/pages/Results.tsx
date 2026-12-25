@@ -26,7 +26,7 @@ import { PaletteScope, usePaletteKey, usePaletteMode } from '../lib/palette'
 import { ColorPicker } from '../components/ChartTextControls'
 import { formatNum, formatP, isHttpUrl, plural, slug, splitGenes, toCsv, toHtmlTable } from '../lib/format'
 import { RenameTitle } from '../components/RenameTitle'
-import { RunParameters } from '../features/results/RunParameters'
+import { defaultBackground, reportsAllSets, resultCountLabel, RunParameters, significanceText } from '../features/results/RunParameters'
 
 const LAYOUT_LABELS: Record<string, string> = {
   force: 'Force-directed (igraph)', graphopt: 'GraphOpt', kk: 'Kamada–Kawai', mds: 'Multidimensional scaling', tree: 'Tree',
@@ -446,7 +446,7 @@ function ResultsPageBody() {
         <div>
           <RenameTitle kind="run" id={run.id} title={run.title} name={run.name} autoTitle={run.autoTitle} heading="h1" headingClassName="run-title"
             icon={<ToolLogo tool={run.toolKey} size={28} />} suffix={<span className="muted">· {run.listName}</span>} />
-          <p className="muted small">{gsea ? 'Gene set enrichment (GSEA) · ' : ''}{run.organismName.replace(/ \[NCBI.*$/, '')} · {run.resultCount} significant terms · {run.params.metric} &lt; {run.params.threshold}</p>
+          <p className="muted small">{gsea ? 'Gene set enrichment (GSEA) · ' : ''}{run.organismName.replace(/ \[NCBI.*$/, '')} · {reportsAllSets(run) ? `${run.resultCount} gene sets reported (${run.params.metric}, no cut-off)` : `${run.resultCount} significant terms · ${run.params.metric} < ${run.params.threshold}`}</p>
         </div>
         <span className="page-actions" role="toolbar" aria-label="View actions">
           {run.status === 'complete' && !!run.resultCount && (
@@ -1046,9 +1046,9 @@ function RunDetailsModal({ runId, onClose }: { runId: string; onClose: () => voi
   const d = q.data
   const text = d ? [
     `Tool: ${d.tool}`, `Organism: ${d.organismName}`, `Input list: ${d.listName} (${d.inputSize} IDs)`,
-    `Mapped: ${d.mappedCount}`, `Background: ${d.backgroundList ?? 'tool default (genome)'}`,
-    `Namespace: ${d.params.namespace}`, `Correction: ${d.params.metric} < ${d.params.threshold}`,
-    `Sources: ${[d.params.datasources].flat().join(', ')}`, `Significant terms: ${d.significantTerms}`,
+    `Mapped: ${d.mappedCount}`, `Background: ${d.backgroundList ?? defaultBackground(d)}`,
+    `Namespace: ${d.params.namespace}`, `Correction: ${reportsAllSets(d) ? significanceText(d) : `${d.params.metric} < ${d.params.threshold}`}`,
+    `Sources: ${[d.params.datasources].flat().join(', ')}`, `${resultCountLabel(d)}: ${d.significantTerms}`,
   ].join('\n') : ''
   return (
     <Modal title="Run details" onClose={onClose} palette={false} subtitle="Everything needed to report or reproduce this analysis.">
@@ -1060,12 +1060,12 @@ function RunDetailsModal({ runId, onClose }: { runId: string; onClose: () => voi
             <dt>Tool</dt><dd>{d.tool}</dd>
             <dt>Organism</dt><dd>{d.organismName}</dd>
             <dt>Input list</dt><dd>{d.listName} ({plural(d.inputSize ?? 0, 'ID')})</dd>
-            <dt>Background</dt><dd>{d.backgroundList ?? 'Tool default (whole genome)'}{d.backgroundSize ? ` · ${d.backgroundSize.toLocaleString()} genes` : ''}</dd>
+            <dt>Background</dt><dd>{d.backgroundList ?? defaultBackground(d)}{d.backgroundSize ? ` · ${d.backgroundSize.toLocaleString()} genes` : ''}</dd>
             <dt>ID namespace</dt><dd>{d.params.namespace}</dd>
-            <dt>Significance</dt><dd>{d.params.metric} &lt; {d.params.threshold}</dd>
+            <dt>Significance</dt><dd>{reportsAllSets(d) ? significanceText(d) : `${d.params.metric} < ${d.params.threshold}`}</dd>
             <dt>Sources searched</dt><dd>{[d.params.datasources].flat().join(', ')}</dd>
             <dt>Sources with hits</dt><dd>{(d.sourcesWithHits ?? []).join(', ') || 'none'}</dd>
-            <dt>Significant terms</dt><dd>{d.significantTerms}</dd>
+            <dt>{resultCountLabel(d)}</dt><dd>{d.significantTerms}</dd>
             <dt>Mapped input IDs</dt><dd>{d.mappedCount} of {d.inputSize}</dd>
           </dl>
           {!!d.unmapped?.length && <details><summary>{plural(d.unmapped.length, 'ID')} could not be mapped</summary><p className="mono small">{d.unmapped.join(', ')}</p></details>}

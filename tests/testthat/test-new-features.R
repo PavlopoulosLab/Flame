@@ -372,6 +372,35 @@ test_that("comparison KEGG map colours genes by the runs that found them", {
   expect_equal(q, c("hsa:7157 #ff0000,black", "hsa:4193 #2563eb,white", "hsa:983 #f59e0b,black", "hsa:4609 #f9a8d4,black"))
 })
 
+test_that("comparison KEGG map: one gene under two names counts for the runs of both", {
+  kid <- c(CDK1 = "hsa:983", ENSG00000170312 = "hsa:983", TP53 = "hsa:7157")
+  u <- kegg_compare_url("04110", 9606, kid, list(CDK1 = 1L, ENSG00000170312 = 2L, TP53 = 1L), 2)
+  q <- strsplit(utils::URLdecode(sub(".*multi_query=", "", u)), "\r\n")[[1]]
+  expect_equal(q, c("hsa:983 #ff0000,black", "hsa:7157 #2563eb,white"))
+})
+
+test_that("pathway links say how many genes a map leaves out", {
+  local_mocked_bindings(kegg_gene_ids = function(genes, taxid) stats::setNames(paste0("hsa:", seq_along(genes)), genes))
+  g <- sprintf("GENE%d", 1:550)
+  term <- list(id = "map01100", source = "KEGG", name = "Metabolic pathways")
+  one <- unlist(pathway_links(term, g, 9606)$notes)
+  expect_true(any(grepl("first 400 of 550 genes; the other 150 are not coloured", one)))
+  runs <- list(list(label = "A", taxid = 9606, genes = g[1:300], scores = NULL), list(label = "B", taxid = 9606, genes = g[251:550], scores = NULL))
+  two <- unlist(comparison_pathway_links(term, runs)$notes)
+  expect_equal(sum(grepl("first 400 of 550 genes", two)), 1)
+  expect_false(any(grepl("not coloured", unlist(pathway_links(term, g[1:400], 9606)$notes))))
+  r <- unlist(pathway_links(list(id = "R-HSA-69278", source = "REAC", name = "Cell Cycle, Mitotic"), g[1:150], 9606)$notes)
+  expect_true(any(grepl("flags the first 100 of 150 genes", r)))
+})
+
+test_that("the dexamethasone gene list holds genes of the up and down lists", {
+  x <- strsplit(example_input("dex_genes")$text, "\n")[[1]]
+  d <- example_input("de_lists")
+  expect_length(unique(x), 200)
+  expect_true(all(x %in% c(unlist(d$up), unlist(d$down))))
+  expect_true(any(x %in% unlist(d$up)) && any(x %in% unlist(d$down)))
+})
+
 test_that("comparison pathway links: one map coloured by run, then one map per run", {
   local_mocked_bindings(kegg_gene_ids = function(genes, taxid) c(TP53 = "hsa:7157", MDM2 = "hsa:4193", CDK1 = "hsa:983")[intersect(genes, c("TP53", "MDM2", "CDK1"))])
   runs <- list(list(label = "g:Profiler (1)", taxid = 9606, genes = c("TP53", "MDM2"), scores = NULL),

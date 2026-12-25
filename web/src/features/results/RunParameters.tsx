@@ -16,6 +16,18 @@ const SCORE_TYPES: Record<string, string> = { std: 'positive and negative scores
 
 type ExtraParams = { paradigm?: string; rankedGenes?: number; scoreType?: string; minSetSize?: number; maxSetSize?: number; customSourceId?: string }
 
+/** A run on the user's own gene sets. (The tool name also tells it for finished runs, whose parameters lack the set's ID.) */
+const ownGeneSets = (run: Run) => !!(run.params as ExtraParams | undefined)?.customSourceId || run.tool.startsWith('Custom: ')
+/** GSEA on own gene sets reports every set it tested (threshold 1), significant or not. */
+export const reportsAllSets = (run: Run) => (run.paradigm === 'GSEA' || (run.params as ExtraParams).paradigm === 'GSEA') && Number(run.params.threshold) >= 1
+/** What the result count of a run counts. */
+export const resultCountLabel = (run: Run) => (reportsAllSets(run) ? 'Gene sets reported' : 'Significant terms')
+/** The significance cut-off of a run, in words. */
+export const significanceText = (run: Run) => (reportsAllSets(run) ? `${metricShort(run.params.metric)}, all sets reported` : `${metricShort(run.params.metric)} < ${run.params.threshold}`)
+/** The universe of a run without a background list. GSEA has none: it tests the ranked genes themselves. */
+export const defaultBackground = (run: Run) => (run.paradigm === 'GSEA' ? 'Not used (GSEA tests all ranked genes)'
+  : ownGeneSets(run) ? 'All genes in the gene-set file' : 'Whole genome (tool default)')
+
 const when = (s: number | null | undefined) => (s ? new Date(s * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '')
 
 /** The rows of a run's parameters box (exported for tests). */
@@ -30,21 +42,19 @@ export function runParamRows(run: Run, d: RunDetails | undefined, toolLabel: str
   const custom = p.backgroundMode === 'custom' && (p.backgroundList ?? run.backgroundList)
   const bgValue = custom
     ? `${p.backgroundList ?? run.backgroundList}${d?.backgroundSize ? ` · ${d.backgroundSize.toLocaleString()} genes` : ''}`
-    : `Whole genome (tool default)${d?.backgroundSize ? ` · ${d.backgroundSize.toLocaleString()} genes` : ''}`
-  // A custom-set GSEA reports every set (threshold 1): say so instead of "p < 1".
-  const sig = gsea && Number(p.threshold) >= 1 ? `${metricShort(p.metric)}, all sets reported` : `${metricShort(p.metric)} < ${p.threshold}`
+    : `${defaultBackground(run)}${d?.backgroundSize ? ` · ${d.backgroundSize.toLocaleString()} genes` : ''}`
   const rows: (ParamRow | null)[] = [
     ['Analysis', gsea ? 'Gene set enrichment (GSEA)' : 'Over-representation (ORA)'],
-    ['Tool', p.customSourceId ? `Your gene sets (${gsea ? 'clusterProfiler GSEA' : 'hypergeometric test'})` : toolLabel],
+    ['Tool', ownGeneSets(run) ? `Your gene sets (${gsea ? 'clusterProfiler GSEA' : 'hypergeometric test'})` : toolLabel],
     [gsea ? 'Ranked list' : 'Input list', listValue],
     ['Organism', run.organismName.replace(/ \[NCBI.*$/, '')],
     gsea
       ? ['Ranked genes', p.rankedGenes ? `${p.rankedGenes.toLocaleString()}${p.scoreType ? `, ${SCORE_TYPES[p.scoreType] ?? p.scoreType}` : ''}` : '']
       : ['Background', bgValue],
     [sources.length === 1 ? 'Source' : 'Sources', sources.join(', ')],
-    ['Significance', sig],
+    ['Significance', significanceText(run)],
     gsea && p.minSetSize && p.maxSetSize ? ['Gene-set size', `${p.minSetSize.toLocaleString()}–${p.maxSetSize.toLocaleString()} genes`] : null,
-    ['Significant terms', run.resultCount != null ? run.resultCount.toLocaleString() : ''],
+    [resultCountLabel(run), run.resultCount != null ? run.resultCount.toLocaleString() : ''],
     ['Run on', when(run.finished ?? run.created)],
   ]
   return rows.filter((r): r is ParamRow => !!r)

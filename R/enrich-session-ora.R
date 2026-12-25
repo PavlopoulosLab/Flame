@@ -625,13 +625,26 @@ ORAEnrichmentSession <- R6::R6Class(
       # geneinfo refuses more than about 5,000 IDs at once ("more items than supported"), e.g. a
       # background of all measured genes: ask in parts and join them.
       parts <- split(geneList, ceiling(seq_along(geneList) / PANTHER_GENEINFO_BATCH))
-      tables <- lapply(parts, function(ids) {
+      # The answer to one part, or NULL if the request failed (no answer, an HTTP error, not JSON, or PANTHER's own error).
+      ask <- function(ids) {
         params <- list("geneInputList" = paste0(ids, collapse = ","), "organism" = self$organism)
         request <- tryCatch(httr::POST(url, body = params, encode = "form"), error = function(e) NULL)
         if (is.null(request) || httr::status_code(request) != 200) return(NULL)
-        pantherResponse <- tryCatch(jsonlite::fromJSON(rawToChar(httr::content(request, "raw"))), error = function(e) NULL)
-        if (!"search" %in% names(pantherResponse) || !"mapped_genes" %in% names(pantherResponse$search)) return(NULL)
-        mappedGenes <- pantherResponse$search$mapped_genes$gene
+        found <- tryCatch(jsonlite::fromJSON(rawToChar(httr::content(request, "raw")))$search, error = function(e) NULL)
+        if (!is.list(found) || !is.null(found$error)) NULL else found
+      }
+      tables <- lapply(parts, function(ids) {
+        found <- NULL
+        for (attempt in seq_len(PANTHER_GENEINFO_TRIES)) {
+          if (attempt > 1) Sys.sleep(getOption("flame.panther_retry_wait", 3) * (attempt - 1))
+          found <- ask(ids)
+          if (!is.null(found)) break
+        }
+        # Never go on without a part: a list or background with a hole in it gives wrong p-values.
+        if (is.null(found))
+          stop(sprintf("PANTHER did not answer for %s of the %s IDs, so the run was stopped instead of using only part of them. Please try again later.",
+                       format(length(ids), big.mark = ","), format(length(geneList), big.mark = ",")), call. = FALSE)
+        mappedGenes <- found$mapped_genes$gene   # absent when none of these IDs is known to PANTHER
         if (length(mappedGenes) == 0) return(NULL)
         data.frame(
           input = as.character(mappedGenes$mapped_id_list),

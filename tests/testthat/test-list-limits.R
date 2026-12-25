@@ -38,3 +38,21 @@ test_that("g:Profiler replies are read into gost()'s table, hits named by the in
   expect_equal(out$result$intersection_size, c(2, 1))
   expect_equal(out$meta$result_metadata$`GO:BP`$domain_size, 20000)
 })
+
+test_that("a background longer than an ordinary list can be edited; an ordinary list keeps its limit", {
+  root <- normalizePath(testthat::test_path("..", ".."))
+  e <- new.env(parent = globalenv()); e$FLAME_ROOT <- root
+  withr::local_envvar(FLAME_DB = tempfile(fileext = ".sqlite"))
+  suppressMessages(source(file.path(root, "api", "helpers.R"), local = e))
+  withr::defer(try(DBI::dbDisconnect(e$.flame_db$con), silent = TRUE))
+  ws <- e$create_workspace()
+  bg <- e$create_list(ws, "bg", paste0("G", 1:25000), meta = list(role = "background"))
+  own <- e$create_list(ws, "own", paste0("G", 1:100))
+  env <- new.env(parent = e); h <- NULL
+  for (x in parse(file.path(root, "api", "routes", "lists.R"))) { v <- eval(x, env); if (is.function(v) && any(grepl("Nothing to change", deparse(body(v)), fixed = TRUE))) h <- v }
+  patch <- function(id, body) { res <- new.env(); res$status <- 200L; res$setHeader <- function(...) NULL; out <- h(req = list(HTTP_X_FLAME_WORKSPACE = ws, body = body), res = res, id = id); list(status = res$status, body = out) }
+  r <- patch(bg$id, list(ids = paste0("G", 2:25000)))
+  expect_equal(r$status, 200); expect_equal(r$body$size, 24999)
+  r <- patch(own$id, list(ids = paste0("G", 1:25000)))
+  expect_equal(r$status, 400); expect_match(r$body$error, "at most 20,000")
+})

@@ -755,8 +755,10 @@ export function PathwayLinks({ from, termId }: { from: PathwayLinksSource; termI
     queryFn: () => fetchPathwayLinks(from, termId),
     staleTime: Infinity,
   })
-  if (q.isLoading) return <p className="muted small">Finding pathway maps…</p>
-  if (!q.data) return null
+  if (q.isFetching && !q.data) return <p className="muted small">Finding pathway maps…</p>
+  if (!q.data) return q.error ? (
+    <p className="muted small">The pathway maps could not be loaded: {q.error.message} <button type="button" className="link-btn small" onClick={() => q.refetch()}>Try again</button></p>
+  ) : null
   const groups = [...new Set(q.data.links.map((l) => l.group))]
   return (
     <div className="pathway-links">

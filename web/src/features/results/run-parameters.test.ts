@@ -4,7 +4,7 @@ import type { AnalyteList, Run, RunDetails } from '../../api/types'
 // Plotly needs a browser; the rows under test do not draw anything.
 vi.mock('../../components/charts', () => ({ Plot: () => null, NetworkGraph: () => null }))
 
-const { runParamRows } = await import('./RunParameters')
+const { defaultBackground, runParamRows } = await import('./RunParameters')
 const { taskParamRows } = await import('../analyses/Analyses')
 const { paramsText, shownRows } = await import('../../components/ParamsBox')
 
@@ -55,6 +55,20 @@ describe('run parameters box', () => {
       undefined, 'Custom: motifs')
     expect(get(rows, 'Tool')).toBe('Your gene sets (clusterProfiler GSEA)')
     expect(get(rows, 'Significance')).toBe('FDR (BH), all sets reported')
+    expect(get(rows, 'Gene sets reported')).toBe('321')
+    expect(defaultBackground(run({ paradigm: 'GSEA', tool: 'Custom: motifs' }))).toBe('Not used (GSEA tests all ranked genes)')
+    expect(get(rows, 'Significant terms')).toBeUndefined()
+  })
+
+  it('own gene sets without a background: the universe is the genes of the file, not the genome', () => {
+    // As a finished run comes back from the server: its parameters no longer hold customSourceId.
+    const own = run({ tool: 'Custom: motifs', toolKey: 'custom: motifs' }, { metric: 'BH', datasources: ['motifs'] })
+    const rows = runParamRows(own, { backgroundSize: 4384 } as RunDetails, 'Custom: motifs')
+    expect(get(rows, 'Tool')).toBe('Your gene sets (hypergeometric test)')
+    expect(get(rows, 'Background')).toBe('All genes in the gene-set file · 4,384 genes')
+    expect(get(rows, 'Significant terms')).toBe('321')
+    const bg = run({ tool: 'Custom: motifs', backgroundList: 'measured' }, { metric: 'BH', backgroundMode: 'custom' })
+    expect(get(runParamRows(bg, undefined, ''), 'Background')).toBe('measured')
   })
 
   it('copies as one "Label: value" line per shown row', () => {

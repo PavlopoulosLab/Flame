@@ -87,10 +87,12 @@ export default function WorkspacePage() {
   const runExample = useCallback(async (kind: string) => {
     setExampleNote(null)
     const SOURCES = ['GO:BP', 'GO:MF', 'GO:CC', 'KEGG', 'REAC']
-    const exampleList = async (name = 'Example genes') => {
-      const ex = await api<{ text: string }>('/inputs/examples/upload')
+    const exampleList = async (name = 'Example genes', kind: 'upload' | 'dex_genes' = 'upload') => {
+      const ex = await api<{ text: string }>(`/inputs/examples/${kind}`)
       return api<AnalyteList>('/lists', { body: { name, text: ex.text, organismTaxId: 9606, uniqueName: true, meta: { source: 'example' } } })
     }
+    // 200 of the 500 genes most changed by dexamethasone, for the examples about that experiment.
+    const dexList = () => exampleList('Example 200 dexamethasone genes', 'dex_genes')
     const rankedList = async () => {
       const ex = await api<{ text: string }>('/inputs/examples/ranked')
       return api<AnalyteList>('/lists', { body: { name: 'Example ranked genes (DE)', text: ex.text, ranked: true, skipFirstRow: true, organismTaxId: 9606, uniqueName: true, meta: { source: 'example', method: 'volcano-ranked' } } })
@@ -119,7 +121,7 @@ export default function WorkspacePage() {
         // Up- and down-regulated genes and 200 drawn at random from the 500 most significant (dexamethasone, airway):
         // the UpSet plot shows how that list splits into up and down.
         await deLists()
-        await exampleList('Example 200 dexamethasone genes')
+        await dexList()
         invalidate()
         setDialog({ type: 'input', kind: 'upset' })
         return
@@ -157,7 +159,7 @@ export default function WorkspacePage() {
         break
       }
       case 'reactome': {
-        const list = await exampleList()
+        const list = await dexList()
         const r = await startRuns({ listId: list.id, tools: ['reactome', 'gprofiler'], datasources: ['REAC'] })
         preselect(r.created)
         setExampleNote('Reactome example: the 200 dexamethasone genes are analysed by Reactome\'s own Analysis Service and, for comparison, by g:Profiler on its copy of Reactome. Open the Reactome run and click a pathway: “Pathway links” opens the diagram with your genes highlighted. Press Compare to see where the two analyses agree.')
@@ -214,7 +216,7 @@ export default function WorkspacePage() {
         break
       }
       case 'literature': {
-        const list = await exampleList()
+        const list = await dexList()
         const cfg = await api<{ datasourceCategories: { category: string; sources: { id: string }[] }[] }>('/config', { workspace: null })
         const lit = cfg.datasourceCategories.find((c) => c.category === 'Literature')?.sources.map((x) => x.id) ?? []
         await startRuns({ listId: list.id, tools: ['string', 'enrichr'], datasources: lit })
@@ -222,9 +224,9 @@ export default function WorkspacePage() {
         break
       }
       case 'robustness': {
-        const list = await exampleList()
+        const list = await dexList()
         await runTask({ type: 'robustness', listId: list.id, sources: ['GO:BP', 'REAC', 'HALLMARK'] },
-          'Robustness example: are the terms enriched in the 200 dexamethasone genes stable? 50 subsamples of 80% of the genes and 50 random lists of the same size are tested against GO:BP, KEGG, Reactome and Hallmark.')
+          'Robustness example: are the terms enriched in the 200 dexamethasone genes stable? 50 subsamples of 80% of the genes and 50 random lists of the same size are tested against GO:BP, Reactome and Hallmark.')
         break
       }
       case 'activity':

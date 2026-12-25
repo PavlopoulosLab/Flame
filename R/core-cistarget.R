@@ -27,7 +27,8 @@ CISTARGET_CITE <- paste("Aibar S et al. SCENIC: single-cell regulatory network i
                         "Databases: cisTarget v10 (Aerts lab).")
 CISTARGET_MAX_GENES <- 3000L
 CISTARGET_NES <- 3            # motifs with NES >= 3 are enriched (the RcisTarget default)
-CISTARGET_TOP_MOTIFS <- 200L  # motifs kept in the result's motif table
+CISTARGET_TOP_MOTIFS <- 200L  # motifs kept in the result's motif table (the note says how many there are)
+CISTARGET_TOP_LOW <- 100L     # low-confidence factors kept; every high-confidence factor is
 
 #' Organisms RcisTarget covers in Flame (NCBI taxonomy IDs).
 cistarget_organisms <- function() as.integer(names(CISTARGET_DBS))
@@ -37,13 +38,20 @@ cistarget_organisms <- function() as.integer(names(CISTARGET_DBS))
 .cistarget_file <- function(rel) {
   dest <- file.path(flame_cache_dir("cistarget"), basename(rel))
   if (file.exists(dest) && file.size(dest) > 0) return(dest)
-  tmp <- paste0(dest, ".part")
+  # A name of its own: two workers may download the same file at the same time.
+  tmp <- tempfile(paste0(basename(rel), "-"), tmpdir = dirname(dest), fileext = ".part")
   on.exit(unlink(tmp), add = TRUE)
   r <- tryCatch(httr::GET(paste0(CISTARGET_BASE, rel), httr::write_disk(tmp, overwrite = TRUE), httr::timeout(900)),
                 error = function(e) NULL)
   if (is.null(r) || httr::status_code(r) != 200 || !file.exists(tmp) || file.size(tmp) == 0)
     stop("The cisTarget database could not be downloaded from resources.aertslab.org. Please try again later.", call. = FALSE)
-  file.rename(tmp, dest)
+  # Shorter than the server announced: the connection broke off.
+  h <- httr::headers(r)
+  size <- if (is.null(h[["content-encoding"]])) suppressWarnings(as.numeric(h[["content-length"]] %||% NA)) else NA
+  if (!is.na(size) && size != file.size(tmp)) stop("The download of the cisTarget database was cut off. Please try again.", call. = FALSE)
+  # The rename replaces the file in one step, so a worker reading it never sees half of it.
+  if (!suppressWarnings(file.rename(tmp, dest)) && !file.exists(dest))
+    stop("The cisTarget database could not be saved on this server.", call. = FALSE)
   dest
 }
 
@@ -127,12 +135,17 @@ cistarget_organisms <- function() as.integer(names(CISTARGET_DBS))
 
 #' Transcription factors of a gene list through RcisTarget motif enrichment (fly: dm6).
 #' Returns the regulator shape the web app shows (as ChEA3), with method = "rcistarget".
-cistarget_tfs <- function(genes, taxid = 7227L, top = 100L) {
+#' Genes are given as the user entered them. Every high-confidence factor is returned, and the first
+#' `topLow` of the others; `factorsFound` and `motifsFound` count all of them.
+cistarget_tfs <- function(genes, taxid = 7227L, topLow = CISTARGET_TOP_LOW) {
   db <- .cistarget_db(taxid)
   g <- .cistarget_genes(genes, db$genes, CISTARGET_DBS[[as.character(taxid)]]$orgdb)
   if (length(g$genes) < 5)
     stop(sprintf("Only %d of the %d genes of the list were found in the cisTarget database; at least 5 are needed. Use FlyBase IDs (FBgn…) or gene symbols.",
                  length(g$genes), g$total), call. = FALSE)
+  # Database name -> the user's own entry (the first, if two entries are the same gene).
+  entryOf <- setNames(names(g$from), g$from)
+  entryOf <- entryOf[!duplicated(names(entryOf))]
   over <- character(0)
   if (length(g$genes) > CISTARGET_MAX_GENES) { over <- g$genes[-seq_len(CISTARGET_MAX_GENES)]; g$genes <- g$genes[seq_len(CISTARGET_MAX_GENES)] }
   flame_progress(0.3, sprintf("Testing the motifs near %s genes", format(length(g$genes), big.mark = ",")))
@@ -152,7 +165,7 @@ cistarget_tfs <- function(genes, taxid = 7227L, top = 100L) {
   mt$motifRank <- seq_len(nrow(mt))
   mt$high <- lapply(mt$TF_highConf, .cistarget_tfs)
   mt$low <- lapply(mt$TF_lowConf, .cistarget_tfs)
-  mt$genesList <- lapply(as.character(mt$enrichedGenes), function(s) { v <- strsplit(s %||% "", ";")[[1]]; v[nzchar(v)] })
+  mt$genesList <- lapply(as.character(mt$enrichedGenes), function(s) { v <- strsplit(s %||% "", ";")[[1]]; unname(entryOf[v[nzchar(v)]]) })
 
   # One row per factor: its best motif's NES, every enriched motif it is linked to, and the genes of the list
   # those motifs point to. High confidence when at least one of its motifs is annotated directly or by orthology.
@@ -170,7 +183,10 @@ cistarget_tfs <- function(genes, taxid = 7227L, top = 100L) {
   ord <- order(-vapply(rows, `[[`, 0, "score"), vapply(rows, function(r) r$confidence != "high", TRUE), -lengths(lapply(rows, `[[`, "overlap")))
   rows <- rows[ord]
   for (i in seq_along(rows)) rows[[i]]$rank <- i
-  rows <- utils::head(rows, top)
+  # Cut each confidence group on its own: the page shows the high-confidence factors first, and none of them may be missing.
+  low <- vapply(rows, function(r) r$confidence != "high", TRUE)
+  found <- list(high = sum(!low), low = sum(low))
+  rows <- rows[!low | cumsum(low) <= topLow]
 
   motifs <- lapply(seq_len(min(nrow(mt), CISTARGET_TOP_MOTIFS)), function(i) list(
     rank = mt$motifRank[i], motif = as.character(mt$motif[i]), nes = round(mt$NES[i], 2), auc = signif(mt$AUC[i], 3),
@@ -183,9 +199,11 @@ cistarget_tfs <- function(genes, taxid = 7227L, top = 100L) {
                     n(nrow(mt)), CISTARGET_NES, sp$genome, n(length(db$genes))),
             if (renamed) sprintf("%s entries were matched to the database through their FlyBase gene (another symbol, synonym or ID).", n(renamed)),
             if (length(g$missing)) sprintf("%s %s not found in the database and left out.", n(length(g$missing)), if (length(g$missing) == 1) "entry was" else "entries were"),
+            if (found$low > topLow) sprintf("Of the %s factors linked only through a similar motif, the first %s are kept.", n(found$low), n(topLow)),
+            if (nrow(mt) > CISTARGET_TOP_MOTIFS) sprintf("The Motifs sheet of the Excel file holds the %s strongest of the %s motifs.", n(CISTARGET_TOP_MOTIFS), n(nrow(mt))),
             if (length(over)) sprintf("RcisTarget in Flame takes at most %s genes: %s were left out.", n(CISTARGET_MAX_GENES), n(length(over))))
   list(kind = "tf", tool = "RcisTarget", method = "rcistarget", citation = CISTARGET_CITE, taxid = as.integer(taxid),
-       species = sp$species, queried = length(g$genes), total = g$total, dropped = as.list(c(g$missing, over)),
+       species = sp$species, queried = length(g$genes), total = g$total, dropped = as.list(c(g$missing, unname(entryOf[over]))),
        libraries = list(), scoreLabel = "NES", overlapLabel = "genes of your list",
-       regulators = rows, motifs = motifs, note = paste(note, collapse = " "))
+       regulators = rows, factorsFound = found, motifs = motifs, motifsFound = nrow(mt), note = paste(note, collapse = " "))
 }

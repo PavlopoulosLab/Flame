@@ -62,6 +62,51 @@ test_that("cistarget_tfs ranks the factors of enriched motifs, with confidence, 
   expect_error(cistarget_tfs(sprintf("g%d", 496:505), taxid = 7227L), "No motif is enriched")   # mid-ranked by m1 and m2: nothing to find
 })
 
+test_that("cistarget_tfs gives genes back as the user entered them", {
+  skip_if_not_installed("org.Dm.eg.db")
+  fk <- .fake_cistarget()
+  local_mocked_bindings(.cistarget_db = function(taxid) fk, flame_progress = function(...) invisible(NULL))
+  mine <- c("G1", "G2", "G3", sprintf("g%d", 4:8))   # other case than the database's g1, g2, g3
+  r <- cistarget_tfs(mine, taxid = 7227L)
+  expect_true(all(unlist(lapply(r$regulators, `[[`, "overlap")) %in% mine))
+  expect_true("G1" %in% unlist(r$regulators[[1]]$overlap))
+  expect_true(all(unlist(r$motifs[[1]]$genes) %in% mine))
+})
+
+test_that("cistarget_tfs keeps every high-confidence factor and says how many others it left out", {
+  skip_if_not_installed("org.Dm.eg.db")
+  fk <- .fake_cistarget()
+  hi <- sprintf("hi%03d", 1:130); lo <- sprintf("lo%03d", 1:150)
+  fk$annotations <- data.table::data.table(motif = "m1", TF = c(lo, hi), directAnnotation = rep(c(FALSE, TRUE), c(150, 130)), inferred_Orthology = FALSE,
+                                           inferred_MotifSimil = rep(c(TRUE, FALSE), c(150, 130)),
+                                           annotationSource = factor(rep(c("inferredBy_MotifSimilarity", "directAnnotation"), c(150, 130))), description = "")
+  data.table::setkey(fk$annotations, motif, TF)
+  local_mocked_bindings(.cistarget_db = function(taxid) fk, flame_progress = function(...) invisible(NULL))
+  r <- cistarget_tfs(sprintf("g%d", 1:8), taxid = 7227L)
+  conf <- vapply(r$regulators, `[[`, "", "confidence")
+  expect_equal(sum(conf == "high"), 130); expect_equal(sum(conf == "low"), 100)
+  expect_equal(r$factorsFound, list(high = 130L, low = 150L))
+  expect_match(r$note, "Of the 150 factors linked only through a similar motif, the first 100 are kept")
+})
+
+test_that("a cisTarget file is downloaded under its own temporary name, and a broken download is not kept", {
+  dir <- withr::local_tempdir()
+  local_mocked_bindings(flame_cache_dir = function(...) dir)
+  parts <- character(0)
+  answer <- function(announced) function(url, config, ...) {
+    parts <<- c(parts, config$output$path)
+    writeLines("0123456789", config$output$path, sep = "")
+    structure(list(status_code = 200L, headers = structure(list(`content-length` = announced), class = c("insensitive", "list"))), class = "response")
+  }
+  local_mocked_bindings(GET = answer("999"), .package = "httr")
+  expect_error(.cistarget_file("a/b.tbl"), "cut off")
+  expect_length(list.files(dir), 0)
+  local_mocked_bindings(GET = answer("10"), .package = "httr")
+  expect_equal(basename(.cistarget_file("a/b.tbl")), "b.tbl")
+  expect_equal(list.files(dir), "b.tbl")
+  expect_false(anyDuplicated(parts) > 0)
+})
+
 test_that("cistarget_tfs refuses organisms without a cisTarget database", {
   expect_error(cistarget_tfs(sprintf("G%d", 1:10), taxid = 9606L), "covers Drosophila")
 })
