@@ -140,3 +140,11 @@ test_that("Cochran's Q compares terms only among the runs that searched them", {
   r <- cochran_q_searched(g, s)
   expect_equal(r$df, 3); expect_equal(r$statistic, signif(a$statistic + (b - c)^2 / (b + c), 4), tolerance = 1e-3)
 })
+
+test_that("a run that searched and found nothing counts as a miss", {
+  r <- mixed_runs(); r[[3]]$results <- r[[3]]$results[0, ]                 # c searched GO:BP and found no terms
+  cs <- suppressMessages(build_comparison(r)); v <- comparison_view(cs, "overview")
+  t <- Filter(function(x) x$id == "GO:0000001", v$terms)[[1]]
+  expect_length(t$runIds, 2); expect_equal(t$eligible, 3)                  # 2 of 3, not 2 of 2
+  st <- comparison_statistics(cs); expect_equal(Filter(function(x) x$id == "c_3", st$runs)[[1]]$terms, 0)
+})
