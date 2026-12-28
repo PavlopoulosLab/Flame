@@ -137,6 +137,7 @@ BODIES <- list(
       kind = STR("drugs: chemical (default) | crispr"), score = INT("modules: minimum STRING score, 150 | 400 | 700 | 900 (default 700)."),
       networkType = STR("modules: STRING network, functional (default) | physical."),
       sources = STRS("robustness: MSigDB collections (GO:BP, KEGG, REAC, WP, HALLMARK…)."),
+      backgroundListId = STR("robustness: the background, a list id or \"genome\". Left out: the background of the list's latest enrichment run, else its measured genes, else the whole genome."),
       text = STR("metabolites: names, KEGG compound or ChEBI ids, one per line."), name = STR("metabolites: name of the resulting run."),
       organismTaxId = TAXID, threshold = NUM("metabolites: FDR threshold (default 0.05).")),
     "type", example = list(type = "tf", listId = "<list id>")),

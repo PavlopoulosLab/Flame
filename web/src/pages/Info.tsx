@@ -270,7 +270,7 @@ const ENDPOINT_GROUPS: { title: string; rows: [string, string, string][] }[] = [
     ['POST', '/api/v1/comparisons/arena3d', 'Open the comparison in Arena3D (one layer per run, a genes layer).'],
   ] },
   { title: 'Regulators, drugs and other analyses', rows: [
-    ['POST', '/api/v1/analyses', 'Start a background analysis; returns its id. type = tf | kinase (listId; ChEA3 / KEA3, human; tf takes method = chea3 (human) | rcistarget (fly), by default the one for the list organism; kinase takes method = kea3 (default) | x2k) · drugs (upListId, downListId, kind = chemical | crispr; LINCS L1000) · modules (listId, score; STRING + Louvain + g:Profiler) · robustness (listId, sources[]) · metabolites (text, name, organismTaxId; KEGG).'],
+    ['POST', '/api/v1/analyses', 'Start a background analysis; returns its id. type = tf | kinase (listId; ChEA3 / KEA3, human; tf takes method = chea3 (human) | rcistarget (fly), by default the one for the list organism; kinase takes method = kea3 (default) | x2k) · drugs (upListId, downListId, kind = chemical | crispr; LINCS L1000) · modules (listId, score; STRING + Louvain + g:Profiler) · robustness (listId, sources[], backgroundListId = a list id | genome; by default the background of the latest enrichment run of the list) · metabolites (text, name, organismTaxId; KEGG).'],
     ['GET', '/api/v1/analyses', 'Analyses of the workspace with status and progress (stored with the workspace and its session files).'],
     ['DELETE', '/api/v1/analyses/{id}', 'Remove an analysis (stops it if still running).'],
     ['PATCH', '/api/v1/analyses/{id}', 'Give an analysis your own title: {name} (empty: back to the automatic label).'],

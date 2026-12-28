@@ -673,3 +673,52 @@ get_source_sets <- function(ws, sourceId) {
   sets <- jsonlite::fromJSON(r$gmt_json, simplifyVector = FALSE)
   list(name = r$name, sets = lapply(sets, function(s) list(id = s$id, name = s$name, genes = unlist(s$genes))))
 }
+
+# ---- Background of a robustness check ----------------------------------------
+#' The background a robustness check of list `lst` (a row) uses: list(row = background row or NULL for the whole genome,
+#' origin = "chosen" | "run" | "measured" | "genome", run = title of the run it comes from, mixed = other backgrounds used).
+#' `choice`: "genome", a list ID, or NULL to inherit: the background of the newest finished ORA run of the list as it is
+#' now, else the measured genes linked to the list, else the whole genome.
+robustness_background <- function(ws, lst, choice = NULL) {
+  choice <- as.character(choice %||% "")[1]
+  if (identical(choice, "genome")) return(list(row = NULL, origin = "chosen"))
+  if (!is.na(choice) && nzchar(choice)) {
+    bg <- get_list(ws, choice)
+    if (identical(bg$id, lst$id)) api_abort(400, "A list cannot be its own background.")
+    if (!identical(as.integer(bg$taxid), as.integer(lst$taxid))) api_abort(400, "The background is of another organism than the list.")
+    return(list(row = bg, origin = "chosen"))
+  }
+  runs <- db_query("SELECT * FROM runs WHERE ws = ? AND list_id = ? AND paradigm = 'ORA' AND status = 'complete' ORDER BY created DESC, seq DESC", list(ws, lst$id))
+  # Tools that always use their own background (Enrichr, Reactome) say nothing about the user's choice while another tool does.
+  takes <- vapply(runs$tool, function(t) startsWith(t, "Custom: ") || isTRUE(TOOLS[[t]]$supportsBackground), TRUE)
+  known <- vapply(runs$tool, function(t) startsWith(t, "Custom: ") || !is.null(TOOLS[[t]]), TRUE)
+  runs <- if (any(takes)) runs[takes, , drop = FALSE] else runs[known, , drop = FALSE]
+  used <- list()
+  for (i in seq_len(nrow(runs))) {
+    p <- tryCatch(from_json(runs$params_json[i]), error = function(e) NULL) %||% list()
+    title <- run_row_to_obj(runs[i, ])$title
+    bg <- NULL
+    if (identical(p$backgroundMode, "custom")) {
+      # bg_list_name follows a renamed list; the stored parameters keep the old name.
+      name <- if (is.na(runs$bg_list_name[i])) as.character(p$backgroundList %||% "")[1] else runs$bg_list_name[i]
+      bg <- tryCatch(get_list(ws, name), flame_api_error = function(e) NULL)
+      if (is.null(bg)) {
+        if (length(used)) next
+        api_abort(409, sprintf("The background \"%s\" of %s was deleted. Choose a background for the robustness check.", name, title))
+      }
+    }
+    # The list or its background was edited after this run: it is not a run of what is tested now.
+    if (!is.null(p$listHash) && !identical(list_content_hash(lst, bg), p$listHash)) next
+    used[[length(used) + 1]] <- list(row = bg, run = title)
+  }
+  if (length(used)) {
+    key <- vapply(used, function(u) u$row$id %||% "genome", "")
+    other <- used[!duplicated(key) & key != key[1]]
+    return(list(row = used[[1]]$row, origin = "run", run = used[[1]]$run,
+                mixed = lapply(other, function(u) list(run = u$run, background = u$row$name %||% "whole genome"))))
+  }
+  linked <- as.character((from_json(lst$meta_json) %||% list())$backgroundListId %||% "")[1]
+  bg <- if (nzchar(linked)) tryCatch(get_list(ws, linked), flame_api_error = function(e) NULL)
+  if (!is.null(bg) && identical(as.integer(bg$taxid), as.integer(lst$taxid)) && !identical(bg$id, lst$id)) return(list(row = bg, origin = "measured"))
+  list(row = NULL, origin = "genome")
+}

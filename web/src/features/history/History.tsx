@@ -12,6 +12,8 @@ export interface VariantSummary { id: string; name: string; status: string; inpu
 
 export type HistoryKind = 'run' | 'analysis' | 'variants'
 export interface HistoryItem {
+  /** Type of a background analysis (tf, drugs, robustness…). */
+  taskType?: string
   key: string; kind: HistoryKind; id: string; title: string; detail: string
   status: 'queued' | 'running' | 'complete' | 'error'; time: number
   /** The user's own title, and the automatic one it replaces (runs and analyses). */
@@ -31,7 +33,7 @@ export function historyItems(runs: readonly Run[], tasks: readonly TaskSummary[]
     })),
     // A finished metabolite analysis became a run (runId): that run row stands for it, so it is not listed twice.
     ...tasks.filter((t) => !t.runId).map((t) => ({
-      key: `analysis:${t.id}`, kind: 'analysis' as const, id: t.id, title: t.label, status: statusOf(t.status), time: t.started,
+      key: `analysis:${t.id}`, kind: 'analysis' as const, taskType: t.type, id: t.id, title: t.label, status: statusOf(t.status), time: t.started,
       name: t.name ?? null, autoTitle: t.autoLabel,
       detail: `${TASK_INFO[t.type]?.title ?? t.type} · ${taskTool(t) ?? ''}`,
     })),

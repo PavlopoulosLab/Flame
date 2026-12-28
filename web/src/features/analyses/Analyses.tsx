@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { API_BASE, api, getWorkspaceId, saveText } from '../../api/client'
 import type { AnalyteList } from '../../api/types'
@@ -18,15 +19,18 @@ import { useConfig, useCreateList } from '../../api/hooks'
 import { count, ParamsBox, type ParamRow } from '../../components/ParamsBox'
 import { saveXlsx, sheetsByCategory } from '../../lib/xlsx'
 import {
-  CISTARGET_TAXIDS, KINASE_METHODS, negLog10P, startTask, TASK_INFO, taskTool, TF_METHODS, useTask, useTasks, type DrugResult, type DrugRow, type KinaseMethod,
+  CISTARGET_TAXIDS, inheritedBackgroundLabel, KINASE_METHODS, negLog10P, startTask, TASK_INFO, taskTool, TF_METHODS, useTask, useTasks, type DrugResult, type DrugRow, type InheritedBackground, type KinaseMethod,
   type ModulesResult, type RegulatorResult, type RobustnessResult, type TaskType, type TfMethod,
 } from './tasks'
+import { genomeWarning } from '../background'
 import { usePlainSelection } from '../../lib/imageExport'
 import { RenameTitle } from '../../components/RenameTitle'
 const NO_IDS: string[] = []
 
 type Tile = TaskType | 'ppi'
-const TILES: Tile[] = ['tf', 'kinase', 'drugs', 'ppi', 'robustness']
+const TILES: Tile[] = ['tf', 'kinase', 'drugs', 'ppi']
+/** The workspace tab an analysis is started from and listed in: the robustness check is under Input, the others under Regulators & drugs. */
+export const taskSection = (type: string): 'input' | 'regulators' => (type === 'robustness' ? 'input' : 'regulators')
 const PPI_INFO = { title: 'Protein network and modules', icon: 'ppi', tool: 'STRING', text: 'Known and predicted interactions among your proteins; find network modules and what each one does; select and save sub-networks.' }
 // MSigDB has no current KEGG sets, so robustness checks cannot test KEGG.
 export const ROBUST_SOURCES = ['GO:BP', 'GO:MF', 'GO:CC', 'REAC', 'WP', 'HALLMARK']
@@ -34,23 +38,31 @@ export const ROBUST_DEFAULT = ['GO:BP', 'REAC']
 
 /**
  * "Regulators & drugs" section: analyses that go beyond term enrichment —
- * upstream regulators, drug signatures, cell types, network
- * modules and robustness checks. Each runs in the background with progress.
+ * upstream regulators, drug signatures, cell types and network modules.
+ * Each runs in the background with progress. With area="input" it is the
+ * "Check a list" part of the Input tab, with the robustness check.
  */
-export function AnalysesPanel({ lists, onPpi, onAddList, open, setOpen, onExample }: {
+export function AnalysesPanel({ lists, onPpi, onAddList, open, setOpen, onExample, area = 'regulators' }: {
+  area?: 'input' | 'regulators'
   lists: AnalyteList[]; onPpi: () => void; onAddList: () => void; open: string | null; setOpen: (id: string | null) => void; onExample: (kind: string) => Promise<void> | void
 }) {
   const tasks = useTasks()
   const [dialog, setDialog] = useState<TaskType | null>(null)
   const [exBusy, setExBusy] = useState<string | null>(null)
-  const items = tasks.data ?? []
+  const input = area === 'input'
+  const items = (tasks.data ?? []).filter((t) => taskSection(t.type) === area)
   return (
-    <section className="sec-panel sec-regulators" aria-label="Regulators, drugs and more">
-      <div className="page-header">
-        <div><h1>Regulators, drugs and more</h1><p className="muted">Ask what controls your genes, which compounds could reverse a response, how your proteins interact, and how solid the enrichment is.</p></div>
-      </div>
+    <section className={input ? 'stack' : 'sec-panel sec-regulators'} aria-label={input ? 'Check a list' : 'Regulators, drugs and more'}>
+      {input ? (
+        <div>
+          <h2 className="sec-subhead">Check a list</h2>
+          <p className="muted small">How solid is the enrichment of one of your lists?</p>
+        </div>
+      ) : <div className="page-header">
+        <div><h1>Regulators, drugs and more</h1><p className="muted">Ask what controls your genes, which compounds could reverse a response, and how your proteins interact.</p></div>
+      </div>}
       <div className="tool-grid-ws">
-        {TILES.map((t) => {
+        {(input ? ['robustness' as const] : TILES).map((t) => {
           const info = t === 'ppi' ? PPI_INFO : TASK_INFO[t]
           // Transcription factors open without a list: the dialog can load an example list for each method.
           const needsList = t !== 'metabolites' && t !== 'tf'
@@ -77,10 +89,10 @@ export function AnalysesPanel({ lists, onPpi, onAddList, open, setOpen, onExampl
           )
         })}
       </div>
-      {!lists.length && <p className="muted small">Most analyses start from one of your lists. <button className="link-btn" onClick={onAddList}>Add a list</button> first, or use <em>Try an example</em> under any analysis.</p>}
+      {!input && !lists.length && <p className="muted small">Most analyses start from one of your lists. <button className="link-btn" onClick={onAddList}>Add a list</button> first, or use <em>Try an example</em> under any analysis.</p>}
 
-      <h2 className="sec-subhead">Your analyses</h2>
-      {items.length === 0 ? (
+      {(!input || items.length > 0) && <h2 className="sec-subhead">{input ? 'Your robustness checks' : 'Your analyses'}</h2>}
+      {input && items.length === 0 ? null : items.length === 0 ? (
         <EmptyState title="No analyses yet"><p>Pick an analysis above. Results are kept with your workspace and included when you save the session.</p></EmptyState>
       ) : (
         <div className="run-grid">
@@ -132,9 +144,15 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
   // Transcription factors: RcisTarget for a fly list, ChEA3 otherwise (follows the chosen list until changed by hand).
   const tfDefault = (id: string): TfMethod => (CISTARGET_TAXIDS.includes(lists.find((l) => l.id === id)?.organismTaxId ?? 0) ? 'rcistarget' : 'chea3')
   const [tfMethod, setTfMethod] = useState<TfMethod>(() => tfDefault(initialListId ?? lists[0]?.id ?? ''))
-  const chooseList = (id: string) => { setListId(id); setTfMethod(tfDefault(id)) }
+  const chooseList = (id: string) => { setListId(id); setTfMethod(tfDefault(id)); setBackground('') }
   const [score, setScore] = useState('700')
   const [sources, setSources] = useState<string[]>(ROBUST_DEFAULT)
+  // Robustness: '' = inherit the background of the enrichment, 'genome', or a list id.
+  const [background, setBackground] = useState('')
+  const inherited = useQuery({
+    queryKey: ['robustness-background', getWorkspaceId(), listId], enabled: type === 'robustness' && !!listId, staleTime: 0, retry: false,
+    queryFn: () => api<InheritedBackground>(`/analyses/robustness-background?listId=${encodeURIComponent(listId)}`),
+  })
   const [text, setText] = useState('')
   const [name, setName] = useState('Metabolites')
   const [organism, setOrganism] = useState(9606)
@@ -142,6 +160,10 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
   const [err, setErr] = useState<unknown>(null)
   const [source, setSource] = useState<string | null>(null)
   const list = lists.find((l) => l.id === listId)
+  const bgOptions = lists.filter((l) => l.id !== listId && l.organismTaxId === list?.organismTaxId)
+  // The inherited and the chosen background, as list ids ('' = whole genome), to say when they differ.
+  const inheritedId = inherited.data ? inherited.data.listId ?? '' : null
+  const usedId = background === '' ? inheritedId : background === 'genome' ? '' : background
   const human = (id: string) => !id || lists.find((l) => l.id === id)?.organismTaxId === 9606
   const warn = type === 'tf' && tfMethod === 'rcistarget' ? (list && !CISTARGET_TAXIDS.includes(list.organismTaxId) ? 'RcisTarget in Flame covers Drosophila melanogaster lists. For a human list choose ChEA3.' : null)
     : type === 'tf' && list && list.organismTaxId !== 9606 ? (CISTARGET_TAXIDS.includes(list.organismTaxId)
@@ -178,10 +200,10 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
     if (type === 'kinase') body.method = method
     if (type === 'tf') body.method = tfMethod
     if (type === 'modules') body.score = Number(score)
-    if (type === 'robustness') body.sources = sources
+    if (type === 'robustness') Object.assign(body, { sources, ...(background ? { backgroundListId: background } : {}) })
     startTask(body).then((r) => onStarted(r.id)).catch(setErr).finally(() => setBusy(false))
   }
-  const ready = type === 'drugs' ? !!(up || down) && up !== down : type === 'metabolites' ? text.trim().split(/\n/).filter(Boolean).length >= 3 : !!listId
+  const ready = type === 'robustness' ? !!listId && (!!background || !!inherited.data) : type === 'drugs' ? !!(up || down) && up !== down : type === 'metabolites' ? text.trim().split(/\n/).filter(Boolean).length >= 3 : !!listId
   return (
     <Modal title={info.title} subtitle={info.text} onClose={onClose} size="lg" palette={false}
       footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!ready || busy || !!warn} onClick={go}>{busy ? 'Starting…' : `Run ${type === 'kinase' ? KINASE_METHODS[method] : type === 'tf' ? TF_METHODS[tfMethod] : info.tool}`}</button></>}>
@@ -227,6 +249,21 @@ export function StartAnalysisDialog({ type, lists, initialListId, onClose, onSta
               <label key={s} className="chip-check"><input type="checkbox" checked={sources.includes(s)} onChange={() => setSources((c) => (c.includes(s) ? c.filter((x) => x !== s) : [...c, s]))} /> {s}</label>
             ))}</div>
           </Field>
+        )}
+        {type === 'robustness' && (
+          <>
+            <Field label="Background" hint="The check uses the same background as the enrichment, so both answer the same question.">
+              <select className="input" value={background} onChange={(e) => setBackground(e.target.value)}>
+                <option value="">{inherited.data ? inheritedBackgroundLabel(inherited.data) : inherited.error ? '— choose a background —' : 'Looking up the background of the enrichment…'}</option>
+                <option value="genome">Whole genome (all genes of the chosen collections)</option>
+                {bgOptions.length > 0 && <optgroup label="Your lists">{bgOptions.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.size.toLocaleString()} IDs)</option>)}</optgroup>}
+              </select>
+            </Field>
+            {!background && !!inherited.error && <ErrorNote error={inherited.error} />}
+            {!background && !!inherited.data?.mixed.length && <Note kind="warning">Runs of this list used different backgrounds. The latest one is taken; {inherited.data.mixed.map((m) => `${m.run} used ${m.background}`).join('; ')}.</Note>}
+            {inherited.data?.origin === 'run' && usedId !== inheritedId && <Note kind="warning">{inherited.data.run} used another background ({inherited.data.name ?? 'whole genome'}). This check will not describe the robustness of that run.</Note>}
+            {usedId === '' && list && genomeWarning(list) !== null && <Note kind="warning">The list will be compared with the whole genome. {genomeWarning(list)} If it comes from an experiment, use the genes that were measured as the background: general terms can otherwise look stable.</Note>}
+          </>
         )}
         {type === 'kinase' && (
           <Field label="Method">
@@ -304,7 +341,9 @@ export function taskParamRows(type: TaskType, result: unknown, meta: Record<stri
       ['Test', `Hypergeometric, FDR (BH) < ${fdr}`],
       num(r.nBoot) != null ? ['Subsamples', `${num(r.nBoot)} × ${Math.round(frac * 100)}% of the genes`] : null,
       num(r.nRandom) != null ? ['Random lists', `${num(r.nRandom)} of the same size`] : null,
-      num(r.universe) != null ? ['Universe', count(num(r.universe)!, 'gene')] : null)
+      r.backgroundMode === 'custom' ? ['Background', `${String(r.backgroundList ?? 'Your list')} · ${count(num(r.backgroundSize) ?? 0, 'gene')}${meta.backgroundOrigin === 'run' ? ` (as in ${String(meta.backgroundRun)})` : ''}`]
+        : ['Background', `Whole genome (all genes of these sets)${meta.backgroundOrigin === 'run' ? `, as in ${String(meta.backgroundRun)}` : ''}`],
+      num(r.universe) != null ? ['Universe', `${count(num(r.universe)!, 'gene')} in the gene sets`] : null)
   }
   if (!list && type !== 'drugs' && label) rows.splice(2, 0, ['Title', label])
   rows.push(started ? ['Started', new Date(started * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })] : null)
@@ -698,6 +737,12 @@ export const robustCapNote = (listed: number, significant: number) =>
 export const robustTableNote = (rows: number, max = 200) =>
   rows > max ? `Showing ${max} of ${rows.toLocaleString()} terms. Excel and CSV include them all.` : null
 
+/** Bars of the random lists: at least 1/50 of the axis wide, so lists with no terms stay visible beside a list with hundreds. */
+export const randomBins = (own: number, random: number[]) => {
+  const max = Math.max(own, ...random), size = Math.max(1, Math.ceil((max * 1.1 + 1) / 50))
+  return { start: -0.5, end: max + size, size }
+}
+
 function RobustnessView({ r }: { r: RobustnessResult }) {
   const [sel, setSel] = useState<string[]>([])
   const selV = usePlainSelection(sel, NO_IDS) // none while an image is exported without highlighting
@@ -720,6 +765,7 @@ function RobustnessView({ r }: { r: RobustnessResult }) {
           : `Random lists of the same size give about ${r.medianRandom} significant terms — not far from your ${r.significant}. Treat the enrichment with caution (very generic sets, or a list that is close to random).`}
       </Note>
       {capNote && <Note kind="info">{capNote}</Note>}
+      {!!r.outsideBackground && <Note kind="info">{r.outsideBackground.toLocaleString()} of your genes {r.outsideBackground === 1 ? 'is' : 'are'} not in the background “{r.backgroundList}” and {r.outsideBackground === 1 ? 'was' : 'were'} left out.</Note>}
       <div className="two-col-tight">
         <div className="chart-card">
           <h3>Stability of each term</h3>
@@ -733,7 +779,7 @@ function RobustnessView({ r }: { r: RobustnessResult }) {
         </div>
         <div className="chart-card">
           <h3>Your list vs random lists</h3>
-          <Plot colorKey="flame_stability_random" height={360} data={[{ type: 'histogram', x: r.randomSignificant, name: 'random lists', marker: { color: '#a1a1aa' }, hovertemplate: '%{x} terms: %{y} lists<extra></extra>' } as never]}
+          <Plot colorKey="flame_stability_random" height={360} data={[{ type: 'histogram', x: r.randomSignificant, xbins: randomBins(r.significant, r.randomSignificant), name: 'random lists', marker: { color: '#a1a1aa' }, hovertemplate: '%{x} terms: %{y} lists<extra></extra>' } as never]}
             layout={{ xaxis: { title: { text: 'significant terms' }, range: [0, Math.max(r.significant, ...r.randomSignificant) * 1.1 + 1] }, yaxis: { title: { text: 'random lists' } }, showlegend: false,
               shapes: [{ type: 'line', x0: r.significant, x1: r.significant, yref: 'paper', y0: 0, y1: 1, line: { color: '#e11d48', width: 3 } }],
               annotations: [{ x: r.significant, yref: 'paper', y: 1, text: 'your list', showarrow: false, font: { color: '#e11d48' }, yanchor: 'bottom' }] }} />

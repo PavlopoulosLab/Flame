@@ -14,7 +14,7 @@ STRING, Enrichr, WebGestalt, PANTHER, GeneCodis, Reactome, clusterProfiler) plus
 regulates them and which drugs mimic or reverse them, combine and compare the results, and export
 publication-ready figures. It is free and open to everyone, and everything is also available through a REST API.
 
-The workspace has four tabs: **Input** (every way to add a gene list), **Enrichment** (runs and comparisons),
+The workspace has four tabs: **Input** (every way to add a gene list; robustness check), **Enrichment** (runs and comparisons),
 **Regulators & drugs** (what controls a list, protein network) and **Gene tools** (inspect and transform a list).
 
 ## Features
@@ -65,7 +65,7 @@ The workspace has four tabs: **Input** (every way to add a gene list), **Enrichm
 * **Beyond term lists**: transcription factors (ChEA3; RcisTarget motif enrichment for fly lists) and kinases (KEA3, or X2K upstream of the transcription factors, with its
   network of factors, connecting proteins, kinases and target genes: several layouts, and export to NORMA or Arena3D), drug and CRISPR signatures that mimic or
   reverse a response (LINCS L1000), the STRING protein network with module detection and per-module enrichment,
-  and robustness checks (bootstrap stability, random-list control, FDR thresholds).
+  and robustness checks (subsampling stability, random-list control, FDR thresholds).
 * **Redundancy reduction**: one representative term per group of similar terms, by shared genes (any source), by GO
   semantic similarity (Wang measure, as in GOSemSim) or through the REVIGO web service.
 * **Results**: all annotation sources together or one tab per source (GO:BP, GO:CC, KEGG…); table, dot plot, lollipop plot, bar chart

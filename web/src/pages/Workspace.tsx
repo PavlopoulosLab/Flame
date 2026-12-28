@@ -18,7 +18,7 @@ import { JobsWindow, ProgressBar, type JobProgress } from '../components/Progres
 import { ToolLogo } from '../components/ToolLogo'
 import { RenameTitle } from '../components/RenameTitle'
 import { ConceptIcon, IconLabel } from '../components/Icons'
-import { AnalysesPanel } from '../features/analyses/Analyses'
+import { AnalysesPanel, taskSection } from '../features/analyses/Analyses'
 import { AnalysisHistory } from '../features/history/History'
 import { startTask } from '../features/analyses/tasks'
 import { saveXlsx } from '../lib/xlsx'
@@ -107,10 +107,10 @@ export default function WorkspacePage() {
       const down = await api<AnalyteList>('/lists', { body: { name: 'Example down-regulated', ids: d.down, organismTaxId: 9606, uniqueName: true, meta: { source: 'example', method: 'volcano' } } })
       return { up, down, both: [...d.up, ...d.down] }
     }
-    const toRegulators = () => setParams((p) => { const n = new URLSearchParams(p); n.set('tab', 'regulators'); n.delete('example'); return n }, { replace: true })
+    const toSection = (type: string) => setParams((p) => { const n = new URLSearchParams(p); n.set('tab', taskSection(type)); n.delete('example'); return n }, { replace: true })
     const runTask = async (body: Record<string, unknown>, note: string) => {
       const t = await startTask(body)
-      toRegulators(); setOpenTask(t.id); setExampleNote(note)
+      toSection(String(body.type)); setOpenTask(t.id); setExampleNote(note)
     }
     const startRuns = (body: Record<string, unknown>) => api<{ created: string[] }>('/runs', { body: { threshold: 0.05, ...body } })
     const preselect = (ids: string[]) => setSelected(ids)
@@ -332,9 +332,9 @@ export default function WorkspacePage() {
           <ListsSection lists={lists} max={config?.limits.maxLists ?? 30} onAdd={addList} onCompare={(ids) => setDialog({ type: 'input', kind: 'upset', listIds: ids })} onRunMany={(ids) => { setSection('enrich'); setDialog({ type: 'newRun', listIds: ids }) }}
             onRun={(id) => setDialog({ type: 'newRun', listId: id })} onQuick={(action, id) => setDialog({ type: 'quick', action, listId: id })} />
           <AnalysisHistory ws={ws} runs={runs} onOpen={(h) => {
-            // A finished run opens its results; a run still going shows the Enrichment tab; analyses open in Regulators & drugs.
+            // A finished run opens its results; a run still going shows the Enrichment tab; analyses open in their own tab.
             if (h.kind === 'run') { if (h.status === 'complete') navigate(`/w/${ws}/runs/${encodeURIComponent(h.id)}`); else setSection('enrich') }
-            else if (h.kind === 'analysis') { setSection('regulators'); setOpenTask(h.id) }
+            else if (h.kind === 'analysis') { setSection(taskSection(h.taskType ?? '')); setOpenTask(h.id) }
             else navigate(`/w/${ws}/variants/${encodeURIComponent(h.id)}`)
           }} />
         </aside>
@@ -366,6 +366,8 @@ export default function WorkspacePage() {
               <div key={addPulse} className={addPulse ? 'flash-once' : undefined}>
                 <MethodGrid lists={lists} disabledAll={listsFull} onPick={(kind) => (kind === 'variants' ? navigate(`/w/${ws}/variants`) : setDialog({ type: 'input', kind }))} />
               </div>
+              <AnalysesPanel area="input" lists={lists} onAddList={addList} open={openTask} setOpen={setOpenTask}
+                onExample={loadExample} onPpi={() => setDialog({ type: 'quick', action: 'ppi' })} />
               <VariantsPanel ws={ws} />
             </section>
           )}
@@ -769,7 +771,7 @@ export const WORKSPACE_EXAMPLES: { kind: string; title: string; text: string }[]
   { kind: 'drugs', title: 'Drug signatures', text: 'LINCS: which compounds mimic or reverse dexamethasone' },
   { kind: 'celltypes', title: 'Cell types', text: 'Marker genes of NK cells (PBMC 3k)' },
   { kind: 'literature', title: 'Literature', text: 'Papers reporting gene sets like yours' },
-  { kind: 'robustness', title: 'Robustness check', text: 'Bootstrap and random-list controls' },
+  { kind: 'robustness', title: 'Robustness check', text: 'Subsampling and random-list controls' },
   { kind: 'activity', title: 'Pathway activity', text: 'ssGSEA / PROGENy scores per sample' },
   { kind: 'volcano', title: 'Volcano plot', text: 'Select up- and down-regulated genes' },
   { kind: 'reduction', title: 'UMAP / 2D plot', text: 'Lasso a cluster on a UMAP of single cells' },
@@ -815,9 +817,9 @@ function ExamplesMenu({ onPick }: { onPick: (kind: string) => Promise<void> | vo
 
 type WorkspaceSection = 'input' | 'enrich' | 'regulators' | 'tools'
 const SECTIONS: { id: WorkspaceSection; label: string; hint: string; icon: string }[] = [
-  { id: 'input', label: 'Input', hint: 'Add gene lists: paste, plots, databases, variants', icon: 'upload' },
+  { id: 'input', label: 'Input', hint: 'Add gene lists: paste, plots, databases, variants; check a list', icon: 'upload' },
   { id: 'enrich', label: 'Enrichment', hint: 'ORA and GSEA of your lists, comparisons', icon: 'run' },
-  { id: 'regulators', label: 'Regulators & drugs', hint: 'TFs, kinases, drugs, protein network, robustness', icon: 'regulators' },
+  { id: 'regulators', label: 'Regulators & drugs', hint: 'TFs, kinases, drugs, protein network', icon: 'regulators' },
   { id: 'tools', label: 'Gene tools', hint: 'Annotate, clean, filter, convert IDs, orthologs', icon: 'convert' },
 ]
 const TOOLS: { action: QuickAction; title: string; text: string; icon: string }[] = [

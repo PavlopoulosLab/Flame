@@ -3,7 +3,7 @@
 # =============================================================================
 #  * drug_connectivity()     drugs whose signatures mimic or reverse a response
 #  * ppi_modules()           STRING network split into modules, each enriched
-#  * enrichment_robustness() bootstrap stability and random-list control
+#  * enrichment_robustness() subsampling stability and random-list control
 #  * pathway_activity()      per-sample pathway scores (ssGSEA, z-score, PROGENy)
 #  * metabolite_enrichment() KEGG pathway enrichment of metabolites
 # =============================================================================
@@ -110,24 +110,32 @@ ppi_modules <- function(ids, taxid, score = 700L, networkType = "functional", so
   stats::p.adjust(p, "BH")
 }
 
-#' Robustness of an enrichment: bootstrap stability of each significant term and
+#' Robustness of an enrichment: subsampling stability of each significant term and
 #' a random-list control, using MSigDB gene sets locally (fast hypergeometric test).
-enrichment_robustness <- function(ids, taxid, sources = c("GO:BP", "REAC"), nBoot = 50L, nRandom = 50L, fraction = 0.8, fdr = 0.05) {
+#' `background`: IDs the list was picked from. Gene sets, list and random lists are then restricted to
+#' them, as the enrichment tools do; NULL = every gene of the chosen MSigDB collections.
+enrichment_robustness <- function(ids, taxid, sources = c("GO:BP", "REAC"), nBoot = 50L, nRandom = 50L, fraction = 0.8, fdr = 0.05,
+                                  background = NULL, backgroundName = NULL) {
   flame_progress(0.05, "Loading gene sets")
   sets <- msigdb_sets(taxid, sources)   # MSigDB has no current KEGG sets: KEGG is not tested
   used <- intersect(sources, unique(sets$source))
   byTerm <- lapply(split(toupper(sets$symbol), sets$term), unique)
+  own <- !is.null(background)
+  bg <- if (own) unique(toupper(trimws(as.character(unlist(background)))))
+  if (own) byTerm <- lapply(byTerm, intersect, bg)   # before the size limits: a set's size is what can be found in the background
   byTerm <- byTerm[lengths(byTerm) >= 5 & lengths(byTerm) <= 2000]   # same limits as Flame's clusterProfiler ORA
   names_ <- sets$name[match(names(byTerm), sets$term)]; src <- sets$source[match(names(byTerm), sets$term)]
   universe <- unique(unlist(byTerm))
   query <- intersect(unique(toupper(ids)), universe)
-  if (length(query) < 10) stop("Fewer than 10 genes of the list are in the gene-set universe.")
+  outside <- if (own) length(setdiff(unique(toupper(ids)), bg)) else 0L
+  if (length(query) < 10) stop(if (own) sprintf("Fewer than 10 genes of the list are both in the background \"%s\" and in the gene sets. The list and the background must use gene symbols.", backgroundName %||% "background")
+                               else "Fewer than 10 genes of the list are in the gene-set universe.")
   obs <- .fast_ora(query, byTerm, universe)
   sig <- which(obs <= fdr)
   set.seed(1)
   boot <- matrix(FALSE, length(byTerm), nBoot)
   for (b in seq_len(nBoot)) {
-    if (b %% 10 == 1) flame_progress(0.1 + 0.5 * b / nBoot, sprintf("Bootstrap %d of %d (%.0f%% of the genes each time)", b, nBoot, fraction * 100))
+    if (b %% 10 == 1) flame_progress(0.1 + 0.5 * b / nBoot, sprintf("Subsample %d of %d (%.0f%% of the genes each time)", b, nBoot, fraction * 100))
     boot[, b] <- .fast_ora(sample(query, ceiling(fraction * length(query))), byTerm, universe) <= fdr
   }
   rnd <- matrix(FALSE, length(byTerm), nRandom)
@@ -144,8 +152,11 @@ enrichment_robustness <- function(ids, taxid, sources = c("GO:BP", "REAC"), nBoo
        randomSignificant = as.list(colSums(rnd)), medianRandom = stats::median(colSums(rnd)),
        stable = sum(stab[sig] >= 0.8), terms = unname(terms),   # every significant term (about 2 MB for 2,000 genes and six collections)
        thresholds = thresholds, nBoot = nBoot, nRandom = nRandom, fraction = fraction, fdr = fdr,
+       backgroundMode = if (own) "custom" else "genome", backgroundList = if (own) backgroundName, backgroundSize = if (own) length(bg), outsideBackground = outside,
        method = paste0(sprintf("Hypergeometric test with Benjamini–Hochberg (FDR < %.2f) on MSigDB sets of %s. Stability = share of %d subsamples (%.0f%% of the genes) in which a term stays significant. Random rate = share of %d random lists of the same size in which it is significant.",
                         fdr, paste(used, collapse = ", "), nBoot, fraction * 100, nRandom),
+                if (own) sprintf(" Background: the %s genes of \"%s\"; gene sets, subsamples and random lists contain only these genes.", format(length(bg), big.mark = ","), backgroundName %||% "background")
+                else " Background: all genes of these MSigDB sets.",
                 if ("KEGG" %in% setdiff(sources, used)) " KEGG was not tested: MSigDB has no current KEGG pathway sets." else ""),
        sources = as.list(used))
 }

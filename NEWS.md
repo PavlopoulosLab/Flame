@@ -2,6 +2,9 @@
 
 Release used for the validation reported with the manuscript.
 
+## Robustness check
+- It is now in the *Input* tab, under *Check a list*, instead of *Regulators & drugs*. Finished checks are listed there.
+
 ## Image export
 - PDF figures are vector graphics with embedded text; before, the PDF held an image. When a figure cannot be written that way (for example, letters the PDF font does not have), it is saved as an image and Flame says so.
 - UpSet plots are saved as plain SVG shapes. Before, the file held HTML, which Illustrator and Inkscape do not draw.
@@ -17,12 +20,14 @@ Release used for the validation reported with the manuscript.
 ## Background
 - Lists saved from a volcano plot, 2D plot or expression matrix, or split from a ranked list, are tested against the genes of that table by default. A warning shows when a list that may come from an experiment is tested against the whole genome, and when compared runs use different backgrounds.
 - g:Profiler keeps the FDR correction when a background is chosen (it changed to Bonferroni).
+- The robustness check uses the background of the enrichment it checks: that of the list's latest run, else the measured genes of the list. The background can be changed, and is shown with the result. Before, it always used all MSigDB genes.
 
 ## Wording
 - Agreement between tools is described as descriptive, not as confirmation.
 - Fisher's combined P-value is labelled exploratory: runs of the same list are not independent tests.
+- The robustness check speaks of subsamples, not bootstrap: genes are left out, not drawn again with replacement. The calculation is unchanged.
 
 ## Known limitations
 - Enrichr and Reactome cannot use a custom background.
 - Lists that are pasted, or come from TCGA, have no known measured genes: upload them as a background.
-- The robustness check uses all MSigDB genes as its universe and has no background option.
+- The robustness check tests MSigDB gene sets locally: it shares the background of the enrichment run, but not the tool's own gene sets or correction.

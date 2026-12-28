@@ -103,6 +103,10 @@ describe('analysis parameters box', () => {
     expect(get(rows, 'Sources')).toBe('MSigDB GO:BP, REAC')
     expect(get(rows, 'Subsamples')).toBe('50 × 80% of the genes')
     expect(get(rows, 'Random lists')).toBe('50 of the same size')
+    expect(get(rows, 'Background')).toBe('Whole genome (all genes of these sets)')
+    const own = taskParamRows('robustness', { universe: 11000, backgroundMode: 'custom', backgroundList: 'Measured genes: RNA-seq', backgroundSize: 12426 },
+      { sources: ['GO:BP'], backgroundOrigin: 'run', backgroundRun: 'g:Profiler (1)' }, 'MSigDB', list, undefined, undefined, org)
+    expect(get(own, 'Background')).toBe('Measured genes: RNA-seq · 12,426 genes (as in g:Profiler (1))')
     expect(get(rows, 'Started')).toBeTruthy()
   })
 

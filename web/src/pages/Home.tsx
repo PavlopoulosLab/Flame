@@ -9,11 +9,11 @@ import { ErrorNote } from '../components/ui'
 
 /** Each example's group on the Home page (examples are listed per group, not as one wall of cards). */
 const EXAMPLE_GROUPS: { title: string; kinds: string[] }[] = [
-  { title: 'Start from a gene list', kinds: ['demo', 'upload', 'gsea', 'upset', 'gmt', 'reactome'] },
+  { title: 'Start from a gene list', kinds: ['demo', 'upload', 'gsea', 'upset', 'gmt', 'reactome', 'robustness'] },
   { title: 'Start from data', kinds: ['volcano', 'reduction', 'expression', 'activity', 'mirna', 'textmining'] },
   { title: 'Start from public resources', kinds: ['disease', 'interactors', 'pathway', 'pubmed', 'geo', 'clinvar', 'snps'] },
   { title: 'Compare', kinds: ['compare-tools', 'compare-strategies', 'compare-lists'] },
-  { title: 'Regulators, drugs and networks', kinds: ['tf', 'kinase', 'drugs', 'celltypes', 'literature', 'ppi', 'robustness'] },
+  { title: 'Regulators, drugs and networks', kinds: ['tf', 'kinase', 'drugs', 'celltypes', 'literature', 'ppi'] },
   { title: 'Variants and GWAS', kinds: ['variants', 'gwas'] },
 ]
 
@@ -51,7 +51,7 @@ const EXAMPLES = [
   { kind: 'literature', title: 'Literature enrichment', text: 'Papers reporting gene sets like yours: PubMed (STRING), GeneSigDB and Rummagene.' },
   { kind: 'drugs', title: 'Drug signatures', text: 'LINCS L1000: glucocorticoids mimic the dexamethasone signature, mifepristone reverses it.' },
   { kind: 'celltypes', title: 'Cell types', text: 'Genes of the NK-cell island of the PBMC 3k UMAP against PanglaoDB, CellMarker and Azimuth.' },
-  { kind: 'robustness', title: 'Robustness check', text: 'Bootstrap subsamples and random lists: how stable is the enrichment?' },
+  { kind: 'robustness', title: 'Robustness check', text: 'Random subsamples and random lists: how stable is the enrichment?' },
   { kind: 'activity', title: 'Pathway activity', text: 'Score Hallmark pathways or PROGENy signalling in every airway sample (ssGSEA).' },
 ]
 
