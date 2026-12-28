@@ -143,7 +143,25 @@ cmp_agreement <- function(cs, data, activeRunIds) {
   }, integer(1), USE.NAMES = FALSE)
 }
 
-#' Fisher's combined p-value over the active runs only
+#' Which active runs searched the annotation source of each term (terms x runs, logical).
+#' A run that did not search a term's source (Reactome for a KEGG term) says nothing about the term: it is not a
+#' miss. A run searched the sources it was started with (build_run_params keeps only those its tool offers for the
+#' organism) and any source its own results contain; a run without recorded sources counts for every term.
+cmp_searched <- function(cs, ids, activeRunIds) {
+  all <- cs$getResults(); meta <- cs$getRunMetadata(); membership <- cs$getRunMembership()
+  allIds <- as.character(all$Term_ID_noLinks); src <- as.character(all$Source)
+  ids <- as.character(ids); idSrc <- src[match(ids, allIds)]
+  m <- vapply(activeRunIds, function(r) {
+    asked <- as.character(unlist(meta[[r]]$datasources))
+    if (!length(asked)) return(rep(TRUE, length(ids)))
+    foundAll <- vapply(membership[allIds], function(x) r %in% x, logical(1))
+    idSrc %in% union(asked, src[foundAll]) | vapply(membership[ids], function(x) r %in% x, logical(1))
+  }, logical(length(ids)))
+  matrix(m, nrow = length(ids), ncol = length(activeRunIds), dimnames = list(ids, activeRunIds))
+}
+
+#' Fisher's combined p-value over the active runs only. Exploratory: runs of the same list are not independent
+#' tests, so it is not a calibrated p-value.
 cmp_comb_pvalue <- function(cs, data, activeRunIds) {
   perRunData <- cs$getPerRunData()
   if (is.null(perRunData) || length(perRunData) == 0) {
@@ -188,6 +206,8 @@ cmp_active_genes <- function(cs, data, activeRunIds) {
 #   N = distinct terms under consideration (those passing the filters); not reported: r = 1.
 # This is the partial-list convention of the RobustRankAggreg package. Dividing by each
 # run's own list length instead would make a strict tool's few terms look weak.
+# Only runs that searched the term's annotation source count (cmp_searched): N is counted per run over the terms
+# of the sources it searched, and the runs that did not search the source are left out (NA), not ranked last.
 # web/src/lib/rankAgg.ts computes the same score for the Table and Ranks views: keep both in step.
 # RRA (Kolde et al. 2012, Bioinformatics 28:573) asks how unlikely the term's sorted
 # ranks are if every run ranked at random: rho = min_k Beta(k, M-k+1) CDF at r_(k),
@@ -206,15 +226,18 @@ cmp_rank_matrix <- function(cs, ids, activeRunIds, universe = ids) {
   N <- max(1L, sum(rowSums(!is.na(P)) > 0))
   R <- apply(P, 2, function(p) { r <- rep(NA_real_, length(p)); ok <- !is.na(p); r[ok] <- rank(p[ok], ties.method = "min"); r })
   R <- matrix(R, nrow = length(all), dimnames = list(all, activeRunIds))
-  norm <- R / N
+  searched <- cmp_searched(cs, all, activeRunIds)
+  Nrun <- pmax(1L, colSums(searched & rowSums(!is.na(P)) > 0))
+  norm <- sweep(R, 2, Nrun, "/")
   norm[is.na(norm)] <- 1
+  norm[!searched] <- NA_real_
   ids <- as.character(ids)
   list(rank = R[ids, , drop = FALSE], norm = norm[ids, , drop = FALSE], N = N)
 }
 
-#' RRA score of one term from its normalised ranks (one per run).
+#' RRA score of one term from its normalised ranks (one per run; NA = the run did not search its source).
 rra_score <- function(r) {
-  r <- sort(pmin(pmax(as.numeric(r), 0), 1)); M <- length(r)
+  r <- as.numeric(r); r <- sort(pmin(pmax(r[!is.na(r)], 0), 1)); M <- length(r)
   if (!M) return(NA_real_)
   min(1, M * min(stats::pbeta(r, seq_len(M), M - seq_len(M) + 1L)))
 }
@@ -222,8 +245,8 @@ rra_score <- function(r) {
 #' Per-term consensus metrics over the active runs.
 cmp_consensus <- function(cs, data, activeRunIds, universe = data$Term_ID_noLinks) {
   rm <- cmp_rank_matrix(cs, data$Term_ID_noLinks, activeRunIds, universe)
-  list(score = apply(rm$norm, 1, rra_score), meanRank = rowMeans(rm$norm),
-       bestRank = apply(rm$norm, 1, min), rank = rm$rank, norm = rm$norm, N = rm$N)
+  list(score = apply(rm$norm, 1, rra_score), meanRank = rowMeans(rm$norm, na.rm = TRUE),
+       bestRank = apply(rm$norm, 1, min, na.rm = TRUE), rank = rm$rank, norm = rm$norm, N = rm$N)
 }
 
 cmp_order <- function(cs, data, activeRunIds, sortBy, universe = data$Term_ID_noLinks) {
@@ -260,12 +283,16 @@ cmp_order <- function(cs, data, activeRunIds, sortBy, universe = data$Term_ID_no
   m
 }
 
+#' Consensus terms: found by every run that searched their source, and by at least two (one, if only one run is active).
+.is_consensus <- function(agreement, eligible, M) agreement == eligible & agreement >= min(2L, M)
+
 cmp_overview_chart <- function(cs, data, activeRunIds) {
   M <- length(activeRunIds)
   meta <- cs$getRunMetadata()[activeRunIds]
   mat <- .membership_matrix(cs, data, activeRunIds)
   agreement <- rowSums(mat)
-  pins <- list(uniqueTerms = nrow(data), consensus = sum(agreement == M), singleRun = sum(agreement == 1L))
+  searched <- cmp_searched(cs, data$Term_ID_noLinks, activeRunIds); eligible <- rowSums(searched)
+  pins <- list(uniqueTerms = nrow(data), consensus = sum(.is_consensus(agreement, eligible, M)), singleRun = sum(agreement == 1L))
 
   # Opacity steps within runs of the same tool + paradigm (first run opaque).
   groups <- vapply(meta, function(m) paste0(m$toolName, "|", m$paradigm %||% "ORA"), character(1))
@@ -279,7 +306,7 @@ cmp_overview_chart <- function(cs, data, activeRunIds) {
          runLabel = compare_run_label(m),
          opacity = if (size[ri] <= 1) 1 else 1 - (rank[ri] - 1) * 0.7 / max(size[ri] - 1, 1),
          termsFound = sum(col), exclusiveTerms = sum(col & agreement == 1L),
-         consensusBlocker = if (M <= 1) 0L else sum(!col & agreement == (M - 1L)))
+         consensusBlocker = if (M <= 1) 0L else sum(!col & searched[, ri] & eligible >= 2L & agreement == (eligible - 1L)))
   })
   list(runs = runs, pins = pins,
        metricLabels = list(termsFound = "Terms found", exclusiveTerms = "Exclusive terms",
@@ -287,16 +314,16 @@ cmp_overview_chart <- function(cs, data, activeRunIds) {
        metricDescriptions = list(
          termsFound = "Total significant terms for this run",
          exclusiveTerms = "Terms found only by this run",
-         consensusBlocker = "Terms found by all other runs but not this run",
+         consensusBlocker = "Terms this run searched for and missed, but every other run that searched their source found",
          uniqueTerms = "Distinct terms across all runs combined",
-         consensus = "Terms found by all runs",
+         consensus = "Terms found by every run that searched their source (two or more)",
          singleRun = "Terms found by exactly one run"),
        pinLabels = list(uniqueTerms = "Unique terms", consensus = "Consensus", singleRun = "Single-run"))
 }
 
 # ---- Public API -------------------------------------------------------------
 
-.comparison_terms <- function(data, membership = NULL) {
+.comparison_terms <- function(data, membership = NULL, searched = NULL) {
   if (is.null(data) || nrow(data) == 0) return(list())
   lapply(seq_len(nrow(data)), function(i) list(
     id = as.character(data$Term_ID_noLinks[i]),
@@ -312,7 +339,7 @@ cmp_overview_chart <- function(cs, data, activeRunIds) {
     unionHits = as.character(data$Union_Hits[i]),
     intersectionCount = suppressWarnings(as.integer(data$Intersection_Count[i])),
     unionCount = suppressWarnings(as.integer(data$Union_Count[i]))
-  ))
+  ) |> c(if (!is.null(searched)) list(searchedBy = as.list(colnames(searched)[searched[i, ]]), eligible = sum(searched[i, ]))))
 }
 
 #' Run metadata for the client (labels, tools, organisms)
@@ -347,7 +374,7 @@ comparison_view <- function(cs, view, filters = list(), top = 20L,
   if (is.null(filtered) || nrow(filtered) == 0) return(c(meta, list(terms = list())))
 
   if (view == "overview") {
-    terms <- .comparison_terms(filtered, cs$getRunMembership())
+    terms <- .comparison_terms(filtered, cs$getRunMembership(), cmp_searched(cs, filtered$Term_ID_noLinks, active))
     # Per-run detail for the comparison table: which run found the term, its p-value and gene count.
     perRun <- cs$getPerRunData()
     # Combined p and genes over the active runs, like the agreement (not over runs switched off).
@@ -369,7 +396,7 @@ comparison_view <- function(cs, view, filters = list(), top = 20L,
 
   shown <- filtered[cmp_order(cs, filtered, active, sortBy), , drop = FALSE]
   shown <- shown[seq_len(.top_n(top, nrow(shown))), , drop = FALSE]
-  terms <- .comparison_terms(shown, cs$getRunMembership())
+  terms <- .comparison_terms(shown, cs$getRunMembership(), cmp_searched(cs, shown$Term_ID_noLinks, active))
   fe <- cmp_fold_enrichment(cs, shown, active)
   ag <- cmp_agreement(cs, shown, active)
   cp <- cmp_comb_pvalue(cs, shown, active)
@@ -408,24 +435,27 @@ cmp_top_panels <- function(cs, filtered, active, top, sortBy, settings = list())
   panels <- Filter(function(p) length(p$terms) > 0, panels)
   sum_of <- function(k) sum(vapply(panels, function(p) as.numeric(p[[k]] %||% 0), numeric(1)))
   # Threshold as in cmp_top_terms, also when no panel is left (the UI then says to lower it).
-  M <- length(active); minAg <- suppressWarnings(as.integer(unlist(settings$minAgreement)[1] %||% NA))
+  M <- length(active); minAg <- suppressWarnings(as.integer(unlist(settings$minAgreement)[1] %||% NA)); majority <- is.na(minAg)
   if (is.na(minAg)) minAg <- floor(M / 2) + 1L  # a strict majority: 2 of 2, 3 of 4
-  list(minAgreement = max(1L, min(minAg, M)), sortBy = as.character(sortBy %||% "Consensus"),
+  list(minAgreement = max(1L, min(minAg, M)), majority = majority, sortBy = as.character(sortBy %||% "Consensus"),
        eligibleCount = sum_of("eligibleCount"), collapsed = sum_of("collapsed"), shownCount = sum_of("shownCount"),
        panels = panels, terms = if (length(panels)) unlist(lapply(panels, `[[`, "terms"), recursive = FALSE) else list())
 }
 
 #' "Top terms" view: the best terms across runs for a dot plot and a bar plot.
-#' settings: minAgreement (found by at least this many active runs; default: a majority),
+#' settings: minAgreement (found by at least this many active runs; default: a majority of the runs that searched the
+#'           term's source, and at least two),
 #'           collapse (TRUE: merge terms of the same source sharing >= collapseCutoff of their genes).
 cmp_top_terms <- function(cs, filtered, active, top, sortBy, settings = list()) {
   M <- length(active)
   minAg <- suppressWarnings(as.integer(unlist(settings$minAgreement)[1] %||% NA))
-  if (is.na(minAg)) minAg <- floor(M / 2) + 1L  # a strict majority: 2 of 2, 3 of 4
+  majority <- is.na(minAg)
+  if (majority) minAg <- floor(M / 2) + 1L  # a strict majority: 2 of 2, 3 of 4
   minAg <- max(1L, min(minAg, M))
   ag <- cmp_agreement(cs, filtered, active)
-  d <- filtered[ag >= minAg, , drop = FALSE]
-  out <- list(minAgreement = minAg, sortBy = as.character(sortBy %||% "Consensus"), collapsed = 0L)
+  need <- if (majority) pmax(min(2L, M), floor(rowSums(cmp_searched(cs, filtered$Term_ID_noLinks, active)) / 2) + 1L) else minAg
+  d <- filtered[ag >= need, , drop = FALSE]
+  out <- list(minAgreement = minAg, majority = majority, sortBy = as.character(sortBy %||% "Consensus"), collapsed = 0L)
   if (nrow(d) == 0) return(c(out, list(shownCount = 0L, eligibleCount = 0L, terms = list())))
   universe <- filtered$Term_ID_noLinks           # ranks among all filtered terms, before the agreement cut
   d <- d[cmp_order(cs, d, active, sortBy, universe), , drop = FALSE]
@@ -450,7 +480,7 @@ cmp_top_terms <- function(cs, filtered, active, top, sortBy, settings = list()) 
   cp <- cmp_comb_pvalue(cs, d, active)
   perRun <- cs$getPerRunData()
   runMeta <- cs$getRunMetadata()
-  terms <- .comparison_terms(d, cs$getRunMembership())
+  terms <- .comparison_terms(d, cs$getRunMembership(), cmp_searched(cs, d$Term_ID_noLinks, active))
   for (i in seq_along(terms)) {
     tid <- terms[[i]]$id
     terms[[i]]$agreement <- ag[i]
@@ -479,19 +509,20 @@ comparison_overview_terms <- function(cs, filters, kind = c("bubble", "pin"), me
   if (is.null(filtered) || nrow(filtered) == 0) return(character(0))
   membership <- cs$getRunMembership()[as.character(filtered$Term_ID_noLinks)]
   inActive <- lapply(membership, function(runs) intersect(runs, active))
+  searched <- cmp_searched(cs, filtered$Term_ID_noLinks, active)
+  agreement <- lengths(inActive); eligible <- unname(rowSums(searched))
   keep <- switch(paste(kind, metric),
     "bubble termsFound" = vapply(membership, function(r) runId %in% r, logical(1)),
     "bubble exclusiveTerms" = vapply(inActive, function(r) length(r) == 1 && r[1] == runId, logical(1)),
     "bubble consensusBlocker" = {
-      others <- setdiff(active, runId)
-      if (length(others) == 0) rep(FALSE, length(inActive))
-      else vapply(inActive, function(r) !(runId %in% r) && all(others %in% r), logical(1))
+      if (length(active) <= 1 || !(runId %in% active)) rep(FALSE, length(inActive))
+      else !vapply(inActive, function(r) runId %in% r, logical(1)) & searched[, runId] & eligible >= 2L & agreement == eligible - 1L
     },
     "pin uniqueTerms" = rep(TRUE, length(inActive)),
-    "pin consensus" = vapply(inActive, function(r) length(r) == length(active), logical(1)),
+    "pin consensus" = .is_consensus(agreement, eligible, length(active)),
     "pin singleRun" = vapply(inActive, function(r) length(r) == 1, logical(1)),
     rep(FALSE, length(inActive)))
-  names(membership)[keep]
+  names(membership)[unname(keep)]
 }
 
 # ---- Statistics across runs (tools, lists or strategies) -------------------
@@ -515,6 +546,26 @@ cochran_q <- function(m) {
   list(statistic = signif(q, 4), df = k - 1, p = stats::pchisq(q, k - 1, lower.tail = FALSE), method = "Cochran's Q test")
 }
 
+#' Cochran's Q when not every run searched every source: the terms are grouped by the runs that searched them, each
+#' group is tested among those runs only, and the statistics and degrees of freedom are summed (independent groups).
+#' With one group (every run searched every source) this is the ordinary test. Groups of two runs give McNemar's test
+#' without continuity correction.
+cochran_q_searched <- function(found, searched) {
+  key <- apply(searched, 1, function(x) paste(which(x), collapse = ","))
+  parts <- lapply(split(seq_along(key), key), function(i) {
+    runs <- which(searched[i[1], ]); m <- found[i, runs, drop = FALSE] * 1
+    m <- m[rowSums(m) > 0 & rowSums(m) < ncol(m), , drop = FALSE]; k <- ncol(m)
+    if (k < 2 || nrow(m) < 2) return(NULL)
+    cj <- colSums(m); ri <- rowSums(m); n <- sum(ri)
+    c(q = (k - 1) * (k * sum(cj^2) - n^2) / (k * n - sum(ri^2)), df = k - 1, n = nrow(m))
+  })
+  parts <- Filter(Negate(is.null), parts)
+  if (!length(parts)) return(NULL)
+  t <- Reduce(`+`, parts)
+  list(statistic = signif(t[["q"]], 4), df = t[["df"]], p = stats::pchisq(t[["q"]], t[["df"]], lower.tail = FALSE),
+       method = if (length(unique(key)) > 1) "Cochran's Q test, summed over groups of terms searched by the same runs" else "Cochran's Q test")
+}
+
 #' Statistics comparing the active runs on the filtered terms.
 comparison_statistics <- function(cs, filters = list(), catMax = 100L) {
   filters <- .with_default_runs(cs, filters)
@@ -531,6 +582,8 @@ comparison_statistics <- function(cs, filters = list(), catMax = 100L) {
   }, numeric(1)), numeric(length(ids)))
   P <- matrix(P, nrow = length(ids), dimnames = list(ids, active))
   found <- !is.na(P)
+  searched <- cmp_searched(cs, ids, active)   # which runs searched the term's source: only those can agree or miss
+  eligible <- rowSums(searched)
   L <- -log10(P)
   size <- suppressWarnings(as.numeric(as.character(data$`Term Size`)))
   label <- function(r) compare_run_label(meta[[r]])
@@ -540,6 +593,7 @@ comparison_statistics <- function(cs, filters = list(), catMax = 100L) {
     others <- if (length(active) > 1) rowSums(found[, setdiff(active, r), drop = FALSE]) else rep(0, length(f))
     list(id = r, label = label(r), tool = meta[[r]]$toolName, listName = meta[[r]]$listName, paradigm = meta[[r]]$paradigm %||% "ORA",
          terms = sum(f), unique = sum(f & others == 0),
+         uniqueSearched = sum(f & others == 0 & eligible >= 2),   # of these, terms another run also searched for
          medianTermSize = if (any(f & is.finite(size))) stats::median(size[f], na.rm = TRUE) else NULL,
          medianLog10p = if (any(f)) round(stats::median(L[f, r]), 2) else NULL,
          bySource = as.list(table(as.character(data$Source[f]))))
@@ -548,7 +602,8 @@ comparison_statistics <- function(cs, filters = list(), catMax = 100L) {
   pairs <- list(); cat <- list()
   if (length(active) >= 2) for (i in seq_along(active)) for (j in seq_along(active)) if (i < j) {
     a <- active[i]; b <- active[j]
-    fa <- found[, a]; fb <- found[, b]; sh <- fa & fb
+    both <- searched[, a] & searched[, b]         # terms of the sources both runs searched
+    fa <- found[, a] & both; fb <- found[, b] & both; sh <- fa & fb
     nA <- sum(fa); nB <- sum(fb); nS <- sum(sh); nU <- sum(fa | fb)
     sp <- if (nS >= 3) .safe_test(stats::cor.test(L[sh, a], L[sh, b], method = "spearman", exact = FALSE)) else NULL
     # Rank agreement over all terms either run found; a term a run did not report is its
@@ -566,8 +621,8 @@ comparison_statistics <- function(cs, filters = list(), catMax = 100L) {
       if (any(is.finite(vals))) round(mean(vals, na.rm = TRUE), 3) else NULL
     } else NULL
     pairs[[length(pairs) + 1]] <- list(
-      a = a, b = b, nA = nA, nB = nB, shared = nS, union = nU,
-      jaccard = if (nU) round(nS / nU, 3) else 0, overlapCoef = if (min(nA, nB)) round(nS / min(nA, nB), 3) else 0,
+      a = a, b = b, nA = nA, nB = nB, shared = nS, union = nU, notCompared = sum((found[, a] | found[, b]) & !both),
+      jaccard = if (nU) round(nS / nU, 3) else if (any(both)) 0 else NULL, overlapCoef = if (min(nA, nB)) round(nS / min(nA, nB), 3) else if (any(both)) 0 else NULL,
       geneJaccard = gj,
       spearman = if (!is.null(sp)) round(unname(sp$estimate), 3) else NULL, spearmanP = sp$p.value,
       spearmanAll = if (!is.null(spAll) && is.finite(spAll$estimate)) round(unname(spAll$estimate), 3) else NULL, spearmanAllP = spAll$p.value,
@@ -592,7 +647,7 @@ comparison_statistics <- function(cs, filters = list(), catMax = 100L) {
   }
 
   tests <- list(
-    detection = if (length(active) >= 3) cochran_q(found * 1) else if (length(pairs)) {
+    detection = if (length(active) >= 3) cochran_q_searched(found, searched) else if (length(pairs)) {
       if (!is.null(pairs[[1]]$mcnemarP)) list(p = pairs[[1]]$mcnemarP, method = "McNemar's test") else NULL
     } else NULL,
     # Runs share most terms, so their term sets are not independent groups. Kruskal-Wallis only on
@@ -620,19 +675,20 @@ comparison_statistics <- function(cs, filters = list(), catMax = 100L) {
   mds <- NULL
   if (length(active) >= 3) {
     D <- matrix(0, length(active), length(active), dimnames = list(active, active))
-    for (p in pairs) { d <- 1 - p$jaccard; D[p$a, p$b] <- d; D[p$b, p$a] <- d }
+    for (p in pairs) { d <- 1 - (p$jaccard %||% 0); D[p$a, p$b] <- d; D[p$b, p$a] <- d }
     xy <- tryCatch(stats::cmdscale(stats::as.dist(D), k = 2), error = function(e) NULL)
     if (!is.null(xy) && ncol(xy) == 2) mds <- lapply(active, function(r) list(id = r, x = round(xy[r, 1], 4), y = round(xy[r, 2], 4)))
   }
 
-  agreement <- lapply(seq_along(active), function(k) list(runs = k, terms = sum(rowSums(found) == k)))
+  agreement <- lapply(seq_along(active), function(k) list(runs = k, terms = sum(rowSums(found) == k),
+    ofSearched = sum(rowSums(found) == k & eligible == k)))   # found by every run that searched their source
   terms <- lapply(seq_along(ids), function(i) list(
     id = ids[i], name = as.character(data$Function[i]), source = as.character(data$Source[i]),
-    termSize = if (is.finite(size[i])) size[i] else NULL,
+    termSize = if (is.finite(size[i])) size[i] else NULL, eligible = unname(eligible[i]),
     p = stats::setNames(lapply(active, function(r) if (found[i, r]) P[i, r] else NULL), active)))
 
   list(runs = runs, pairs = pairs, tests = tests, cat = cat, mds = mds, agreement = agreement, terms = terms,
        filteredCount = length(ids), activeRunIds = as.list(active),
-       note = paste("Terms are matched by identifier across runs. Tests use only terms found by at least one compared run; pairwise p-values are Benjamini–Hochberg adjusted across pairs.",
+       note = paste("Terms are matched by identifier across runs. Two runs are compared on the terms of the annotation sources both searched; Cochran's Q compares each term only among the runs that searched its source. Tests use only terms found by at least one compared run; pairwise p-values are Benjamini–Hochberg adjusted across pairs.",
                     "p-values are not on one scale across tools (different corrections, backgrounds and annotation versions): compare runs by which terms they find and how they rank them, not by the size of their p-values."))
 }

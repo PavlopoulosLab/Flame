@@ -82,3 +82,72 @@ test_that("top terms: one panel per source, each with its own ranking; gene rati
   expect_length(one$panels, 1)
   expect_null(one$panels[[1]]$source)
 })
+
+# ---- Runs that did not search a term's source ------------------------------------------------------------------
+mk_src_run <- function(id, tool, ids, p, src, asked) {
+  r <- mk_cons_run(id, tool, ids, p); r$results$Source <- src; r$params$datasources <- asked; r
+}
+# a and b searched GO:BP and KEGG; c searched GO:BP only, like a tool without KEGG.
+mixed_runs <- function() {
+  go <- sprintf("GO:%07d", 1:4); kg <- sprintf("KEGG:%05d", 1:2); both <- c("GO:BP", "KEGG")
+  list(mk_src_run("a_1", "gProfiler", c(go, kg), 10^-(9:4), rep(both, c(4, 2)), both),
+       mk_src_run("b_2", "STRING", c(go[1:2], kg[1]), 10^-(9:7), rep(both, c(2, 1)), both),
+       mk_src_run("c_3", "PANTHER", go[c(1, 3)], 10^-(9:8), "GO:BP", "GO:BP"))
+}
+
+test_that("a run that did not search a term's source is left out, not counted as a miss", {
+  cs <- suppressMessages(build_comparison(mixed_runs()))
+  ids <- c("GO:0000001", "map00001")
+  s <- cmp_searched(cs, ids, c("a_1", "b_2", "c_3"))
+  expect_equal(unname(s[1, ]), c(TRUE, TRUE, TRUE)); expect_equal(unname(s[2, ]), c(TRUE, TRUE, FALSE))
+  res <- cs$getResults(); cc <- cmp_consensus(cs, res, c("a_1", "b_2", "c_3"))
+  k <- which(res$Term_ID_noLinks == "map00001")
+  expect_true(is.na(cc$norm[k, "c_3"]))
+  expect_equal(unname(cc$norm[k, c("a_1", "b_2")]), c(5, 3) / 6)          # 6 terms in the sources a and b searched
+  g <- which(res$Term_ID_noLinks == "GO:0000003")
+  expect_equal(unname(cc$norm[g, ]), c(3 / 6, 1, 2 / 4))                  # b missed it; c is scaled to the 4 GO terms
+  expect_equal(unname(cc$score[k]), rra_score(c(5, 3) / 6))
+})
+
+test_that("default majority and consensus counts use the runs that searched the source", {
+  cs <- suppressMessages(build_comparison(mixed_runs()))
+  v <- comparison_view(cs, "top", top = "all")
+  expect_true(v$majority)
+  expect_setequal(vapply(v$terms, `[[`, "", "id"), c("GO:0000001", "GO:0000002", "GO:0000003", "map00001"))
+  k <- Filter(function(t) t$id == "map00001", v$terms)[[1]]
+  expect_equal(k$eligible, 2); expect_equal(unlist(k$searchedBy), c("a_1", "b_2"))
+  o <- comparison_view(cs, "overview")
+  expect_equal(o$chart$pins$consensus, 2)                                 # GO 1 (3 of 3) and KEGG 1 (2 of 2)
+  expect_setequal(comparison_overview_terms(cs, list(), "pin", "consensus"), c("GO:0000001", "map00001"))
+  for (r in o$chart$runs) expect_length(comparison_overview_terms(cs, list(), "bubble", "consensusBlocker", r$runId), r$consensusBlocker)
+})
+
+test_that("pairwise statistics compare two runs only on sources both searched", {
+  cs <- suppressMessages(build_comparison(mixed_runs()))
+  st <- comparison_statistics(cs)
+  p <- Filter(function(x) x$a == "a_1" && x$b == "c_3", st$pairs)[[1]]
+  expect_equal(p$union, 4); expect_equal(p$shared, 2); expect_equal(p$jaccard, 0.5); expect_equal(p$notCompared, 2)
+  a <- Filter(function(x) x$id == "a_1", st$runs)[[1]]
+  expect_equal(a$unique, 2); expect_equal(a$uniqueSearched, 2)            # GO 4 and KEGG 2: others searched and missed
+  # No source in common: no similarity value rather than 0.
+  only <- mixed_runs()[c(2, 3)]; only[[1]]$results <- only[[1]]$results[3, ]; only[[1]]$params$datasources <- "KEGG"
+  p2 <- comparison_statistics(suppressMessages(build_comparison(only)))$pairs[[1]]
+  expect_null(p2$jaccard); expect_equal(p2$notCompared, 3)
+})
+
+test_that("when every run searched every source, nothing changes", {
+  r <- mixed_runs()[1:2]; cs <- suppressMessages(build_comparison(r)); res <- cs$getResults()
+  cc <- cmp_consensus(cs, res, c("a_1", "b_2"))
+  R <- cc$rank; old <- R / nrow(res); old[is.na(old)] <- 1
+  expect_equal(unname(cc$norm), unname(old))
+})
+
+test_that("Cochran's Q compares terms only among the runs that searched them", {
+  set.seed(1); f <- matrix(runif(120) < 0.5, 40, 3); all <- matrix(TRUE, 40, 3)
+  expect_equal(cochran_q_searched(f, all)[c("statistic", "df", "p")], cochran_q(f * 1)[c("statistic", "df", "p")])
+  # The third run searched only the first 20 terms.
+  s <- all; s[21:40, 3] <- FALSE; g <- f; g[21:40, 3] <- FALSE
+  a <- cochran_q(g[1:20, ] * 1); d <- g[21:40, 1:2]; b <- sum(d[, 1] & !d[, 2]); c <- sum(!d[, 1] & d[, 2])
+  r <- cochran_q_searched(g, s)
+  expect_equal(r$df, 3); expect_equal(r$statistic, signif(a$statistic + (b - c)^2 / (b + c), 4), tolerance = 1e-3)
+})

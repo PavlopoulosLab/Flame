@@ -9,9 +9,9 @@ import { formatP, toCsv } from '../../lib/format'
 import { categoricalColor, reverseScale, sequentialScale, usePaletteMode } from '../../lib/palette'
 
 interface Test { statistic?: number; df?: number; p: number; method: string }
-interface RunStat { id: string; label: string; tool: string; listName: string; paradigm: string; terms: number; unique: number; medianTermSize?: number; medianLog10p?: number; bySource: Record<string, number> }
+interface RunStat { id: string; label: string; tool: string; listName: string; paradigm: string; terms: number; unique: number; uniqueSearched?: number; medianTermSize?: number; medianLog10p?: number; bySource: Record<string, number> }
 interface PairStat {
-  a: string; b: string; nA: number; nB: number; shared: number; union: number; jaccard: number; overlapCoef: number; geneJaccard?: number
+  a: string; b: string; nA: number; nB: number; shared: number; union: number; notCompared?: number; jaccard?: number | null; overlapCoef?: number | null; geneJaccard?: number
   spearman?: number; spearmanP?: number; spearmanPAdj?: number; spearmanAll?: number; spearmanAllP?: number; spearmanAllPAdj?: number; kendall?: number; kendallP?: number; kendallPAdj?: number
   medianDiff?: number; wilcoxonP?: number; wilcoxonPAdj?: number; mcnemarP?: number; mcnemarPAdj?: number
 }
@@ -19,7 +19,7 @@ interface StatTerm { id: string; name: string; source: string; termSize?: number
 export interface ComparisonStats {
   runs: RunStat[]; pairs: PairStat[]; tests: { detection?: Test; termSize?: Test; significance?: Test }
   cat: { a: string; b: string; k: number[]; overlap: number[] }[]; mds: { id: string; x: number; y: number }[] | null
-  agreement: { runs: number; terms: number }[]; terms: StatTerm[]; filteredCount: number; note: string
+  agreement: { runs: number; terms: number; ofSearched?: number }[]; terms: StatTerm[]; filteredCount: number; note: string
 }
 
 const pOf = (t: StatTerm, r: string): number | null => (typeof t.p[r] === 'number' ? (t.p[r] as number) : null)
@@ -85,7 +85,7 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
     text: ids.map((a) => ids.map((b) => {
       const p = pairOf(a, b)
       if (a === b || !p) return label.get(a)!
-      return `${label.get(a)} vs ${label.get(b)}<br>shared ${p.shared} of ${p.union} terms<br>Jaccard ${fmt(p.jaccard)} · overlap ${fmt(p.overlapCoef)}<br>Spearman ρ all terms ${fmt(p.spearmanAll)} · shared only ${fmt(p.spearman)}<br>gene agreement ${fmt(p.geneJaccard)}`
+      return `${label.get(a)} vs ${label.get(b)}<br>shared ${p.shared} of ${p.union} terms of the sources both searched<br>Jaccard ${fmt(p.jaccard)} · overlap ${fmt(p.overlapCoef)}<br>Spearman ρ all terms ${fmt(p.spearmanAll)} · shared only ${fmt(p.spearman)}<br>gene agreement ${fmt(p.geneJaccard)}`
     })),
     hoverinfo: 'text' as const, customdata: ids.map((a) => ids.map((b) => `${a}|${b}`)),
     texttemplate: '%{z:.2f}', showscale: true,
@@ -178,10 +178,10 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
         <h3>At a glance</h3>
         <div className="table-scroll">
           <table className="table">
-            <thead><tr><th>Run</th><th>List</th><th>Method</th><th>Terms</th><th>Only this run</th><th>Median term size</th><th>Median −log10 p</th></tr></thead>
+            <thead><tr><th>Run</th><th>List</th><th>Method</th><th>Terms</th><th>Only this run</th><th title="Of these, terms whose annotation source another run also searched: the real disagreements">…that others searched for</th><th>Median term size</th><th>Median −log10 p</th></tr></thead>
             <tbody>{runs.map((r) => (
               <tr key={r.id}><td><i className="dot" style={{ background: colors[r.id] }} /> {r.label}</td><td>{r.listName}</td><td>{r.paradigm}</td>
-                <td>{r.terms}</td><td>{r.unique}</td><td>{fmt(r.medianTermSize, 0)}</td><td>{fmt(r.medianLog10p)}</td></tr>
+                <td>{r.terms}</td><td>{r.unique}</td><td>{r.uniqueSearched ?? '—'}</td><td>{fmt(r.medianTermSize, 0)}</td><td>{fmt(r.medianLog10p)}</td></tr>
             ))}</tbody>
           </table>
         </div>
@@ -252,7 +252,7 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
           </div>
           {pp && (
             <p className="small">
-              {pp.shared} shared of {pp.union} terms (Jaccard {fmt(pp.jaccard)}).
+              {pp.shared} shared of {pp.union} terms (Jaccard {fmt(pp.jaccard)}), counting only the annotation sources both runs searched{pp.notCompared ? ` (${pp.notCompared} terms of other sources left out)` : ''}.
               {' '}Rank agreement over all their terms: Spearman ρ = {fmt(pp.spearmanAll)} (adj. p {formatP(pp.spearmanAllPAdj)}); on the shared terms only: ρ = {fmt(pp.spearman)} (adj. p {formatP(pp.spearmanPAdj)}), Kendall τ = {fmt(pp.kendall)} (adj. p {formatP(pp.kendallPAdj)}).
               {' '}Median difference in −log10 p: {fmt(pp.medianDiff)} (paired Wilcoxon adj. p {formatP(pp.wilcoxonPAdj)}){pp.medianDiff != null && pp.wilcoxonPAdj != null && pp.wilcoxonPAdj < 0.05 ? ` — ${pp.medianDiff > 0 ? label.get(pp.a) : label.get(pp.b)} reports stronger p-values` : ''}.
               {' '}Gene agreement in shared terms: {fmt(pp.geneJaccard)}.
@@ -281,7 +281,7 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
           <h3>Pairwise statistics</h3>
           <span className="row">
             <button className="btn btn-ghost btn-sm" title="Excel workbook: runs, pairwise statistics, tests, agreement" onClick={() => saveXlsx([
-              { name: 'Runs', rows: runs.map((r) => ({ Run: r.label, List: r.listName, Method: r.paradigm, Terms: r.terms, 'Only this run': r.unique, 'Median term size': r.medianTermSize, 'Median -log10 p': r.medianLog10p, ...Object.fromEntries(Object.entries(r.bySource ?? {}).map(([k, v]) => [`Terms ${k}`, v])) })) },
+              { name: 'Runs', rows: runs.map((r) => ({ Run: r.label, List: r.listName, Method: r.paradigm, Terms: r.terms, 'Only this run': r.unique, 'Only this run, searched by others': r.uniqueSearched, 'Median term size': r.medianTermSize, 'Median -log10 p': r.medianLog10p, ...Object.fromEntries(Object.entries(r.bySource ?? {}).map(([k, v]) => [`Terms ${k}`, v])) })) },
               { name: 'Pairs', rows: pairRows as Record<string, unknown>[] },
               { name: 'Tests', rows: Object.entries(d.tests).filter(([, t]) => t).map(([k, t]) => ({ Test: k, Method: t!.method, Statistic: t!.statistic, df: t!.df, P: t!.p })) },
               { name: 'Agreement', rows: d.agreement.map((a) => ({ 'Found by (runs)': a.runs, Terms: a.terms })) },

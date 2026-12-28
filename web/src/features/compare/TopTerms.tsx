@@ -32,6 +32,10 @@ const RAMPS: Record<string, string[]> = {
 }
 const BAR_COLOR: Record<string, string> = { flame: '#7c3aed', cb: '#31446b', gray: '#52525b' }
 
+/** How the shown terms were chosen, in words. */
+export const ruleText = (data: Pick<ComparisonData, 'majority' | 'minAgreement'>, M: number) =>
+  (data.majority ? 'a majority (at least two) of the tools that searched their annotation source' : `at least ${data.minAgreement} of ${M} tools`)
+
 /** The panels to draw: the per-source ones, else one panel with every term (none if the server sent no terms). */
 export const topPanels = (data: ComparisonData): TopTermsPanel[] => (data.panels?.length ? data.panels : [{ source: null, terms: data.terms ?? [] }])
 
@@ -122,7 +126,7 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
       layout[`xaxis${bx}`] = {
         domain: [0.62, 0.98], anchor: yId, gridcolor: grid, zeroline: false, showticklabels: last,
         ...(barMode === 'tools'
-          ? { range: [0, M + 0.2], dtick: 1, title: last ? { text: `Tools that reported the term (of ${M})` } : undefined }
+          ? { range: [0, M + 0.2], dtick: 1, title: last ? { text: 'Tools that reported the term' } : undefined }
           : { range: [0, maxScore * 1.05], title: last ? { text: 'Consensus: −log10 RRA score (dashed: 0.05)' } : undefined }),
         ...(i > 0 ? { matches: 'x2' } : {}),
       }
@@ -155,7 +159,7 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
         type: 'bar', orientation: 'h', xaxis: bId, yaxis: yId, showlegend: false, name: 'bars',
         x: p.terms.map((t) => (barMode === 'tools' ? t.agreement ?? 0 : -Math.log10(Math.max(t.consensusScore ?? 1, 1e-300)))),
         y: ids, customdata: ids, textposition: 'none', hoverinfo: 'text',
-        text: p.terms.map((t) => `${t.name} (${t.id})<br>reported by ${t.agreement} of ${M} tools<br>RRA score ${formatP(t.consensusScore)}${t.represents && t.represents > 1 ? `<br>stands for ${t.represents} similar terms:<br>${(t.merged ?? '').split(' | ').slice(0, 6).join('<br>')}` : ''}`),
+        text: p.terms.map((t) => `${t.name} (${t.id})<br>reported by ${t.agreement} of ${t.eligible ?? M} tools that searched ${t.source}<br>RRA score ${formatP(t.consensusScore)}${t.represents && t.represents > 1 ? `<br>stands for ${t.represents} similar terms:<br>${(t.merged ?? '').split(' | ').slice(0, 6).join('<br>')}` : ''}`),
         marker: { color: barColor, line: { width: p.terms.map((t) => (selected.has(t.id) ? 3 : 0)), color: '#f97316' } },
       })
     })
@@ -179,13 +183,13 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
   }, [panels, runs, labels, selected, pm, M, barMode, standalone])
 
   if (!rows) {
-    return <Note kind="warning">{data.minAgreement == null ? 'No terms match the current filters.' : `No term was reported by at least ${data.minAgreement} of ${M} tools under the current filters. Lower “Found by at least”.`}</Note>
+    return <Note kind="warning">{data.minAgreement == null ? 'No terms match the current filters.' : `No term was reported by ${ruleText(data, M)} under the current filters. Lower “Found by at least”.`}</Note>
   }
   const caption = figureLegend(data, runs, panels, barMode, collapseCutoff)
   return (
     <div className="stack">
       <p className="muted small">
-        {rows} of {data.eligibleCount} terms reported by at least {data.minAgreement} of {M} tools{standalone ? `, one plot per annotation source (${panels.length}), each ranked on its own; save each with its “Image” button` : ''}, ranked by {SORT_TEXT[data.sortBy ?? 'Consensus'] ?? data.sortBy}
+        {rows} of {data.eligibleCount} terms reported by {ruleText(data, M)}{standalone ? `, one plot per annotation source (${panels.length}), each ranked on its own; save each with its “Image” button` : ''}, ranked by {SORT_TEXT[data.sortBy ?? 'Consensus'] ?? data.sortBy}
         {data.collapsed ? `; ${data.collapsed} similar terms merged into a representative (+n after the name)` : ''}.
       </p>
       {figs.map((fig, i) => (
@@ -212,13 +216,13 @@ function figureLegend(data: ComparisonData, runs: ComparisonRunMeta[], panels: T
   const M = runs.length
   const src = panels.length > 1 || panels[0]?.source ? ` One plot per annotation source (${panels.map((p) => p.source).join(', ')}); terms are ranked within each source.` : ''
   return [
-    `Top enriched terms reported by at least ${data.minAgreement} of ${M} enrichment tools (${runs.map(label).join(', ')})`,
+    `Top enriched terms reported by ${ruleText(data, M)} (${runs.map(label).join(', ')})`,
     ` for the gene list${lists.length > 1 ? 's' : ''} ${lists.map((l) => `“${l}”`).join(', ')}${sizes.length === 1 ? ` (${sizes[0]} genes` : ' ('}${orgs.length ? `${sizes.length === 1 ? ', ' : ''}${orgs.join(', ')}` : ''})`,
     `${thr.length === 1 ? `; significance threshold ${thr[0]} in each tool` : thr.length ? '; significance thresholds as set in each tool' : ''}.`,
     ` Terms are ordered by ${SORT_TEXT[data.sortBy ?? 'Consensus'] ?? data.sortBy}.`,
     data.collapsed ? ` Terms of the same source sharing at least ${Math.round(collapseCutoff * 100)}% of their genes are merged into the higher-ranked term (+n: number of merged terms).` : '',
     src,
-    ' Dots: the tool reported the term; colour, the rank of the term among that tool’s results (1 = most significant); size, the gene ratio (genes in the term ÷ input genes the tool recognised). No dot: the tool did not report the term.',
+    ' Dots: the tool reported the term; colour, the rank of the term among that tool’s results (1 = most significant); size, the gene ratio (genes in the term ÷ input genes the tool recognised). No dot: the tool did not report the term, or did not search its annotation source.',
     barMode === 'tools' ? ' Bars: number of tools that reported the term.'
       : ' Bars: consensus score, −log10 of the Robust Rank Aggregation score (the probability of ranks this good if the tools ranked terms at random, Bonferroni-corrected); dashed line, 0.05.',
   ].join('')
@@ -229,7 +233,7 @@ export function topTermsRows(data: ComparisonData) {
   const runs = data.runs.filter((r) => data.activeRunIds.includes(r.id))
   const label = runLabeller(runs)
   const rows = (data.terms ?? []).map((t, i) => ({
-    position: i + 1, source: t.source, id: t.id, name: t.name, foundBy: t.agreement, consensusScore: t.consensusScore,
+    position: i + 1, source: t.source, id: t.id, name: t.name, foundBy: t.agreement, searchedBy: t.eligible ?? '', consensusScore: t.consensusScore,
     meanRank: t.meanRank, bestRank: t.bestRank, fisherCombinedP: t.activeCombPvalue ?? '', represents: t.represents ?? 1, merged: t.merged ?? '',
     ...Object.fromEntries(runs.flatMap((r) => {
       const c = cellOf(t, r.id); const l = label(r)

@@ -257,6 +257,9 @@ export interface ComparisonTerm {
   unionCount: number
   foldEnrichment?: number
   agreement?: number
+  /** The active runs that searched the term's annotation source, and how many they are (agreement is out of these). */
+  searchedBy?: string[]
+  eligible?: number
   activeCombPvalue?: number
   negLog10p?: number
   /** "top" view: Robust Rank Aggregation score (lower = stronger consensus). */
@@ -327,6 +330,8 @@ export interface ComparisonData {
   cells?: { term: string; run: string; value: number | null }[]
   /** "top" view */
   minAgreement?: number
+  /** True: terms found by a majority of the runs that searched their source (at least two), instead of a fixed number. */
+  majority?: boolean
   eligibleCount?: number
   collapsed?: number
   rankedTerms?: number
