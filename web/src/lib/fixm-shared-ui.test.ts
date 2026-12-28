@@ -74,13 +74,14 @@ describe('wide HTML figure export', () => {
   it('keeps the visible width when nothing scrolls', () => {
     expect(htmlFigureSize({ ...fakeEl(), scrollWidth: 1100 } as unknown as HTMLElement).w).toBe(1100)
   })
-  it('draws the clone at full width with no scroll box', () => {
+  it('draws the full width, from the scrolled start, without HTML in the SVG', () => {
     vi.stubGlobal('document', { documentElement: { getAttribute: () => null } })
-    vi.stubGlobal('getComputedStyle', () => ({ length: 0 }))
-    vi.stubGlobal('XMLSerializer', class { serializeToString(c: { style: Record<string, string> }) { return `<div data-style='${JSON.stringify(c.style)}'/>` } })
-    const svg = htmlElementToString(fakeEl() as unknown as HTMLElement, { scale: 1, background: null, light: false, legend: true, area: 'all', plain: false })
+    vi.stubGlobal('getComputedStyle', () => ({ display: 'block', visibility: 'visible', opacity: '1', backgroundColor: 'rgba(10, 20, 30, 0.5)', borderTopWidth: '0px', borderTopLeftRadius: '3px' }))
+    const bar = { nodeType: 1, hasAttribute: () => false, childNodes: [], getBoundingClientRect: () => ({ left: 100, top: 40, width: 20, height: 50 }) }
+    const el = { ...fakeEl(), hasAttribute: () => false, childNodes: [bar], scrollLeft: 300, getBoundingClientRect: () => ({ left: 50, top: 0, bottom: 300, width: 1100, height: 300 }) }
+    const svg = htmlElementToString(el as unknown as HTMLElement, { scale: 1, background: null, light: false, legend: true, area: 'all', plain: false })
     expect(svg).toContain('width="2200"')
-    const style = JSON.parse(svg.match(/data-style='([^']*)'/)![1])
-    expect(style).toMatchObject({ width: '2200px', overflow: 'visible', boxSizing: 'border-box' })
+    expect(svg).not.toContain('foreignObject')
+    expect(svg).toContain('<rect x="350" y="40" width="20" height="50" rx="3" fill="rgb(10,20,30)" fill-opacity="0.5"/>')
   })
 })

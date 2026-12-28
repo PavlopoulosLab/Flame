@@ -41,6 +41,24 @@ const readMode = (k: string): PaletteMode | null => {
   try { const v = localStorage.getItem(k) as PaletteMode | null; return v && PALETTES.some((p) => p.value === v) ? v : null } catch { return null }
 }
 
+/** The palette chosen for each view (key in this browser → palette), for the session file. */
+export function savedViewPalettes(): Record<string, PaletteMode> {
+  const out: Record<string, PaletteMode> = {}
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i), m = k?.startsWith(`${KEY}:`) ? readMode(k) : null
+      if (k && m) out[k] = m
+    }
+  } catch { /* storage unavailable */ }
+  return out
+}
+/** Put back a view's palette from a session file; anything that is not a view with a known palette is ignored. */
+export function restoreViewPalette(k: string, m: string) {
+  if (!k.startsWith(`${KEY}:`) || k.length > 200 || !PALETTES.some((p) => p.value === m)) return
+  try { localStorage.setItem(k, m) } catch { /* storage unavailable */ }
+  listeners.forEach((l) => l())
+}
+
 /**
  * A visualization's own palette. `id` names the visualization (e.g. "results");
  * a child can refine it per view with usePaletteKey (e.g. the current tab).
