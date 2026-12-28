@@ -427,3 +427,15 @@ test_that("comparison pathway links: one map coloured by run, then one map per r
   r <- comparison_pathway_links(list(id = "R-HSA-69278", source = "REAC", name = "Cell Cycle, Mitotic"), runs)
   expect_true(any(grepl("FLG=TP53%2CMDM2%2CCDK1%2CNOTKEGG", vapply(r$links, `[[`, "", "url"))))
 })
+
+test_that("Spearman and Kendall p-values equal cor.test in small studies, with and without ties", {
+  set.seed(3)
+  for (n in c(5, 8, 12, 20)) {
+    m <- matrix(rnorm(40 * n), 40, dimnames = list(paste0("G", 1:40), paste0("s", 1:n))); m[2:6, 1:2] <- 0   # ties
+    r <- expression_correlate(list(matrix = m, logged = FALSE), "G1", methods = c("spearman", "kendall"))
+    for (mt in c("spearman", "kendall")) {
+      ref <- vapply(unlist(r$genes), function(g) suppressWarnings(stats::cor.test(m[g, ], m["G1", ], method = mt)$p.value), 0)
+      expect_equal(r$results[[mt]]$p, unname(signif(ref, 4)), tolerance = 1e-6)
+    }
+  }
+})
