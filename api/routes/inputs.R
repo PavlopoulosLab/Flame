@@ -174,14 +174,15 @@ function(req, res) {
   })
 }
 
-#* Volcano plot points. Body: { text, fileName?, mapping:{id,logfc,pvalue}, pThreshold, lfcThreshold }
+#* Volcano plot points. Body: { text, fileName?, mapping:{id,logfc,pvalue}, pThreshold, lfcThreshold, inclusive }
+#* inclusive (default true): rows exactly on a cut-off are significant.
 #* @post /volcano/points
 #* @serializer flamejson
 function(req, res) {
   api_handle(res, {
     b <- body_of(req)
     tryCatch(volcano_points(.table_text_arg(b), as.character(b$fileName %||% ""), b$mapping %||% list(),
-                            b$pThreshold %||% 0.05, b$lfcThreshold %||% 1),
+                            b$pThreshold %||% 0.05, b$lfcThreshold %||% 1, b$inclusive %||% TRUE),
              error = function(e) api_abort(400, conditionMessage(e)))
   })
 }

@@ -158,8 +158,8 @@ prepare_table_input <- function(text, fileName = "", kind = c("volcano", "reduct
   if (numeric && !is.numeric(df[[col]])) stop(sprintf("The %s column must be numeric.", label))
 }
 
-#' Volcano points: one per valid row, with significance class
-volcano_points <- function(text, fileName = "", mapping, pThreshold = 0.05, lfcThreshold = 1) {
+#' Volcano points: one per valid row, with significance class. inclusive: rows exactly on a cut-off count (p <=, |log2FC| >=).
+volcano_points <- function(text, fileName = "", mapping, pThreshold = 0.05, lfcThreshold = 1, inclusive = TRUE) {
   df <- parse_delimited_table(text, fileName, maxBytes = TABLE_INPUT_MAX_BYTES)
   .check_col(df, mapping$id, "ID"); .check_col(df, mapping$logfc, "log2FC", TRUE)
   .check_col(df, mapping$pvalue, "p-value", TRUE)
@@ -176,7 +176,9 @@ volcano_points <- function(text, fileName = "", mapping, pThreshold = 0.05, lfcT
   ok <- !(missingId | missingLfc | badP)
   if (!any(ok)) stop("No rows have IDs, finite log2FC values and p-values between 0 and 1 (0 included).")
 
-  status <- ifelse(pv[ok] < p & lfc[ok] > l, "up", ifelse(pv[ok] < p & lfc[ok] < -l, "down", "ns"))
+  inclusive <- !identical(as.logical(inclusive)[1], FALSE)
+  pass <- if (inclusive) pv[ok] <= p & abs(lfc[ok]) >= l else pv[ok] < p & abs(lfc[ok]) > l
+  status <- ifelse(pass & lfc[ok] > 0, "up", ifelse(pass & lfc[ok] < 0, "down", "ns"))   # log2FC 0 is neither
   points <- data.frame(pointId = paste0("row_", which(ok)), id = ids[ok], logfc = lfc[ok],
                        pvalue = pv[ok], negLog10p = -log10(pmax(pv[ok], 1e-300)), status = status,
                        stringsAsFactors = FALSE)
@@ -190,7 +192,7 @@ volcano_points <- function(text, fileName = "", mapping, pThreshold = 0.05, lfcT
   excluded <- c(missingIds = sum(missingId), missingLog2FC = sum(missingLfc), invalidPValues = sum(badP))
   list(points = points, total = nrow(df), plotted = sum(ok), excluded = as.list(excluded),
        counts = list(significant = sum(status != "ns"), up = sum(status == "up"), down = sum(status == "down")),
-       thresholds = list(pvalue = p, log2fc = l))
+       thresholds = list(pvalue = p, log2fc = l, inclusive = inclusive))
 }
 
 #' 2D reduction points (optional colour and size channels)

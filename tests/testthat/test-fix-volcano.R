@@ -21,3 +21,13 @@ test_that("a table where every p-value is 0 is accepted", {
   expect_equal(pts$counts$significant, 2)
   expect_error(volcano_points("gene,lfc,p\nA,3,-1", "x.csv", list(id = "gene", logfc = "lfc", pvalue = "p")), "0 included")
 })
+
+test_that("rows exactly on a cut-off count unless they are left out", {
+  txt <- "gene,lfc,p\nA,1,0.01\nB,-1,0.01\nC,2,0.05\nD,2,0.01\nE,0,0.01"; m <- list(id = "gene", logfc = "lfc", pvalue = "p")
+  expect_equal(volcano_points(txt, "x.csv", m, 0.05, 1)$points$status, c("up", "down", "up", "up", "ns"))
+  expect_equal(volcano_points(txt, "x.csv", m, 0.05, 1, inclusive = FALSE)$points$status, c("ns", "ns", "ns", "up", "ns"))
+  expect_equal(volcano_points(txt, "x.csv", m, 0.05, 0)$points$status[5], "ns")
+  de <- readLines(getExamplesPath("airway_dex_de.tsv")); a <- list(id = "gene", logfc = "log2FC", pvalue = "padj")
+  expect_equal(unlist(volcano_points(de, "x.tsv", a)$counts), c(significant = 754, up = 347, down = 407))
+  expect_equal(volcano_points(de, "x.tsv", a, inclusive = FALSE)$counts$up, 346)
+})

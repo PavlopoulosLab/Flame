@@ -17,15 +17,21 @@ Release used for the validation reported with the manuscript.
 - **Comparison of runs**: agreement, consensus rank, majority and pairwise statistics count only the runs that searched a term's annotation source. A run that searched and found nothing can be compared and counts as a miss.
 - **Reactome**: term coverage is counted in Reactome entities, and fold enrichment is no longer shown, because it cannot be calculated from what Reactome reports. Entity counts are kept out of term sizes in comparisons.
 
+## Volcano plot
+- Genes exactly on a cut-off are now selected (p ≤ 0.05, |log2FC| ≥ 1), as in the example lists. *Leave out (>, <)* gives the earlier rule. The API takes `inclusive` (default true).
+
 ## Background
 - Lists saved from a volcano plot, 2D plot or expression matrix, or split from a ranked list, are tested against the genes of that table by default. A warning shows when a list that may come from an experiment is tested against the whole genome, and when compared runs use different backgrounds.
-- g:Profiler keeps the FDR correction when a background is chosen (it changed to Bonferroni).
 - The robustness check uses the background of the enrichment it checks: that of the list's latest run, else the measured genes of the list. The background can be changed, and is shown with the result. Before, it always used all MSigDB genes.
+- g:Profiler keeps the FDR correction when a background is chosen (it changed to Bonferroni).
+
+## Figures
+- Themes of several runs use the full width, with every run named; labels of the map of runs are no longer cut off; random lists without significant terms are visible in the robustness chart.
 
 ## Wording
+- The robustness check speaks of subsamples, not bootstrap: genes are left out, not drawn again with replacement. The calculation is unchanged.
 - Agreement between tools is described as descriptive, not as confirmation.
 - Fisher's combined P-value is labelled exploratory: runs of the same list are not independent tests.
-- The robustness check speaks of subsamples, not bootstrap: genes are left out, not drawn again with replacement. The calculation is unchanged.
 
 ## Known limitations
 - Enrichr and Reactome cannot use a custom background.
