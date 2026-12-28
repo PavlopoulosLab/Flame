@@ -61,7 +61,7 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
 
         # Call enrichR API
         phase <- "api-call"
-        result <- enrichR::enrichr(inputList, databases)
+        result <- enrichr_query(inputList, databases)
 
         # Combine results from all databases
         phase <- "bind-results"
@@ -447,3 +447,39 @@ EnrichRORAStrategy <- R6::R6Class("EnrichRORAStrategy",
 
 # Register the strategy
 strategyRegistry$register(ToolId$ENRICHR, ParadigmId$ORA, EnrichRORAStrategy$new())
+
+# ---- Enrichr requests ----------------------------------------------------------
+# enrichR::enrichr() keeps the uploaded list in the connection's session and does not check that the upload worked:
+# when Enrichr refuses it (HTTP 429, too many requests) and answers the next request, the results of the PREVIOUS list
+# of this R process come back. So the list is uploaded here, its results are asked for by its own ID, and every
+# answer is checked. Requests refused for the rate limit or a busy server are repeated after a pause.
+
+ENRICHR_RETRY_WAIT <- c(2, 5, 10, 20)
+
+.enrichr_request <- function(send, what, wait = ENRICHR_RETRY_WAIT) {
+  for (i in seq_len(length(wait) + 1L)) {
+    r <- tryCatch(send(), error = function(e) e)
+    code <- if (inherits(r, "error")) NA_integer_ else httr::status_code(r)
+    if (identical(as.integer(code), 200L)) return(r)
+    if (i > length(wait) || !(is.na(code) || code == 429L || code >= 500L)) break
+    Sys.sleep(wait[i])
+  }
+  stop("Enrichr ", what, if (is.na(code)) paste0(": ", conditionMessage(r)) else sprintf(" (HTTP %d%s).", as.integer(code), if (code == 429L) ", too many requests; try again in a minute" else ""), call. = FALSE)
+}
+
+#' Enrichment of a gene list in Enrichr libraries: a list of data frames, one per library, as enrichR::enrichr returns.
+enrichr_query <- function(genes, databases, base = getOption("enrichR.base.address"), wait = ENRICHR_RETRY_WAIT) {
+  base <- paste0(sub("/+$", "", base), "/")
+  up <- .enrichr_request(function() httr::POST(paste0(base, "addList"), encode = "multipart", httr::timeout(120),
+    body = list(list = paste(genes, collapse = "\n"), description = "flame")), "did not accept the gene list", wait)
+  id <- jsonlite::fromJSON(rawToChar(httr::content(up, "raw")))$userListId
+  if (length(id) != 1L || is.na(id)) stop("Enrichr did not accept the gene list.", call. = FALSE)
+  id <- format(id, scientific = FALSE, trim = TRUE)
+  out <- lapply(databases, function(db) {
+    r <- .enrichr_request(function() httr::GET(paste0(base, "export"), httr::timeout(180),
+      query = list(userListId = id, filename = "flame", backgroundType = db)), paste("did not return results for", db), wait)
+    txt <- gsub("&#39;", "'", enc2utf8(rawToChar(httr::content(r, "raw"))), fixed = TRUE)
+    utils::read.table(text = txt, sep = "\t", header = TRUE, quote = "", comment.char = "", stringsAsFactors = FALSE, encoding = "UTF-8")
+  })
+  stats::setNames(out, databases)
+}

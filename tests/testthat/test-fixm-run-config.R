@@ -48,7 +48,8 @@ test_that("a run whose ID mapping or tool call failed ends as an error, not as a
 test_that("a tool outage that the strategy catches itself also ends as an error (M32)", {
   lst <- human_list()
   testthat::local_mocked_bindings(gconvert = function(query, ...) data.frame(input = query, target = query, name = query, stringsAsFactors = FALSE), .package = "gprofiler2")
-  testthat::local_mocked_bindings(enrichr = function(...) stop("HTTP 502"), setEnrichrSite = function(...) invisible(NULL), .package = "enrichR")
+  testthat::local_mocked_bindings(setEnrichrSite = function(...) invisible(NULL), .package = "enrichR")
+  testthat::local_mocked_bindings(enrichr_query = function(...) stop("HTTP 502"))
   p <- build_run_params(ToolId$ENRICHR, lst, c("KEGG"), 0.05, NULL, NULL)
   expect_error(execute_ora_run(ToolId$ENRICHR, lst, p), "enrichR strategy error.*HTTP 502")
 
