@@ -11,12 +11,11 @@
 ENRICHR_API <- "https://maayanlab.cloud/Enrichr"
 
 .enrichr_enrich <- function(genes, library) {
-  r <- httr::POST(paste0(ENRICHR_API, "/addList"), body = list(list = paste(genes, collapse = "\n"), description = "flame"),
-                  encode = "multipart", httr::timeout(120))
-  if (httr::status_code(r) != 200) stop("Enrichr did not accept the gene list (HTTP ", httr::status_code(r), ").")
+  # Repeated after a pause when Enrichr refuses for its rate limit, as the enrichment runs do.
+  r <- .enrichr_request(function() httr::POST(paste0(ENRICHR_API, "/addList"), body = list(list = paste(genes, collapse = "\n"), description = "flame"),
+                                              encode = "multipart", httr::timeout(120)), "did not accept the gene list")
   id <- jsonlite::fromJSON(rawToChar(httr::content(r, "raw")))$userListId
-  e <- httr::GET(paste0(ENRICHR_API, "/enrich"), query = list(userListId = id, backgroundType = library), httr::timeout(180))
-  if (httr::status_code(e) != 200) stop("Enrichr did not return results (HTTP ", httr::status_code(e), ").")
+  e <- .enrichr_request(function() httr::GET(paste0(ENRICHR_API, "/enrich"), query = list(userListId = format(id, scientific = FALSE), backgroundType = library), httr::timeout(180)), "did not return results")
   rows <- jsonlite::fromJSON(rawToChar(httr::content(e, "raw")), simplifyVector = FALSE)[[library]]
   if (!length(rows)) return(data.frame(term = character(0), p = numeric(0), padj = numeric(0), combined = numeric(0), genes = character(0)))
   data.frame(term = vapply(rows, function(x) x[[2]], ""), p = vapply(rows, function(x) as.numeric(x[[3]]), 0),
