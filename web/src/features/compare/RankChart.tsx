@@ -5,7 +5,7 @@ import { CopyButton } from '../../components/ui'
 import { formatP } from '../../lib/format'
 import { aggregateRanks } from '../../lib/rankAgg'
 import { categorical, usePaletteMode } from '../../lib/palette'
-import { hit, type Row } from './CompareTable'
+import { hit, searchedBy, type Row } from './CompareTable'
 
 /**
  * Bump chart: the rank of each term in each run (1 = most significant), for
@@ -20,7 +20,7 @@ export function RankChart({ terms, runs, selected, onSelect, labels }: {
   const pal = categorical(usePaletteMode())
   const ids = runs.map((r) => r.id)
   const byId = useMemo(() => new Map(terms.map((t) => [t.id, t])), [terms])
-  const agg = useMemo(() => aggregateRanks(terms.map((t) => t.id), ids, (tid, r) => { const t = byId.get(tid); return t ? hit(t, r)?.p ?? null : null }),
+  const agg = useMemo(() => aggregateRanks(terms.map((t) => t.id), ids, (tid, r) => { const t = byId.get(tid); return t ? hit(t, r)?.p ?? null : null }, (tid, r) => { const t = byId.get(tid); return !t || searchedBy(t, r) }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [terms, ids.join()])
   const top = [...agg.values()].sort((a, b) => a.consensus - b.consensus).slice(0, n)
@@ -32,7 +32,7 @@ export function RankChart({ terms, runs, selected, onSelect, labels }: {
     <div className="stack-sm">
       <div className="toolbar">
         <label>Show <select className="input input-sm" value={n} onChange={(e) => setN(Number(e.target.value))}>{[10, 20, 30, 50].map((k) => <option key={k} value={k}>top {k} consensus terms</option>)}</select></label>
-        <span className="muted small">y = rank of the term within each run; points at the bottom line (“not found”) mean the run did not report it.</span>
+        <span className="muted small">y = rank of the term within each run; points at the bottom line (“not found”) mean the run did not report it; a gap means it did not search the term's source.</span>
         <span className="toolbar-spacer" />
         <CopyButton label="Copy ranked names" text={top.map((r) => `${r.consensus}\t${name(r.termId)}`).join('\n')} />
       </div>
@@ -43,7 +43,7 @@ export function RankChart({ terms, runs, selected, onSelect, labels }: {
           const sel = selected.has(r.termId)
           return {
             type: 'scatter', mode: 'lines+markers', name: `#${r.consensus} ${short(name(r.termId))}`,
-            x: runs.map((x) => x.label), y: ids.map((id) => r.ranks[id] ?? missing),
+            x: runs.map((x) => x.label), y: ids.map((id) => r.ranks[id] ?? (t && !searchedBy(t, id) ? null : missing)), connectgaps: true,
             customdata: ids.map(() => r.termId),
             text: ids.map((id) => { const h = t ? hit(t, id) : null; return h ? `rank ${r.ranks[id]} · p = ${formatP(h.p)} · ${h.genes} genes` : 'not reported by this run' }),
             hovertemplate: `<b>${name(r.termId).replace(/</g, '&lt;')}</b> (${t?.source ?? ''})<br>%{x}: %{text}<br>consensus #${r.consensus} (RRA ${r.rra.toExponential(1)})<extra></extra>`,

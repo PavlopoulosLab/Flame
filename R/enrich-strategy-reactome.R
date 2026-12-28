@@ -78,6 +78,11 @@ ReactomeORAStrategy <- R6::R6Class("ReactomeORAStrategy",
         check.names = FALSE, stringsAsFactors = FALSE)
       res$`Intersection Size`[res$`Intersection Size` == 0] <- vapply(pw[res$`Intersection Size` == 0], function(p) as.numeric(p$entities$found), 0)
       colnames(res) <- ENRICHMENT_DF_COLNAMES
+      # Reactome tests entities (proteins and their forms, complexes), so a pathway's size and universe are counts of
+      # entities, while the hits shown here are the user's genes. Term coverage is therefore entities found / entities of
+      # the pathway. Fold enrichment is left empty: Reactome does not say how many entities the whole list maps to.
+      res$`Entities Found` <- vapply(pw, function(p) as.numeric(p$entities$found), 0)
+      res$`Background Size` <- NA_real_
       # Reactome reports ratio = pathway size / all entities it covers: recover that universe for fold enrichment.
       universe <- stats::median(vapply(pw, function(p) as.numeric(p$entities$total) / as.numeric(p$entities$ratio), 0), na.rm = TRUE)
       list(result = res, backgroundSize = if (is.finite(universe)) round(universe) else NULL, token = token)

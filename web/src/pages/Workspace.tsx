@@ -42,7 +42,11 @@ export function updownOpened(p: URLSearchParams) {
 export const deleteRunIn = (ws: string, id: string) => api(`/runs/${encodeURIComponent(id)}`, { method: 'DELETE', keepalive: true, workspace: ws })
 
 /** Tooltip of the Compare button for `n` selected finished runs. */
-export const compareHint = (n: number) => n < 2 ? 'Select two or more finished runs to compare them'
+/** A finished run can be compared, also one that found no terms: it searched and missed, which counts in the agreement. */
+export const canCompare = (r: { status: string }) => r.status === 'complete'
+
+export const compareHint = (n: number, withTerms = n) => n < 2 ? 'Select two or more finished runs to compare them'
+  : withTerms < 2 ? 'At least two of the selected runs need significant terms'
   : n > 10 ? 'At most ten runs can be compared at a time. Untick some, or clear the selection and use Select all with the Tool and List filters.' : ''
 
 /** "+ Add list" is off when the workspace has the most lists allowed (0 means no limit). */
@@ -268,8 +272,10 @@ export default function WorkspacePage() {
   const lists = data?.lists ?? []
   const shownRuns = runs.filter((r) => (toolFilter === 'all' || r.toolKey === toolFilter) && (listFilter === 'all' || r.listName === listFilter))
   // Runs that can be ticked for comparison: finished, with results (and matching the filters above).
-  const selectable = shownRuns.filter((r) => r.status === 'complete' && !!r.resultCount)
-  const selectableRuns = selected.filter((id) => runs.find((r) => r.id === id && r.status === 'complete' && (r.resultCount ?? 0) > 0))
+  const selectable = shownRuns.filter((r) => canCompare(r))
+  const selectableRuns = selected.filter((id) => runs.find((r) => r.id === id && canCompare(r)))
+  // At least two of them need terms: a run that found nothing only counts against the terms of the others.
+  const withTerms = selectableRuns.filter((id) => (runs.find((r) => r.id === id)?.resultCount ?? 0) > 0).length
   const pending = runs.filter((r) => r.status === 'queued' || r.status === 'running').length
 
   const step = lists.length === 0 ? 1 : runs.length === 0 ? 2 : 3
@@ -379,8 +385,8 @@ export default function WorkspacePage() {
                   </p>
                 </div>
                 <div className="row">
-                  <button className="btn btn-secondary" disabled={selectableRuns.length < 2 || selectableRuns.length > 10}
-                    title={compareHint(selectableRuns.length)}
+                  <button className="btn btn-secondary" disabled={withTerms < 2 || selectableRuns.length > 10}
+                    title={compareHint(selectableRuns.length, withTerms)}
                     onClick={() => navigate(`/w/${ws}/compare?runs=${selectableRuns.join(',')}`)}>
                     <IconLabel icon="compare">Compare{selectableRuns.length ? ` (${selectableRuns.length})` : ''}</IconLabel>
                   </button>
@@ -421,7 +427,7 @@ export default function WorkspacePage() {
                       title={toolFilter === 'all' && listFilter === 'all' ? 'Select every finished run that has results' : 'Select every finished run with results that matches the Tool and List filters'}
                       onClick={() => setSelected((cur) => [...new Set([...cur, ...selectable.map((r) => r.id)])])}>Select all{selectable.length ? ` (${selectable.length})` : ''}</button>
                     {selected.length > 0 && <button className="btn btn-ghost btn-sm" onClick={() => setSelected([])}>Clear selection</button>}
-                    <span className="muted small">{selected.length > 0 ? `${plural(selected.length, 'run')} selected. ` : ''}{selected.length > 10 ? 'At most ten runs can be compared at a time — untick some. ' : ''}Tick two or more runs to compare them{selectable.length < shownRuns.length ? '; runs that are still in progress, failed or found nothing cannot be selected' : ''}.</span>
+                    <span className="muted small">{selected.length > 0 ? `${plural(selected.length, 'run')} selected. ` : ''}{selected.length > 10 ? 'At most ten runs can be compared at a time — untick some. ' : ''}Tick two or more runs to compare them{selectable.length < shownRuns.length ? '; runs that are still in progress or failed cannot be selected' : ''}.</span>
                   </div>
                   <div className="run-grid">
                     {shownRuns.map((r) => (
@@ -719,12 +725,12 @@ function ListContentsModal({ list, startEditing, onRun, onClose }: { list: Analy
 function RunCard({ run, selected, onToggle, onOpen, onRemove }: { run: Run; selected: boolean; onToggle: () => void; onOpen: () => void; onRemove: () => void }) {
   const busy = run.status === 'queued' || run.status === 'running'
   const empty = run.status === 'complete' && !run.resultCount
-  const canSelect = run.status === 'complete' && !!run.resultCount
+  const canSelect = canCompare(run)
   const sources = Array.isArray(run.params?.datasources) ? run.params.datasources : [run.params?.datasources].filter(Boolean)
   return (
     <article className={`run-card${selected ? ' selected' : ''}${run.status === 'error' ? ' error' : ''}`} style={{ borderLeftColor: `var(--color-${run.toolKey}, var(--accent-color))` }}>
       <header className="run-card-head">
-        <label className="run-check" title={canSelect ? 'Select to compare' : 'Only finished runs with results can be compared'}>
+        <label className="run-check" title={canSelect ? 'Select to compare' : 'Only finished runs can be compared'}>
           <input type="checkbox" checked={selected} disabled={!canSelect} onChange={onToggle} aria-label={`Select ${run.title} for comparison`} />
         </label>
         <RenameTitle kind="run" id={run.id} title={run.title} name={run.name} autoTitle={run.autoTitle} heading="h3" headingClassName="run-title" icon={<ToolLogo tool={run.toolKey} size={20} />} />
@@ -736,7 +742,7 @@ function RunCard({ run, selected, onToggle, onOpen, onRemove }: { run: Run; sele
         {busy && <ProgressBar progress={run.progress} status={run.status} />}
         {run.status === 'error' && <span className="text-danger small">{run.error ?? 'The tool did not respond.'}</span>}
         {empty && <span className="muted small">No significant terms{run.messages?.length ? ` — ${run.messages[0]}` : ''}</span>}
-        {canSelect && (
+        {canSelect && !!run.resultCount && (
           <button className="btn btn-primary btn-sm" onClick={onOpen}>
             View {run.resultCount} terms →
           </button>

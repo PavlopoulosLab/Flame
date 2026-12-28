@@ -861,7 +861,8 @@ ORAEnrichmentSession <- R6::R6Class(
         df$`Query size`
       )
       df$`Term Coverage %` <- private$calculateTermCoverage(
-        df$`Intersection Size`,
+        # in the unit of the term size: Reactome's are entities, not genes
+        if ("Entities Found" %in% colnames(df)) df$`Entities Found` else df$`Intersection Size`,
         df$`Term Size`
       )
       df$`Fold Enrichment` <- private$calculateFoldEnrichment(

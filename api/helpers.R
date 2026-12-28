@@ -348,6 +348,31 @@ unique_list_name <- function(ws, base) {
   paste0(base, " (", i, ")")
 }
 
+# ---- Measured genes of an experiment as the background of its lists -----------
+# A list picked from a table of measured genes (volcano plot, 2D plot, expression matrix, ranked list) is tested
+# against those genes: against the whole genome, genes that are merely expressed in the sample look enriched.
+MEASURED_MIN_GENES <- 2000L   # a shorter table may be a filtered one (e.g. only the significant genes)
+MEASURED_MIN_RATIO <- 2       # the table holds at least this many times the genes of the list
+
+.is_background_meta <- function(json) identical(as.character(tryCatch(from_json(json)$role, error = function(e) NULL) %||% "")[1], "background")
+
+#' Why `measured` cannot be the background of `ids`, or NULL when it can.
+measured_background_problem <- function(ids, measured) {
+  m <- length(measured); have <- mean(tolower(ids) %in% tolower(measured))
+  if (m < MEASURED_MIN_GENES) return(sprintf("The table has only %s genes, so it may be a filtered one.", format(m, big.mark = ",")))
+  if (m < MEASURED_MIN_RATIO * length(ids)) return("The list holds more than half of the genes of the table, so the table is probably a filtered one.")
+  if (have < 0.9) return("Some genes of the list are not in the table.")
+  NULL
+}
+
+#' ID of the background list with these genes: the one already kept for the same genes and organism, else a new one.
+measured_background <- function(ws, measured, taxid, idFormat, name) {
+  ids <- clean_ids(measured, background = TRUE); key <- sort(tolower(ids))
+  rows <- db_query("SELECT id, ids_json, meta_json FROM lists WHERE ws = ? AND taxid = ?", list(ws, as.integer(taxid)))
+  for (i in seq_len(nrow(rows))) if (.is_background_meta(rows$meta_json[i]) && identical(sort(tolower(from_json(rows$ids_json[i]))), key)) return(rows$id[i])
+  create_list(ws, substr(paste0("Measured genes: ", name), 1, 80), ids, taxid, "GENE", idFormat, list(source = "measured", role = "background"), uniquify = TRUE)$id
+}
+
 create_list <- function(ws, name, ids, taxid = 9606L, analyte = "GENE",
                         idFormat = "USERINPUT", meta = list(), uniquify = FALSE, scores = NULL) {
   name <- clean_name(name, "list name")
@@ -366,7 +391,9 @@ create_list <- function(ws, name, ids, taxid = 9606L, analyte = "GENE",
   } else {
     ids <- clean_ids(ids, background = identical(as.character(meta$role %||% "")[1], "background"))
   }
-  n <- db_query("SELECT COUNT(*) AS n FROM lists WHERE ws = ?", list(ws))$n
+  # Backgrounds are counted apart, so the one Flame keeps for a table does not take the place of a list to analyse.
+  isBg <- identical(as.character(meta$role %||% "")[1], "background")
+  n <- sum(vapply(db_query("SELECT meta_json FROM lists WHERE ws = ?", list(ws))$meta_json, .is_background_meta, TRUE) == isBg)
   if (FLAME_LIMITS$maxLists > 0 && n >= FLAME_LIMITS$maxLists)
     api_abort(409, sprintf("You can keep at most %d lists. Delete a list to add another.", FLAME_LIMITS$maxLists))
   if (uniquify) name <- unique_list_name(ws, name)

@@ -66,6 +66,9 @@ export interface CreateListBody {
   idFormat?: string
   meta?: Record<string, unknown>
   uniqueName?: boolean
+  /** Every gene of the table the list was picked from: kept once as a background list and linked to this list. */
+  measuredIds?: string[]
+  measuredName?: string
 }
 
 export function useCreateList() {

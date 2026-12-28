@@ -27,7 +27,7 @@
 #* Body: { runIds:[...], view: overview|bubble|heatmap|top,
 #*        filters:{ runs, runsMode: any|all, consensusMin/Max, sources, search, pvalueMax, termSizeMin/Max },
 #*        top, sortBy: Consensus|Agreement|Best rank|-log10Pvalue|Fold Enrichment,
-#*        settings:{labels, minAgreement, collapse, collapseCutoff} }  (minAgreement/collapse: view "top")
+#*        settings:{labels, minAgreement, collapse, collapseCutoff} }  (minAgreement/collapse: view "top"; no minAgreement = found by a majority of the runs that searched the term's source, at least 2)
 #* @post /
 #* @serializer flamejson
 function(req, res) {

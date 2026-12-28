@@ -9,7 +9,7 @@ vi.mock('../api/client', async (orig) => ({ ...(await orig<typeof import('../api
 // Plotly and vis-network need a browser.
 vi.mock('../components/charts', () => ({ Plot: () => null, NetworkGraph: () => null }))
 vi.mock('plotly.js-dist-min', () => ({ default: {} }))
-const { atListLimit, compareHint, deleteRunIn, ListsSection } = await import('./Workspace')
+const { atListLimit, canCompare, compareHint, deleteRunIn, ListsSection } = await import('./Workspace')
 
 const rail = (n: number, max: number) => {
   const lists = Array.from({ length: n }, (_, i) => ({ id: `l${i}`, name: `List ${i}`, size: 3, ids: [], organismTaxId: 9606, organismName: 'Homo sapiens', meta: {} }) as unknown as AnalyteList)
@@ -52,5 +52,14 @@ describe('Compare tooltip', () => {
     expect(compareHint(12)).toMatch(/clear the selection and use Select all/)
     expect(compareHint(1)).toBe('Select two or more finished runs to compare them')
     expect(compareHint(3)).toBe('')
+  })
+})
+
+describe('comparing a run that found nothing', () => {
+  it('can be selected, but two of the runs need terms', () => {
+    expect(canCompare({ status: 'complete' })).toBe(true)
+    expect(canCompare({ status: 'error' })).toBe(false)
+    expect(compareHint(3, 1)).toMatch(/At least two/)
+    expect(compareHint(3, 2)).toBe('')
   })
 })

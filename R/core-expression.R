@@ -146,6 +146,20 @@ CORRELATION_METHODS <- c("pearson", "spearman", "kendall")
 #' is exact for fewer than 50 samples (as in stats::cor.test, ignoring ties) and
 #' a normal approximation above. BH adjustment per method.
 #' `samples` optionally restricts the samples used (at least 4).
+#' P-values of stats::cor.test for small studies (fewer than CORRELATION_EXACT_MAX samples), where the quick formulas
+#' are too far off: Spearman's t approximation gives p-values that are too small (n = 8: up to 60% below the exact
+#' ones), and the exact Kendall distribution holds only without ties. Genes without ties that have the same
+#' coefficient have the same p-value, so cor.test runs once per distinct coefficient.
+CORRELATION_EXACT_MAX <- 50L
+.cor_test_p <- function(M, g, r, method) {
+  tied <- anyDuplicated(g) > 0 | apply(M, 1, anyDuplicated) > 0
+  key <- ifelse(tied, paste0("row", seq_along(r)), format(signif(r, 10), digits = 12))
+  first <- which(!duplicated(key))
+  p <- vapply(first, function(k) suppressWarnings(stats::cor.test(M[k, ], g, method = method)$p.value), numeric(1))
+  p[!is.finite(p)] <- 1
+  p[match(key, key[first])]
+}
+
 expression_correlate <- function(x, gene, methods = CORRELATION_METHODS, samples = NULL) {
   m <- x$matrix
   methods <- intersect(tolower(as.character(unlist(methods))), CORRELATION_METHODS)
@@ -179,8 +193,8 @@ expression_correlate <- function(x, gene, methods = CORRELATION_METHODS, samples
     r[!is.finite(r)] <- 0
     p <- switch(meth,
       pearson = tp(r),
-      spearman = pmax(tp(r), 2 / factorial(min(n, 170))),   # never below the exact minimum for n samples
-      kendall = .kendall_p(r, n))
+      spearman = if (n < CORRELATION_EXACT_MAX) .cor_test_p(M, g, r, "spearman") else tp(r),
+      kendall = if (n < CORRELATION_EXACT_MAX) .cor_test_p(M, g, r, "kendall") else .kendall_p(r, n))
     out[[meth]] <- list(r = round(r, 4), p = signif(p, 4), padj = signif(stats::p.adjust(p, "BH"), 4))
   }
   list(gene = goi, n = n, samples = as.list(colnames(m)), methods = as.list(methods), genes = as.list(rownames(M)),

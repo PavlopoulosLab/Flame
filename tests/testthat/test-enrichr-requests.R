@@ -34,3 +34,11 @@ test_that("a run whose upload is refused fails, and does not show the genes of t
   expect_match(first$results$`Positive Hits`, "TP53")
   expect_error(run(c("INS", "GCG")), "too many requests")
 })
+
+test_that("the drug signatures repeat a refused request too", {
+  n <- 0; testthat::local_mocked_bindings(ENRICHR_RETRY_WAIT = c(0, 0))
+  testthat::local_mocked_bindings(.package = "httr",
+    POST = function(...) { n <<- n + 1; if (n == 1) fake(429) else fake(200, '{"userListId":9}') },
+    GET = function(...) fake(200, '{"LIB":[[1,"DrugA Up",0.001,2,10,["A","B"],0.01,0,0]]}'))
+  r <- .enrichr_enrich(c("A", "B"), "LIB"); expect_equal(n, 2); expect_equal(r$term, "DrugA Up"); expect_equal(r$padj, 0.01)
+})

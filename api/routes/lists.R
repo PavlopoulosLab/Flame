@@ -12,7 +12,9 @@ function(req, res) {
 }
 
 #* Create a list from IDs (array) or text (pasted / file contents)
-#* Body: { name, ids? | text?, skipFirstRow?, organismTaxId, analyteType, idFormat, meta?, uniqueName? }
+#* Body: { name, ids? | text?, skipFirstRow?, organismTaxId, analyteType, idFormat, meta?, uniqueName?, measuredIds?, measuredName? }
+#* measuredIds: every gene of the table the list was picked from. Kept once as a background list and linked to this
+#* list (meta.backgroundListId), unless the table looks filtered (meta.backgroundNote says why).
 #* @post /
 #* @serializer flamejson
 function(req, res) {
@@ -31,7 +33,7 @@ function(req, res) {
     }
     meta <- b$meta %||% list()
     if (!is.list(meta)) meta <- list()
-    meta <- meta[intersect(names(meta), c("source", "sourceLists", "mode", "derivedFrom", "method", "direction", "pairId", "cutoffs", "sourceListId", "role"))]
+    meta <- meta[intersect(names(meta), c("source", "sourceLists", "mode", "derivedFrom", "method", "direction", "pairId", "cutoffs", "sourceListId", "role", "backgroundListId"))]
     # role "background": uploaded as a statistical universe (may be longer than an ordinary list).
     if (!is.null(meta$role) && !identical(as.character(meta$role)[1], "background")) meta$role <- NULL
     # Up/down lists from one volcano table share a pairId, so their runs can be plotted together.
@@ -44,6 +46,24 @@ function(req, res) {
       cf <- if (is.list(meta$cutoffs)) meta$cutoffs else list()
       keep <- intersect(names(cf), c("log2fc", "pvalue", "score", "top"))
       meta$cutoffs <- setNames(lapply(keep, function(k) suppressWarnings(as.numeric(cf[[k]])[1])), keep)
+    }
+    # The background of this list: one the client names, the genes of its table, or the ranked list it was split from.
+    if (!is.null(meta$backgroundListId)) {
+      bg <- as.character(meta$backgroundListId)[1]
+      if (!nrow(db_query("SELECT 1 FROM lists WHERE ws = ? AND id = ?", list(ws, bg)))) bg <- NULL
+      meta$backgroundListId <- bg
+    }
+    if (is.null(meta$role) && is.null(meta$backgroundListId) && is.null(scores)) {
+      own <- unique(trimws(as.character(unlist(ids))))
+      if (length(b$measuredIds)) {
+        m <- clean_ids(b$measuredIds, background = TRUE); why <- measured_background_problem(own, m)
+        if (is.null(why)) meta$backgroundListId <- tryCatch(measured_background(ws, m, b$organismTaxId %||% 9606L, b$idFormat %||% "USERINPUT", as.character(b$measuredName %||% b$name)[1]),
+                                                            flame_api_error = function(e) NULL)   # e.g. too many lists: the list itself is still saved
+        else meta$backgroundNote <- why
+      } else if (!is.null(meta$sourceListId)) {
+        src <- db_query("SELECT ids_json, scores_json FROM lists WHERE ws = ? AND id = ?", list(ws, meta$sourceListId))
+        if (nrow(src) && !is.na(src$scores_json[1])) { why <- measured_background_problem(own, from_json(src$ids_json[1])); if (is.null(why)) meta$backgroundListId <- meta$sourceListId else meta$backgroundNote <- why }
+      }
     }
     res$status <- 201
     create_list(ws, b$name, ids, b$organismTaxId %||% 9606L, b$analyteType %||% "GENE",

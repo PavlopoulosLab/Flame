@@ -201,6 +201,14 @@ function(req, res, mode = "add", parts = "") {
         k <- paste0("name:", as.character(l$name %||% "")[1])
         if (length(l$name) && (!is.null(nl) || is.null(listMap[[k]]))) listMap[[k]] <<- to
       }
+      # Links between lists (their background, the ranked list they come from) follow the new list IDs.
+      if ("lists" %in% parts) for (l in b$lists %||% list()) {
+        to <- listMap[[paste0("id:", as.character(l$id %||% "")[1])]]$id
+        if (is.null(to) || is.na(to)) next
+        m <- from_json(db_query("SELECT meta_json FROM lists WHERE id = ?", list(to))$meta_json[1]); if (!is.list(m)) next
+        for (k in intersect(c("backgroundListId", "sourceListId"), names(m))) { n <- listMap[[paste0("id:", as.character(m[[k]])[1])]]$id; m[[k]] <- if (is.null(n) || is.na(n)) NULL else n }
+        db_exec("UPDATE lists SET meta_json = ? WHERE id = ?", list(to_json(m), to))
+      }
       if ("sources" %in% parts) for (s in b$sources %||% list()) {
         sets <- lapply(s$sets, function(x) list(id = x$id, name = x$name, genes = unlist(x$genes)))
         ok <- tryCatch({ save_source(ws, s$name, sets, uniquify = TRUE); TRUE },

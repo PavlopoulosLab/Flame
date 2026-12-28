@@ -18,6 +18,9 @@ export const toTsv = (rows: Record<string, unknown>[], cols: { key: string; labe
   [cols.map((c) => tsvCell(c.label)).join('\t'), ...rows.map((r) => cols.map((c) => tsvCell(r[c.key])).join('\t'))].join('\n') + '\n'
 export const hit = (t: Row, r: string) => { const x = t.byRun?.[r]; return x && typeof (x as { p?: number }).p === 'number' ? (x as { p: number; genes: number }) : null }
 
+/** Did the run search the term's annotation source? If not, it cannot have missed the term. */
+export const searchedBy = (t: Row, r: string) => !t.searchedBy || t.searchedBy.includes(r) || hit(t, r) != null
+
 /**
  * Combined results as one table: every term with the runs (tools, lists or
  * strategies) that found it, each run's own p-value and gene count, the
@@ -35,16 +38,21 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
   const [limit, setLimit] = useState(300)
   const ids = runs.map((r) => r.id)
   const found = (t: Row) => ids.filter((r) => hit(t, r))
-  const agg = useMemo(() => aggregateRanks(terms.map((t) => t.id), ids, (() => { const byId = new Map(terms.map((t) => [t.id, t])); return (tid: string, r: string) => { const t = byId.get(tid); return t ? hit(t, r)?.p ?? null : null } })()),
+  const eligible = (t: Row) => ids.filter((r) => searchedBy(t, r)).length
+  const everyRun = (t: Row) => found(t).length === eligible(t) && found(t).length >= Math.min(2, ids.length)
+  const agg = useMemo(() => {
+    const byId = new Map(terms.map((t) => [t.id, t]))
+    return aggregateRanks(terms.map((t) => t.id), ids, (tid, r) => { const t = byId.get(tid); return t ? hit(t, r)?.p ?? null : null }, (tid, r) => { const t = byId.get(tid); return !t || searchedBy(t, r) })
+  },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [terms, ids.join()])
   const rows = useMemo(() => {
-    let out = terms.filter((t) => (only === 'all' ? true : only === 'consensus' ? found(t).length === ids.length : found(t).length === 1))
+    let out = terms.filter((t) => (only === 'all' ? true : only === 'consensus' ? everyRun(t) : found(t).length === 1))
     const val = (t: Row): number | string => {
       if (sort.key === 'comb') return t.combPvalue ?? 1
       if (sort.key === 'rank') return agg.get(t.id)?.consensus ?? 1e9
       if (sort.key === 'mean') return agg.get(t.id)?.meanRank ?? 1e9
-      if (sort.key === 'agree') return found(t).length
+      if (sort.key === 'agree') return found(t).length + found(t).length / Math.max(1, eligible(t)) / 10 // then by share
       if (sort.key === 'name') return t.name.toLowerCase()
       if (sort.key === 'id') return t.id
       if (sort.key === 'source') return t.source
@@ -67,7 +75,7 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
   )
   const exportRows = rows.map((t) => {
     const r: Record<string, unknown> = { term_id: t.id, term: t.name, source: t.source, found_by: found(t).map((x) => runs.find((y) => y.id === x)?.label).join('; '),
-      agreement: `${found(t).length}/${ids.length}`, consensus_rank: agg.get(t.id)?.consensus, rra_score: agg.get(t.id)?.rra, mean_rank: agg.get(t.id)?.meanRank, combined_p: t.combPvalue,
+      agreement: `${found(t).length}/${eligible(t)}`, runs_that_searched_the_source: eligible(t), consensus_rank: agg.get(t.id)?.consensus, rra_score: agg.get(t.id)?.rra, mean_rank: agg.get(t.id)?.meanRank, combined_p: t.combPvalue,
       shared_genes: t.intersectionCount, all_genes: t.unionCount, shared_gene_list: genesOf(t.intersectionHits).join(', '), all_gene_list: genesOf(t.unionHits).join(', ') }
     runs.forEach((run) => { const h = hit(t, run.id); r[`p_${run.label}`] = h ? h.p : ''; r[`rank_${run.label}`] = agg.get(t.id)?.ranks[run.id] ?? ''; r[`genes_${run.label}`] = h ? h.genes : '' })
     return r
@@ -77,7 +85,7 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
     <div className="stack-sm">
       <div className="toolbar">
         <label>Show <select className="input input-sm" value={only} onChange={(e) => setOnly(e.target.value as typeof only)}>
-          <option value="all">all terms</option><option value="consensus">found by every run</option><option value="unique">found by one run only</option>
+          <option value="all">all terms</option><option value="consensus">found by every run that searched them</option><option value="unique">found by one run only</option>
         </select></label>
         <label>Run columns show <select className="input input-sm" value={cells} onChange={(e) => setCells(e.target.value as 'p' | 'rank')}>
           <option value="p">p-value · genes</option><option value="rank">rank in that run</option>
@@ -97,8 +105,8 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
               {head('name', 'Term')}
               <th>Found by</th>
               {head('rank', <span title="Consensus rank across runs: Robust Rank Aggregation of each run's p-value ranks (Kolde et al. 2012)">Consensus rank</span>)}
-              {head('agree', 'Agreement', -1)}
-              {head('comb', 'Combined p')}
+              {head('agree', <span title="Runs that found the term, out of the runs that searched its annotation source">Agreement</span>, -1)}
+              {head('comb', <span title="Fisher's method over the runs that found the term. Exploratory: runs of one list are not independent, so it is too small to be read as a p-value">Combined p</span>)}
               {runs.map((r) => (
                 <th key={r.id} className="sortable run-col" onClick={() => setSort((s) => (s.key === r.id ? { key: r.id, dir: (s.dir * -1) as 1 | -1 } : { key: r.id, dir: 1 }))}
                   style={{ borderTop: `3px solid ${colors[r.id]}` }} title={`${r.label} on ${r.listName}: p-value and genes found`}>
@@ -120,12 +128,12 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
                   <td className="term-cell" title={`${t.name} (${t.id})`}>{t.name}</td>
                   <td><span className="found-by">{runs.map((r) => (
                     <span key={r.id} className={`found-chip${f.includes(r.id) ? ' on' : ''}`} style={f.includes(r.id) ? { borderColor: colors[r.id], background: `color-mix(in srgb, ${colors[r.id]} 14%, transparent)` } : undefined}
-                      title={`${r.label}: ${f.includes(r.id) ? 'found' : 'not found'}`}><ToolLogo tool={r.tool} size={14} /></span>
+                      title={`${r.label}: ${f.includes(r.id) ? 'found' : searchedBy(t, r.id) ? 'not found' : `did not search ${t.source}`}`}><ToolLogo tool={r.tool} size={14} /></span>
                   ))}</span></td>
                   <td title={`RRA score ${agg.get(t.id)?.rra.toExponential(2)} · mean rank ${agg.get(t.id)?.meanRank.toFixed(1)}`}><strong>#{agg.get(t.id)?.consensus}</strong></td>
-                  <td><span className={`agree${f.length === ids.length ? ' all' : f.length === 1 ? ' one' : ''}`}>{f.length}/{ids.length}</span></td>
+                  <td><span className={`agree${everyRun(t) ? ' all' : f.length === 1 ? ' one' : ''}`}>{f.length}/{eligible(t)}</span></td>
                   <td>{f.length > 1 ? formatP(t.combPvalue) : <span className="muted">{formatP(t.combPvalue)}</span>}</td>
-                  {runs.map((r) => { const h = hit(t, r.id); return <td key={r.id} className="run-col">{h ? (cells === 'rank' ? <>#{agg.get(t.id)?.ranks[r.id]}<span className="muted small"> · {formatP(h.p)}</span></> : <>{formatP(h.p)}<span className="muted small"> · {h.genes}</span></>) : <span className="muted">—</span>}</td> })}
+                  {runs.map((r) => { const h = hit(t, r.id); return <td key={r.id} className="run-col">{h ? (cells === 'rank' ? <>#{agg.get(t.id)?.ranks[r.id]}<span className="muted small"> · {formatP(h.p)}</span></> : <>{formatP(h.p)}<span className="muted small"> · {h.genes}</span></>) : searchedBy(t, r.id) ? <span className="muted">—</span> : <span className="muted small" title={`${r.label} did not search ${t.source}`}>n/a</span>}</td> })}
                   <td>{t.intersectionCount ?? 0}<span className="muted small"> / {t.unionCount ?? 0}</span></td>
                   <td className="genes-cell"><GeneList genes={orderedGenes(t)} /></td>
                 </tr>
@@ -135,7 +143,7 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
         </table>
       </div>
       {rows.length > limit && <button className="btn btn-ghost btn-sm" onClick={() => setLimit((l) => l + 500)}>Show 500 more ({(rows.length - limit).toLocaleString()} left)</button>}
-      <p className="muted small">Consensus rank: each run ranks its terms by p-value; Robust Rank Aggregation (Kolde et al. 2012) combines the ranks, so terms ranked high by several runs come first (a run that did not report a term counts it as last). Per-run columns: that run's p-value · genes it found in the term (— = not reported). Combined p: Fisher's method over the runs that found the term (grey when only one run did). Shared genes: found by every run that reported the term / by any of them.</p>
+      <p className="muted small">Consensus rank: each run ranks its terms by p-value; Robust Rank Aggregation (Kolde et al. 2012) combines the ranks, so terms ranked high by several runs come first (a run that searched the term's annotation source but did not report it counts it as last; a run that did not search the source is left out). Per-run columns: that run's p-value · genes it found in the term (— = searched but not reported, n/a = source not searched). Agreement: runs that found the term / runs that searched its source. Combined p: Fisher's method over the runs that found the term (grey when only one run did); it is exploratory, because runs of the same list are not independent tests. Shared genes: found by every run that reported the term / by any of them.</p>
     </div>
   )
 }

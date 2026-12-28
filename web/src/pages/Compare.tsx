@@ -8,6 +8,7 @@ import type { ComparisonData, ComparisonFilters, ComparisonRunMeta, ComparisonTe
 import { NetworkGraph, Plot, type NetworkHandle, type PlotHandle } from '../components/charts'
 import { LayoutSelect, NetworkOptions } from '../components/NetworkOptions'
 import { useNetworkStyle } from '../lib/networkStyle'
+import { mixedBackgrounds } from '../features/background'
 import { BackToWorkspace, CopyButton, ErrorNote, Field, Modal, Note, OpenExternalButton, Segmented, Spinner } from '../components/ui'
 import { ExportMenu } from './Results'
 import { ChordDiagram, CircosBundle, SetOverlapUpSet } from '../components/viz'
@@ -50,7 +51,6 @@ export function toggleSource(cur: string[] | undefined, s: string, all: string[]
   return next.length === all.length || next.length === 0 ? undefined : next
 }
 /** Default "found by at least": a strict majority of the runs (1 of 1, 2 of 2, 2 of 3, 3 of 4), as on the server. */
-export const majorityOf = (M: number) => Math.min(Math.floor(M / 2) + 1, M)
 
 /** Heatmap row names. Plotly merges rows with equal names, so names two terms share (cut at 50 characters, or equal) get the term ID. */
 export function heatmapRowLabels<T extends { id: string; source: string }>(terms: T[], label: (t: T) => string): string[] {
@@ -197,6 +197,7 @@ function ComparePageBody() {
   // The source tab that is open: 'all', one source, or none when several (but not all) are ticked in the filters.
   const sourceTab = !filters.sources || filters.sources.length === allSources.length ? 'all' : filters.sources.length === 1 ? filters.sources[0] : null
   const activeRuns = filters.runs ?? runs.map((r) => r.id)
+  const mixed = mixedBackgrounds((q.data?.runs ?? []).filter((r) => activeRuns.includes(r.id)))
   // Pathway maps of a term: the genes of the active runs that found it (KEGG: one map coloured by run, one per run).
   const linksFrom = useMemo<PathwayLinksSource>(() => ({ runIds, runs: activeRuns }), [runIds.join(), activeRuns.join()])  // eslint-disable-line react-hooks/exhaustive-deps
   const [linksOpen, setLinksOpen] = useState<Set<string>>(new Set())
@@ -236,7 +237,7 @@ function ComparePageBody() {
           </button>
         </span>
       </header>
-      <p className="muted small">Agreement = how many of the active runs found a term. Runs are ranked together by consensus: each run's terms are ranked by its own p-values and the rankings are combined (Robust Rank Aggregation), because p-values from different tools are not on one scale. Fisher's combined p-value is still shown; it treats the runs as independent tests and ignores runs that did not report a term.</p>
+      <p className="muted small">Agreement = how many of the active runs found a term, out of those that searched its annotation source (a tool without KEGG does not count against a KEGG term). It describes the results and does not confirm a term: the tools share annotation databases and, often, the same background, so they can agree on a false term. Runs are ranked together by consensus: each run's terms are ranked by its own p-values and the rankings are combined (Robust Rank Aggregation), because p-values from different tools are not on one scale. Fisher's combined p-value is shown for exploration only: runs of the same list are not independent tests, as the method assumes, and runs that did not report a term are ignored, so it is usually too small.</p>
 
       {exportTo && (
         <ExportNetworkDialog target={exportTo} onClose={() => setExportTo(null)} runIds={runIds} filters={f} sortBy={sortBy}
@@ -249,6 +250,7 @@ function ComparePageBody() {
             { table: 'Table', top: 'Top terms', ranks: 'Ranks', themes: 'Themes', overview: 'Overview', stats: 'Statistics', upset: 'Overlap (UpSet)', network: 'Network (runs–terms)', chord: 'Chord (shared terms)', circos: 'Circos (bundled)', bubble: 'Bubble plot', heatmap: 'Heatmap' }[v]}</button></span>
         ))}
       </nav>
+      {mixed && <Note kind="warning"><strong>These runs use different backgrounds.</strong> {mixed.genome.join(', ')}: whole genome; {mixed.own.join(', ')}: your own background. Terms that only the whole-genome runs find can be genes that are merely active in your sample. Untick those runs to count agreement among tests of the same background.</Note>}
       {view === 'table' && allSources.length > 1 && (
         <nav className="source-tabs sub-tabs" role="tablist" aria-label="Annotation source">
           <button type="button" role="tab" aria-selected={sourceTab === 'all'} className={`source-tab${sourceTab === 'all' ? ' active' : ''}`}
@@ -393,10 +395,10 @@ function ComparePageBody() {
               <label>by <select className="input input-sm" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>{SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></label>
               {view === 'top' && (() => {
                 const M = activeRuns.length
-                const k = Math.min(minAgreement ?? majorityOf(M), M)
                 return <>
-                  <label title="Leave out terms found by fewer runs">Found by at least <select className="input input-sm" value={k} onChange={(e) => setMinAgreement(Number(e.target.value))}>
-                    {Array.from({ length: M }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n} of {M}{n === majorityOf(M) ? ' (majority)' : ''}</option>)}</select></label>
+                  <label title="Leave out terms found by fewer runs. Majority: more than half of the runs that searched the term's annotation source, and at least two">Found by <select className="input input-sm" value={minAgreement == null ? 'majority' : Math.min(minAgreement, M)} onChange={(e) => setMinAgreement(e.target.value === 'majority' ? null : Number(e.target.value))}>
+                    <option value="majority">a majority of the runs that searched it</option>
+                    {Array.from({ length: M }, (_, i) => i + 1).map((n) => <option key={n} value={n}>at least {n} of {M}</option>)}</select></label>
                   <label className="check" title="Keep one term per group of terms of the same source that share most of their genes"><input type="checkbox" checked={collapse} onChange={(e) => setCollapse(e.target.checked)} /> Merge similar terms</label>
                   {collapse && <label title="Share of genes (Jaccard) at or above which two terms are merged">at <select className="input input-sm" value={collapseCutoff} onChange={(e) => setCollapseCutoff(Number(e.target.value))}>
                     {[0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((v) => <option key={v} value={v}>{Math.round(v * 100)}% shared genes</option>)}</select></label>}
