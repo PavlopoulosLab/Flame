@@ -1,14 +1,3 @@
-mk_cons_run <- function(id, tool, ids, p) {
-  r <- fake_results()[0, ]
-  r <- r[rep(1, length(ids)), ]
-  r$Source <- "GO:BP"; r$Term_ID <- ids; r$Term_ID_noLinks <- ids; r$Function <- paste("term", ids)
-  r$`P-value` <- p; r$`-log10Pvalue` <- -log10(p); r$`Term Size` <- 50
-  r$`Intersection Size` <- 3; r$`Positive Hits` <- "A,B,C"; r$link <- NA
-  list(id = id, tool = tool, displayNumber = 1, organism = 9606, listName = "L", analyteType = "GENE",
-       inputIds = LETTERS[1:10], params = list(datasources = "GO:BP", threshold = 0.05, metric = "fdr"),
-       results = r, conversionTable = data.frame(input = LETTERS, target = LETTERS, name = LETTERS), backgroundSize = 20000L)
-}
-
 test_that("RRA score: uniform ranks are unremarkable, consistently high ranks are not", {
   expect_equal(rra_score(c(1, 1, 1)), 1)
   expect_lt(rra_score(c(0.01, 0.01, 0.01)), 1e-4)

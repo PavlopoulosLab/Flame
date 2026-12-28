@@ -1016,7 +1016,7 @@ function SelectionPanel({ terms, config, baseName, taxid, runOf, onRemove, onCle
             {open === keyOf(t) && (
               <div className="sel-detail small">
                 <div>{t.id} · {t.source} · p = {formatP(t.pvalue)}</div>
-                <div>{t.intersection} of {formatNum(t.termSize)} genes</div>
+                <div>{runOf(t)?.startsWith('reactome') ? <>{t.intersection} genes · pathway of {formatNum(t.termSize)} Reactome entities</> : <>{t.intersection} of {formatNum(t.termSize)} genes</>}</div>
                 <div className="gene-chips">{splitGenes(t.genes).slice(0, 40).map((g) => <span key={g} className="gene"><LinkMenu label={g} links={geneLinks(g, taxid)} /></span>)}
                   {splitGenes(t.genes).length > 40 && <span className="muted small">+{splitGenes(t.genes).length - 40} more (copy to get all)</span>}</div>
                 {isHttpUrl(t.link) && <a href={t.link} target="_blank" rel="noopener noreferrer">Open in {termLinkProvider(t.link, t.source, config?.linkProviders)} ↗</a>}

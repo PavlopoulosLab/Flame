@@ -616,7 +616,8 @@ CombinationSession <- R6::R6Class(
     #' @return DataFrame with columns Term_ID_noLinks and `Term Size`
     aggregateTermSize = function(resultsList) {
       # Extract Term_ID_noLinks + Term Size from each session
-      termSizeParts <- lapply(resultsList, function(df) {
+      termSizeParts <- lapply(names(resultsList), function(sid) {
+        df <- resultsList[[sid]]
         if (is.null(df) || nrow(df) == 0) return(NULL)
         if (!("Term_ID_noLinks" %in% colnames(df))) return(NULL)
 
@@ -624,6 +625,8 @@ CombinationSession <- R6::R6Class(
 
         if ("Term Size" %in% colnames(df)) {
           ts <- suppressWarnings(as.integer(df$`Term Size`))
+          # Reactome counts entities (protein forms, complexes), the other tools genes: not one scale.
+          if (identical(private$.runMetadata[[sid]]$toolName, ToolId$REACTOME)) ts[] <- NA_integer_
         } else {
           ts <- rep(NA_integer_, nrow(df))
         }
