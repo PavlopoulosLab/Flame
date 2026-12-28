@@ -1,3 +1,4 @@
+import { cutSigns } from '../lib/volcanoCut'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -748,8 +749,8 @@ function ResultsPageBody() {
                 const byDir = { [pair!.dir]: { data: q.data, name: run.listName }, [pair!.dir === 'up' ? 'down' : 'up']: { data: partnerQ.data, name: pair!.other.name } } as Record<'up' | 'down', { data: ViewData; name: string }>
                 const View = view === 'dotplot' ? DotplotView : view === 'lollipop' ? LollipopView : BarchartView
                 const props = { config, settings, selected: shownSelection, onSelect, networkRef, networkStyle: netStyle.style }
-                const cut = (pair!.other.meta?.cutoffs ?? {}) as { log2fc?: number; pvalue?: number }
-                const cutText = cut.log2fc != null && cut.pvalue != null ? ` (|log2FC| > ${cut.log2fc}, p < ${cut.pvalue})` : ''
+                const cut = (pair!.other.meta?.cutoffs ?? {}) as { log2fc?: number; pvalue?: number; inclusive?: number }
+                const cutText = cut.log2fc != null && cut.pvalue != null ? ` (|log2FC| ${cutSigns(cut.inclusive).above} ${cut.log2fc}, p ${cutSigns(cut.inclusive).p} ${cut.pvalue})` : ''
                 if (dirMode === 'panels') return (
                   <div className="stack">
                     {(['up', 'down'] as const).map((d) => (

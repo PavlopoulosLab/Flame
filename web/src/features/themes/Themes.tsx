@@ -66,7 +66,7 @@ export function ThemesView({ path, body, terms, onSelect, colorOf, baseName }: {
   const total = d.totalTerms ?? d.termCount
   return (
     <div className="stack themes-view">
-      <div className="themes-top">
+      <div className="themes-top" style={runs.length ? { gridTemplateColumns: 'minmax(0, 1fr)' } : undefined /* the heatmap of several runs needs the full width */}>
         <div className="chart-card">
           <div className="row between wrap">
             <h3>{cloudTitle(d.termCount, total)}</h3>
@@ -96,7 +96,7 @@ export function ThemesView({ path, body, terms, onSelect, colorOf, baseName }: {
               z: d.themes.slice(0, 20).map((t) => runs.map((r) => t.runs?.[r.id]?.terms ?? 0)),
               customdata: d.themes.slice(0, 20).map((t) => runs.map(() => t.id)), colorscale: [[0, '#f5f3ff'], [1, '#6d28d9']],
               hovertemplate: '%{y}<br>%{x}: %{z} terms<extra></extra>', showscale: false,
-            } as never]} layout={{ margin: { l: 230, r: 10, t: 10, b: 80 }, yaxis: { autorange: 'reversed' } }}
+            } as never]} layout={{ margin: { l: 265, r: 10, t: 10, b: 95 }, xaxis: { type: 'category', dtick: 1, tickangle: -45, automargin: true }, yaxis: { autorange: 'reversed', dtick: 1, automargin: true } }}
               onSelect={(keys) => { const t = d.themes.find((x) => x.id === keys[0]); if (t) onSelect(t.terms, false) }} />
           )}
         </div>

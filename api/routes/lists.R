@@ -41,10 +41,10 @@ function(req, res) {
     if (!is.null(meta$pairId)) meta$pairId <- substr(gsub("[^A-Za-z0-9_-]", "", as.character(meta$pairId)[1]), 1, 40)
     # The list a ranked list was split from, so the split can be found again.
     if (!is.null(meta$sourceListId)) meta$sourceListId <- substr(gsub("[^A-Za-z0-9_-]", "", as.character(meta$sourceListId)[1]), 1, 64)
-    # Numeric cut-offs only: log2fc and p-value of a volcano split, score and top of a ranked split.
+    # Numeric cut-offs only: log2fc and p-value of a volcano split (inclusive 1 = genes exactly on them count), score and top of a ranked split.
     if (!is.null(meta$cutoffs)) {
       cf <- if (is.list(meta$cutoffs)) meta$cutoffs else list()
-      keep <- intersect(names(cf), c("log2fc", "pvalue", "score", "top"))
+      keep <- intersect(names(cf), c("log2fc", "pvalue", "inclusive", "score", "top"))
       meta$cutoffs <- setNames(lapply(keep, function(k) suppressWarnings(as.numeric(cf[[k]])[1])), keep)
     }
     # The background of this list: one the client names, the genes of its table, or the ranked list it was split from.

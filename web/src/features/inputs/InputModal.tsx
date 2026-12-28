@@ -1,3 +1,4 @@
+import { cutSigns, volcanoStatus } from '../../lib/volcanoCut'
 import { StagedTableText, TableTextArea } from '../../components/TableTextArea'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE, api, saveText } from '../../api/client'
@@ -571,6 +572,8 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
   // Thresholds are typed as text; half-typed values ("0.", "") keep the last valid number.
   const [pText, setPText] = useState('0.05')
   const [lfcText, setLfcText] = useState('1')
+  const [inclusive, setInclusive] = useState(true)   // genes exactly on a cut-off count (≥, ≤)
+  const signs = cutSigns(inclusive)
   const lastP = useRef(0.05)
   const lastLfc = useRef(1)
   const pNum = Number(pText)
@@ -615,22 +618,22 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
     setBusy(true)
     setErr(null)
     const path = isVolcano ? '/inputs/volcano/points' : '/inputs/reduction/points'
-    api<NonNullable<typeof points>>(path, { body: { text, fileName, mapping, pThreshold: p, lfcThreshold: lfc } })
+    api<NonNullable<typeof points>>(path, { body: { text, fileName, mapping, pThreshold: p, lfcThreshold: lfc, inclusive } })
       .then((r) => { setPoints(r); setSel(new Set()) })
       .catch(setErr)
       .finally(() => setBusy(false))
   }
 
   const byId = useMemo(() => new Map((points?.points ?? []).map((pt) => [pt.pointId, pt])), [points])
-  // Up / down / not significant, from the current cut-offs (same rule as the server: p < cut, |log2FC| > cut).
-  const statusOf = (x: VolcanoPoint): 'up' | 'down' | 'ns' => (x.pvalue < p && x.logfc > lfc ? 'up' : x.pvalue < p && x.logfc < -lfc ? 'down' : 'ns')
+  // Up / down / not significant, from the current cut-offs (same rule as the server).
+  const statusOf = (x: VolcanoPoint): 'up' | 'down' | 'ns' => volcanoStatus(x, p, lfc, inclusive)
   const liveCounts = useMemo(() => {
     if (!isVolcano || !points) return null
     const c = { up: 0, down: 0, significant: 0 }
     ;(points.points as VolcanoPoint[]).forEach((x) => { const s = statusOf(x); if (s !== 'ns') { c.significant++; c[s]++ } })
     return c
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, isVolcano, p, lfc])
+  }, [points, isVolcano, p, lfc, inclusive])
   const maxY = useMemo(() => (isVolcano && points ? volcanoMaxY(points.points as VolcanoPoint[]) : 1), [points, isVolcano])
   const yTop = Math.max(maxY, -Math.log10(p)) * 1.06
   // Optional right-hand axis: the same scale labelled with the original p-values (off by default).
@@ -685,7 +688,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, isVolcano, selV, mapping.color, rc, p, lfc, hl.groups, hl.options])
+  }, [points, isVolcano, selV, mapping.color, rc, p, lfc, inclusive, hl.groups, hl.options])
   const hlLabels = useMemo(() => (isVolcano && points ? highlightLabels(points.points as VolcanoPoint[], hl) : { annotations: [], dropped: 0 }), [points, isVolcano, hl])
   const tableGeneIds = useMemo(() => [...new Set((points?.points ?? []).map((x) => x.id))], [points])
 
@@ -742,18 +745,22 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
             ))}
             {isVolcano && (
               <>
-                <Field label="p-value below" hint={pInvalid ? 'Enter a number between 0 and 1 (e.g. 0.05 or 1e-3)' : 'Significance cut-off — updates the plot at once'}>
+                <Field label={inclusive ? 'p-value at most' : 'p-value below'} hint={pInvalid ? 'Enter a number between 0 and 1 (e.g. 0.05 or 1e-3)' : 'Significance cut-off — updates the plot at once'}>
                   <div className="threshold-input">
                     <input className={`input${pInvalid ? ' invalid' : ''}`} inputMode="decimal" value={pText} onChange={(e) => setPText(e.target.value.trim())} aria-label="p-value cut-off" aria-invalid={pInvalid} />
                     <input type="range" min={-10} max={0} step={0.1} value={Math.max(-10, Math.log10(p))} aria-label="p-value cut-off (log scale)"
                       onChange={(e) => setPText(fmtP(10 ** Number(e.target.value)))} />
                   </div>
                 </Field>
-                <Field label="|log2FC| above" hint={lfcInvalid ? 'Enter a number of 0 or more' : 'Effect-size cut-off — updates the plot at once'}>
+                <Field label={inclusive ? '|log2FC| at least' : '|log2FC| above'} hint={lfcInvalid ? 'Enter a number of 0 or more' : 'Effect-size cut-off — updates the plot at once'}>
                   <div className="threshold-input">
                     <input className={`input${lfcInvalid ? ' invalid' : ''}`} inputMode="decimal" value={lfcText} onChange={(e) => setLfcText(e.target.value.trim())} aria-label="log2 fold-change cut-off" aria-invalid={lfcInvalid} />
                     <input type="range" min={0} max={5} step={0.1} value={Math.min(5, lfc)} aria-label="log2 fold-change cut-off (slider)" onChange={(e) => setLfcText(e.target.value)} />
                   </div>
+                </Field>
+                <Field label="Genes exactly on a cut-off">
+                  <Segmented label="Genes exactly on a cut-off" value={inclusive ? 'in' : 'out'} onChange={(v) => setInclusive(v === 'in')}
+                    options={[{ value: 'in', label: 'Include (≥, ≤)' }, { value: 'out', label: 'Leave out (>, <)' }]} />
                 </Field>
               </>
             )}
@@ -770,7 +777,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
               <button className="btn btn-secondary btn-sm" onClick={() => quick('sig')}>All significant ({liveCounts.significant})</button>
               <button className="btn btn-secondary btn-sm" onClick={() => quick('up')}>Up ({liveCounts.up})</button>
               <button className="btn btn-secondary btn-sm" onClick={() => quick('down')}>Down ({liveCounts.down})</button>
-              <span className="muted small">p &lt; {fmtP(p)}, |log2FC| &gt; {lfc} · drag the red dotted lines to change the cut-offs</span>
+              <span className="muted small">p {signs.p} {fmtP(p)}, |log2FC| {signs.above} {lfc} · drag the red dotted lines to change the cut-offs</span>
               <button className="btn btn-ghost btn-sm" onClick={() => setSel(new Set())}>Clear</button>
               <label className="check small" title="A second y axis on the right, labelled with the p-values themselves"><input type="checkbox" checked={pAxis} onChange={(e) => setPAxis(e.target.checked)} /> p-value axis on the right</label>
             </div>
@@ -809,7 +816,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
           <h3 className="save-heading">Save the selected genes as a list</h3>
           <SaveList ids={selectedIds} defaultName={isVolcano ? 'Volcano selection' : 'Cluster selection'} organism={organism}
             setOrganism={setOrganism} idFormat={idFormat} setIdFormat={setIdFormat} meta={{ method: kind }} measured={{ ids: tableGeneIds, name: fileName || (isVolcano ? 'volcano table' : '2D plot table') }} onCreated={onCreated} />
-          {isVolcano && <UpDownFromVolcano points={points.points as VolcanoPoint[]} p={p} lfc={lfc} organism={organism} idFormat={idFormat} listCount={lists.length} onCreated={onCreated} />}
+          {isVolcano && <UpDownFromVolcano points={points.points as VolcanoPoint[]} p={p} lfc={lfc} inclusive={inclusive} organism={organism} idFormat={idFormat} listCount={lists.length} onCreated={onCreated} />}
           {isVolcano && <RankedFromVolcano points={points.points as VolcanoPoint[]} organism={organism} idFormat={idFormat} onCreated={onCreated} />}
         </>
       )}
@@ -906,13 +913,14 @@ export async function createAllOrNone<T extends { id: string }>(steps: (() => Pr
 
 /** Up- and down-regulated genes (current cut-offs) as two linked lists, analysed separately and
  *  plotted together (mirrored or side by side) in the results; optionally the whole table as a ranked list too. */
-function UpDownFromVolcano({ points, p, lfc, organism, idFormat, listCount, onCreated }: {
-  points: VolcanoPoint[]; p: number; lfc: number; organism: number; idFormat: string; listCount: number; onCreated: (l: AnalyteList, opts?: { enrich?: boolean; updown?: boolean }) => void
+function UpDownFromVolcano({ points, p, lfc, inclusive, organism, idFormat, listCount, onCreated }: {
+  points: VolcanoPoint[]; p: number; lfc: number; inclusive: boolean; organism: number; idFormat: string; listCount: number; onCreated: (l: AnalyteList, opts?: { enrich?: boolean; updown?: boolean }) => void
 }) {
   const create = useCreateList()
   const del = useDeleteList()
   const maxLists = useConfig().data?.limits.maxLists ?? 0
   const fmtP = (v: number) => (v >= 0.001 ? String(Number(v.toPrecision(3))) : v.toExponential(1))
+  const signs = cutSigns(inclusive)
   const [name, setName] = useState('Volcano')
   const [withRanked, setWithRanked] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -922,18 +930,18 @@ function UpDownFromVolcano({ points, p, lfc, organism, idFormat, listCount, onCr
     points.forEach((x) => { const prev = best.get(x.id); if (!prev || x.pvalue < prev.pvalue) best.set(x.id, x) })
     const rows = [...best.values()].sort((a, b) => a.pvalue - b.pvalue)
     return {
-      up: rows.filter((x) => x.pvalue < p && x.logfc > lfc).map((x) => x.id),
-      down: rows.filter((x) => x.pvalue < p && x.logfc < -lfc).map((x) => x.id),
+      up: rows.filter((x) => volcanoStatus(x, p, lfc, inclusive) === 'up').map((x) => x.id),
+      down: rows.filter((x) => volcanoStatus(x, p, lfc, inclusive) === 'down').map((x) => x.id),
       ranked: rows.map((x) => ({ id: x.id, score: volcanoRankScore(x) })),
     }
-  }, [points, p, lfc])
+  }, [points, p, lfc, inclusive])
   const { maxIds, maxRankedIds } = useListLimits()
   const blocker = upDownBlocker({ up: up.length, down: down.length, ranked: ranked.length, withRanked, listCount, maxLists, maxIds, maxRankedIds })
   const save = async (updown: boolean) => {
     setBusy(true)
     try {
       const pairId = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
-      const cutoffs = { log2fc: lfc, pvalue: p }
+      const cutoffs = { log2fc: lfc, pvalue: p, inclusive: inclusive ? 1 : 0 }
       const base = name.trim() || 'Volcano'
       const mk = (dir: 'up' | 'down', ids: string[]) => create.mutateAsync({ name: `${base} ${dir}`, ids, organismTaxId: organism, idFormat,
         uniqueName: true, meta: { method: 'volcano', direction: dir, pairId, cutoffs }, measuredIds: ranked.map((r) => r.id), measuredName: base })
@@ -948,7 +956,7 @@ function UpDownFromVolcano({ points, p, lfc, organism, idFormat, listCount, onCr
   return (
     <div className="note note-info">
       <strong>Analyse up- and down-regulated genes separately?</strong> Save them as two linked lists with the current cut-offs
-      (p &lt; {fmtP(p)}, |log2FC| &gt; {lfc}): <strong>{up.length.toLocaleString()} up</strong> and <strong>{down.length.toLocaleString()} down</strong>.
+      (p {signs.p} {fmtP(p)}, |log2FC| {signs.above} {lfc}): <strong>{up.length.toLocaleString()} up</strong> and <strong>{down.length.toLocaleString()} down</strong>.
       Next comes the <strong>GO enrichment of both lists</strong> with the tools you choose; the results show the top terms of each direction in one figure.
       <div className="row wrap">
         <label>Name <input className="input input-sm" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></label>

@@ -1,3 +1,4 @@
+import { cutSigns } from '../lib/volcanoCut'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -65,7 +66,7 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
   const takesBg = (key: string) => !!goTools.find((t) => t.key === key)?.supportsBackground
   const picked = tools.filter((k) => offersAny(goTools.find((t) => t.key === k), sources) && supported(k) && !tooLong(k) && (!withBg || takesBg(k)))
   const leftOut = withBg ? goTools.filter((t) => tools.includes(t.key) && !t.supportsBackground).map((t) => t.name) : []
-  const cutoffs = (up?.meta?.cutoffs ?? {}) as { log2fc?: number; pvalue?: number; score?: number; top?: number }
+  const cutoffs = (up?.meta?.cutoffs ?? {}) as { log2fc?: number; pvalue?: number; inclusive?: number; score?: number; top?: number }
 
   if (!up || !down) {
     return (
@@ -92,7 +93,7 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
     <div className={`updown-card updown-${d}`}>
       <span className={`dir-badge dir-${d}`}>{d === 'up' ? '▲ up' : '▼ down'}</span>
       <strong>{l.name}</strong>
-      <span className="muted small">{l.size.toLocaleString()} genes{cutoffs.log2fc != null ? ` · log2FC ${d === 'up' ? '>' : '<'} ${d === 'up' ? '' : '−'}${cutoffs.log2fc}, p < ${cutoffs.pvalue}`
+      <span className="muted small">{l.size.toLocaleString()} genes{cutoffs.log2fc != null ? ` · log2FC ${d === 'up' ? cutSigns(cutoffs.inclusive).above : cutSigns(cutoffs.inclusive).below} ${d === 'up' ? '' : '−'}${cutoffs.log2fc}, p ${cutSigns(cutoffs.inclusive).p} ${cutoffs.pvalue}`
         : cutoffs.score != null ? ` · score ${d === 'up' ? '>' : '<'} ${d === 'up' ? '' : '−'}${cutoffs.score}` : ''}</span>
     </div>
   )

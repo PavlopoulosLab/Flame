@@ -229,9 +229,9 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
             <h3>Map of runs (MDS)</h3>
             <p className="muted small">Runs close together report similar terms (distance = 1 − Jaccard). Click a run to select its terms.</p>
             <Plot colorKey="flame_stats_mds" height={360} data={[{
-              type: 'scatter', mode: 'text+markers', x: d.mds.map((m) => m.x), y: d.mds.map((m) => m.y), text: d.mds.map((m) => label.get(m.id)!), textposition: 'top center',
+              type: 'scatter', mode: 'text+markers', x: d.mds.map((m) => m.x), y: d.mds.map((m) => m.y), text: d.mds.map((m) => label.get(m.id)!), textposition: 'top center', cliponaxis: false,
               marker: { size: 16, color: d.mds.map((m) => colors[m.id]) }, customdata: d.mds.map((m) => `run|${m.id}`), hoverinfo: 'text',
-            }]} layout={{ xaxis: { zeroline: false, showticklabels: false, title: { text: 'MDS 1' } }, yaxis: { zeroline: false, showticklabels: false, title: { text: 'MDS 2' } } }}
+            }]} layout={{ margin: { l: 60, r: 60, t: 30, b: 40 }, xaxis: { zeroline: false, showticklabels: false, title: { text: 'MDS 1' } }, yaxis: { zeroline: false, showticklabels: false, title: { text: 'MDS 2' } } }}
               onSelect={(keys, add) => onSelect(keys.flatMap((k) => { const r = k.split('|')[1]; return d.terms.filter((t) => pOf(t, r) != null).map((t) => t.id) }), add)} />
           </section>
         )}
