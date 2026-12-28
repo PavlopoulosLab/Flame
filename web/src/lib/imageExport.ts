@@ -15,7 +15,7 @@ export type Area = 'all' | 'view'
 export const FORMATS: { value: ImageFormat; label: string; text: string; ext: string; vector?: boolean; alpha?: boolean }[] = [
   { value: 'png', label: 'PNG', text: 'Sharp image; transparent background possible', ext: 'png', alpha: true },
   { value: 'svg', label: 'SVG', text: 'Vector: sharp at any size, editable in Illustrator or Inkscape', ext: 'svg', vector: true, alpha: true },
-  { value: 'pdf', label: 'PDF', text: 'One page for documents and printing', ext: 'pdf' },
+  { value: 'pdf', label: 'PDF', text: 'Vector: one page for documents and printing', ext: 'pdf', vector: true },
   { value: 'jpeg', label: 'JPEG', text: 'Smaller files; no transparency', ext: 'jpg' },
   { value: 'webp', label: 'WebP', text: 'Small, sharp images for the web', ext: 'webp', alpha: true },
   { value: 'tiff', label: 'TIFF', text: 'Lossless (LZW) with the dpi recorded, for journals that ask for TIFF', ext: 'tif', alpha: true },
@@ -130,28 +130,18 @@ export const LIGHT = { text: '#3f3f46', heading: '#18181b', grid: '#e4e4e7', sur
 // ---------------------------------------------------------------------------
 const SVG_PROPS = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'opacity', 'font-family', 'font-size',
   'font-weight', 'font-style', 'text-anchor', 'dominant-baseline', 'visibility', 'display', 'color']
-const XHTML = 'http://www.w3.org/1999/xhtml'
 const SVGNS = 'http://www.w3.org/2000/svg'
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 /** Copy computed styles onto the clone, so the file looks the same outside the page. */
-function inlineStyles(orig: Element, clone: Element, props: string[] | 'all') {
+function inlineStyles(orig: Element, clone: Element, props: string[]) {
   const a = [orig, ...orig.querySelectorAll('*')]
   const b = [clone, ...clone.querySelectorAll('*')]
   a.forEach((el, i) => {
     const c = b[i] as HTMLElement | SVGElement | undefined
     if (!c || !('style' in c)) return
     const cs = getComputedStyle(el)
-    if (props === 'all') {
-      let text = ''
-      for (let k = 0; k < cs.length; k++) {
-        const p = cs[k]
-        text += `${p}:${cs.getPropertyValue(p)};`
-      }
-      c.setAttribute('style', text)
-    } else {
-      props.forEach((p) => c.style.setProperty(p, cs.getPropertyValue(p)))
-    }
+    props.forEach((p) => c.style.setProperty(p, cs.getPropertyValue(p)))
   })
 }
 
@@ -250,22 +240,71 @@ export function htmlFigureSize(el: HTMLElement) {
   return { w: Math.ceil(box.width + Math.max(0, el.scrollWidth - el.clientWidth)), h: Math.ceil(bottom - box.top) }
 }
 
-/** HTML element → SVG with a foreignObject (rasterises faithfully in browsers). */
+/** `rgb()` / `rgba()` colour → solid colour and opacity (programs outside browsers do not read rgba in SVG); null when nothing is painted. */
+export function splitAlpha(c: string): { color: string; alpha: number } | null {
+  if (!c || c === 'transparent') return null
+  const m = c.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+)(%)?)?\s*\)$/)
+  if (!m) return { color: c, alpha: 1 }
+  const alpha = m[4] === undefined ? 1 : Number(m[4]) / (m[5] ? 100 : 1)
+  return alpha > 0 ? { color: `rgb(${m[1]},${m[2]},${m[3]})`, alpha } : null
+}
+
+/** The text of `node` that fits up to `right` (px on screen), cut with "…" as `text-overflow: ellipsis` draws it. */
+function shownText(node: Text, right: number) {
+  const range = document.createRange()
+  range.selectNodeContents(node)
+  if (range.getBoundingClientRect().right <= right + 0.5) return node.data
+  let n = node.data.length
+  while (n > 0) {
+    range.setStart(node, 0); range.setEnd(node, n)
+    const r = range.getBoundingClientRect()
+    if (r.right + r.height * 0.7 <= right) break
+    n--
+  }
+  return `${node.data.slice(0, n).trimEnd()}…`
+}
+
+/**
+ * HTML figure (an UpSet plot) → SVG made of rectangles and text, at the positions the browser draws them.
+ * No foreignObject: Illustrator and Inkscape show nothing for HTML inside an SVG.
+ */
 export function htmlElementToString(el: HTMLElement, o: RenderOptions): string {
   return withLightTheme(o.light, () => {
     const { w, h } = htmlFigureSize(el)
-    const clone = el.cloneNode(true) as HTMLElement
-    inlineStyles(el, clone, 'all')
-    // Draw the whole figure: full width and no scroll box, else only the part scrolled into view is drawn.
-    clone.style.boxSizing = 'border-box'; clone.style.width = `${w}px`; clone.style.overflow = 'visible'
-    clone.querySelectorAll(`[${NO_EXPORT}]`).forEach((n) => n.remove())
-    clone.setAttribute('xmlns', XHTML)
-    clone.style.margin = '0'
-    clone.style.background = o.background ?? 'transparent'
-    const body = new XMLSerializer().serializeToString(clone)
-    return `<svg xmlns="${SVGNS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
-      (o.background ? `<rect width="100%" height="100%" fill="${esc(o.background)}"/>` : '') +
-      `<foreignObject x="0" y="0" width="${w}" height="${h}">${body}</foreignObject></svg>`
+    const base = el.getBoundingClientRect(), x0 = base.left - el.scrollLeft, y0 = base.top
+    const n = (v: number) => String(+v.toFixed(2))
+    const out: string[] = []
+    const walk = (e: HTMLElement, opacity: number) => {
+      if (e.hasAttribute(NO_EXPORT)) return
+      const cs = getComputedStyle(e)
+      if (cs.display === 'none' || cs.visibility === 'hidden') return
+      const op = opacity * Number(cs.opacity || 1), b = e.getBoundingClientRect()
+      if (e !== el && b.width > 0 && b.height > 0) {
+        const fill = splitAlpha(cs.backgroundColor), bw = parseFloat(cs.borderTopWidth) || 0
+        const line = bw && cs.borderTopStyle !== 'none' ? splitAlpha(cs.borderTopColor) : null
+        if (fill || line) {
+          const r = cs.borderTopLeftRadius.endsWith('%') ? (parseFloat(cs.borderTopLeftRadius) / 100) * b.width : parseFloat(cs.borderTopLeftRadius) || 0
+          const i = line ? bw / 2 : 0
+          out.push(`<rect x="${n(b.left - x0 + i)}" y="${n(b.top - y0 + i)}" width="${n(b.width - 2 * i)}" height="${n(b.height - 2 * i)}"${r ? ` rx="${n(Math.min(r, b.width / 2, b.height / 2))}"` : ''} ` +
+            (fill ? `fill="${esc(fill.color)}" fill-opacity="${n(fill.alpha * op)}"` : 'fill="none"') + (line ? ` stroke="${esc(line.color)}" stroke-opacity="${n(line.alpha * op)}" stroke-width="${n(bw)}"` : '') + '/>')
+        }
+      }
+      e.childNodes.forEach((c) => {
+        if (c.nodeType === 1) { walk(c as HTMLElement, op); return }
+        if (c.nodeType !== 3 || !(c as Text).data.trim()) return
+        const range = document.createRange()
+        range.selectNodeContents(c)
+        const t = range.getBoundingClientRect(), color = splitAlpha(cs.color)
+        if (!t.width || !color) return
+        const text = cs.textOverflow === 'ellipsis' ? shownText(c as Text, b.right) : (c as Text).data
+        const size = parseFloat(cs.fontSize)
+        // Baseline from the middle of the line (0.36 em below it), as not every program reads dominant-baseline.
+        out.push(`<text x="${n(t.left - x0)}" y="${n(t.top - y0 + t.height / 2 + size * 0.36)}" font-size="${n(size)}" font-weight="${esc(cs.fontWeight)}" fill="${esc(color.color)}" fill-opacity="${n(color.alpha * op)}">${esc(text.trim().replace(/\s+/g, ' '))}</text>`)
+      })
+    }
+    walk(el, 1)
+    return `<svg xmlns="${SVGNS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="Inter, system-ui, sans-serif">` +
+      (o.background ? `<rect width="${w}" height="${h}" fill="${esc(o.background)}"/>` : '') + out.join('') + '</svg>'
   })
 }
 
@@ -321,7 +360,7 @@ export function tiffFromCanvas(canvas: HTMLCanvasElement, cssW: number, alpha: b
   return new Blob([encodeTiff({ width, height, rgba, alpha, dpi }) as BlobPart], { type: 'image/tiff' })
 }
 
-/** One-page PDF holding a JPEG; the page has the figure's on-screen size (96 px = 1 in). */
+/** One-page PDF holding a JPEG, for a figure that cannot be written as a vector PDF; the page has the figure's on-screen size (96 px = 1 in). */
 export async function pdfFromCanvas(canvas: HTMLCanvasElement, cssW: number, cssH: number): Promise<Blob> {
   const jpeg = new Uint8Array(await (await toBlob(canvas, 'image/jpeg', 0.95)).arrayBuffer())
   const W = +(cssW * 0.75).toFixed(2), H = +(cssH * 0.75).toFixed(2) // points
@@ -354,8 +393,8 @@ export function backgroundColor(mode: Background, format: ImageFormat): { backgr
   return { background: '#ffffff', light: isDarkTheme() }
 }
 
-/** Render the figure and return the file (also used by tests through the dialog). */
-export async function renderImage(src: ImageSource, req: ExportRequest): Promise<Blob> {
+/** Render the figure and return the file (also used by tests through the dialog). `onNote` hears what the user should know about the file. */
+export async function renderImage(src: ImageSource, req: ExportRequest, onNote?: (note: string) => void): Promise<Blob> {
   const { background, light } = backgroundColor(req.backgroundMode, req.format)
   const o: RenderOptions = { scale: req.scale, background, light, legend: req.legend, area: req.area, plain: req.plain }
   const store = useImageExport.getState()
@@ -365,11 +404,21 @@ export async function renderImage(src: ImageSource, req: ExportRequest): Promise
   }
   try {
     if (req.format === 'svg') return new Blob([await src.svg(o)], { type: 'image/svg+xml' })
+    if (req.format === 'pdf') {
+      try {
+        const { svgToPdf } = await import('./svgPdf') // with its library, only when a PDF is saved
+        return await svgToPdf(await src.svg({ ...o, background: background ?? '#ffffff' }))
+      } catch (e) {
+        console.warn('Vector PDF not possible, saving the figure as an image in a PDF:', e)
+        onNote?.(`The PDF holds the figure as an image, not as vector graphics (${e instanceof Error ? e.message : String(e)}). For a vector file, save it as SVG.`)
+        o.scale = Math.max(3, req.scale)
+      }
+    }
     // The size of what is drawn: without the legend when it is left out, so the canvas and PDF page are not stretched.
     const { w, h } = src.size(req.area, req.legend)
     let canvas: HTMLCanvasElement
     if (src.raster) canvas = await src.raster(o)
-    else canvas = await rasterise(await src.svg(o), w, h, req.scale, background)
+    else canvas = await rasterise(await src.svg(o), w, h, o.scale, background)
     const solid = background ?? '#ffffff'
     if (req.format === 'pdf') return pdfFromCanvas(flatten(canvas, solid), w, h)
     if (req.format === 'jpeg') return toBlob(flatten(canvas, solid), 'image/jpeg', 0.95)
@@ -380,11 +429,14 @@ export async function renderImage(src: ImageSource, req: ExportRequest): Promise
   }
 }
 
-export async function exportImage(src: ImageSource, req: ExportRequest) {
-  const blob = await renderImage(src, req)
+/** Render and save the figure; returns a note for the user when there is one. */
+export async function exportImage(src: ImageSource, req: ExportRequest): Promise<string | null> {
+  let note: string | null = null
+  const blob = await renderImage(src, req, (n) => { note = n })
   const ext = FORMATS.find((f) => f.value === req.format)!.ext
   const base = (req.filename.trim() || src.name || 'flame_figure').replace(/[\\/:*?"<>|]+/g, '_').replace(/\.(png|svg|pdf|jpe?g|webp|tiff?)$/i, '')
   saveBlob(blob, `${base}.${ext}`)
+  return note
 }
 
 /** Readable size line for the dialog. */

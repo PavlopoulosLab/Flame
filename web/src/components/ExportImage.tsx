@@ -28,6 +28,7 @@ function ExportImageDialog({ source, onClose }: { source: ImageSource; onClose: 
   const [filename, setFilename] = useState(source.name)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
   const fmt = FORMATS.find((f) => f.value === format)!
   const transparentOk = !!fmt.alpha
   // JPEG and PDF have no transparency: fall back to white.
@@ -37,10 +38,10 @@ function ExportImageDialog({ source, onClose }: { source: ImageSource; onClose: 
 
   const save = async () => {
     Object.assign(last, { format, scale, background, area, legend, plain })
-    setBusy(true); setError(null)
+    setBusy(true); setError(null); setNote(null)
     try {
-      await exportImage(source, { format, scale, backgroundMode: background, area, legend, plain, filename })
-      onClose()
+      const n = await exportImage(source, { format, scale, backgroundMode: background, area, legend, plain, filename })
+      if (n) setNote(n); else onClose() // the file is saved either way
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -97,6 +98,7 @@ function ExportImageDialog({ source, onClose }: { source: ImageSource; onClose: 
         {source.features.selection && (
           <label className="check"><input type="checkbox" checked={plain} onChange={(e) => setPlain(e.target.checked)} /> Leave out selection and search highlighting</label>
         )}
+        {note && <p className="small" role="status">{note}</p>}
         {error && <p className="error small" role="alert">{error}</p>}
       </div>
     </Modal>

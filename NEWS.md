@@ -1,6 +1,12 @@
-# Flame 3.0.1
+# Flame 3.0.0
 
 Release used for the validation reported with the manuscript.
+
+## Image export
+- PDF figures are vector graphics with embedded text; before, the PDF held an image. When a figure cannot be written that way (for example, letters the PDF font does not have), it is saved as an image and Flame says so.
+- UpSet plots are saved as plain SVG shapes. Before, the file held HTML, which Illustrator and Inkscape do not draw.
+- Session files keep the palette of each view and the colours chosen for each chart.
+- *Top terms* figure: larger text no longer puts the axis title on top of the legend.
 
 ## Corrections that change results
 - **Enrichr**: results are requested by the ID of the uploaded list and every answer is checked. Before, a run whose upload Enrichr refused could show the results of the list analysed before it in the same worker process. Drug signature requests are repeated when Enrichr is busy.

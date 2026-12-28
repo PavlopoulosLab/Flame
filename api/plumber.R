@@ -10,7 +10,7 @@ library(plumber)
 
 #* @apiTitle Flame 3.0 API
 #* @apiDescription Functional and literature enrichment of multiple gene lists. Free and open to all users. Create a workspace with POST /api/workspace and send its id in the X-Flame-Workspace header on every other call.
-#* @apiVersion 3.0.1
+#* @apiVersion 3.0.0
 
 .rate <- new.env()
 

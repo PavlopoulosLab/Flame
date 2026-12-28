@@ -1,3 +1,4 @@
+import { restoreChartColours, savedChartColours } from '../../lib/chartColors'
 import { CHART_TEXT_KEY, getChartText, hasSavedChartText, sanitizeChartText, setChartText } from '../../lib/chartText'
 import { QrCodeButton } from '../../components/QrCode'
 import { useQuery } from '@tanstack/react-query'
@@ -9,7 +10,7 @@ import type { Run, WorkspaceSummary } from '../../api/types'
 import { BusyBar, CopyButton, ErrorNote, Modal, Note, Segmented } from '../../components/ui'
 import { PartialUndo, useUndoToast } from '../../components/Undo'
 import { IconLabel } from '../../components/Icons'
-import { PALETTES, getCustomPalette, hasSavedCustomPalette, setCustomPalette, setPaletteMode, type CustomPalette, type PaletteMode } from '../../lib/palette'
+import { PALETTES, getCustomPalette, hasSavedCustomPalette, restoreViewPalette, savedViewPalettes, setCustomPalette, setPaletteMode, type CustomPalette, type PaletteMode } from '../../lib/palette'
 import { formatNum, plural } from '../../lib/format'
 
 export interface SessionStatus {
@@ -126,7 +127,7 @@ async function readSessionFile(f: File): Promise<string> {
   return f.text()
 }
 
-function collectPrefs(): Record<string, string> {
+export function collectPrefs(): Record<string, string> {
   const out: Record<string, string> = {}
   try {
     for (let i = 0; i < sessionStorage.length; i++) {
@@ -136,11 +137,15 @@ function collectPrefs(): Record<string, string> {
   } catch { /* storage unavailable */ }
   if (hasSavedCustomPalette()) out['flame-custom-palette'] = JSON.stringify(getCustomPalette())   // "My colours"
   if (hasSavedChartText()) out[CHART_TEXT_KEY] = JSON.stringify(getChartText())                    // text of the charts
+  Object.assign(out, savedViewPalettes(), savedChartColours())   // the palette of each view and the colours of each chart
   return out
 }
-function applyPrefs(prefs: Record<string, string>) {
+export function applyPrefs(prefs: Record<string, string>) {
   try {
     Object.entries(prefs).forEach(([k, v]) => {
+      if (typeof v !== 'string') return
+      if (k.startsWith('flame-palette:')) { restoreViewPalette(k, v); return }
+      if (k.startsWith('flame-chart-colours:')) { restoreChartColours(k, v); return }
       if (k.startsWith('flame-') && !PREF_SKIP.has(k) && typeof v === 'string' && v.length < 20_000) sessionStorage.setItem(k, v)
     })
   } catch { /* storage unavailable */ }
@@ -252,7 +257,7 @@ function SavePanel({ ws, runs, status }: { ws: string; runs: Run[]; status?: Ses
         {PARTS.map((p) => (
           <label key={p.key} className="check"><input type="checkbox" checked={parts.has(p.key)} onChange={() => setParts(toggle(parts, p.key))} /> {p.label}</label>
         ))}
-        <label className="check"><input type="checkbox" checked={prefs} onChange={(e) => setPrefs(e.target.checked)} /> Display settings (theme, network style, visible result tabs)</label>
+        <label className="check"><input type="checkbox" checked={prefs} onChange={(e) => setPrefs(e.target.checked)} /> Display settings (theme, palettes, chart colours and text, network style, visible result tabs)</label>
       </fieldset>
       {parts.has('runs') && finished.length > 0 && (
         <fieldset className="plain-fieldset">

@@ -315,3 +315,25 @@ export function setChartColours(id: string, c: ChartColours) {
 export function useChartColours(id: string): ChartColours {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => getChartColours(id))
 }
+
+/** The colours chosen for each chart (key in this browser → JSON), for the session file. */
+export function savedChartColours(): Record<string, string> {
+  const out: Record<string, string> = {}
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (!k?.startsWith(PREFIX)) continue
+      const v = getChartColours(k.slice(PREFIX.length))
+      if (Object.keys(v).length) out[k] = JSON.stringify(v)
+    }
+  } catch { /* storage unavailable */ }
+  return out
+}
+/** Put back a chart's colours from a session file; other keys and anything that is not a colour are ignored. */
+export function restoreChartColours(k: string, json: string) {
+  if (!k.startsWith(PREFIX) || k.length === PREFIX.length || k.length > 200) return
+  try {
+    const v = sanitizeChartColours(JSON.parse(json))
+    if (Object.keys(v).length) setChartColours(k.slice(PREFIX.length), v)
+  } catch { /* not chart colours */ }
+}

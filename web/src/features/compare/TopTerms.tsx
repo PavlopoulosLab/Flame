@@ -4,6 +4,7 @@ import { Plot, type PlotHandle } from '../../components/charts'
 import { CopyButton, Note } from '../../components/ui'
 import { formatP } from '../../lib/format'
 import { usePaletteMode } from '../../lib/palette'
+import { useChartText } from '../../lib/chartText'
 
 export type TopBarMode = 'tools' | 'score'
 
@@ -65,7 +66,9 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
   const rows = panels.reduce((n, p) => n + p.terms.length, 0)
   // Split by source: one standalone plot per source; otherwise one plot with every source.
   const standalone = panels.length > 1 || !!panels[0]?.source
-  const heightOf = (group: TopTermsPanel[]) => Math.max(420, 24 * group.reduce((n, p) => n + p.terms.length, 0) + 46 * group.length + 280)
+
+  const text = useChartText()
+  const tickSize = text.xTick.size || 12, titleSize = text.xTitle.size || 14, legendSize = text.legend.size || 12
 
   const figs = useMemo(() => {
     const colLabel = runLabeller(runs)
@@ -94,7 +97,10 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
     // Scales (dot size, bar axis) are shared by all plots, so separate plots stay comparable.
     const build = (panels: TopTermsPanel[]) => {
     const rows = panels.reduce((n, p) => n + p.terms.length, 0)
-    const height = heightOf(panels)
+    // Below the bars: tick labels and axis title, then the legend, at the text sizes in use.
+    const legendRows = 1 + Math.max(new Set(panels.flatMap((p) => p.terms.flatMap((t) => runs.map((r) => { const c = cellOf(t, r.id); return c ? RANK_BINS.findIndex((b) => c.rank <= b.max) : -1 })))).size, 3)
+    const bottom = Math.round(24 + 1.4 * tickSize + 2.2 * titleSize + legendRows * Math.max(19, 1.5 * legendSize) + 14)
+    const height = Math.max(420, 24 * rows + 46 * panels.length + 110 + bottom)
     // Vertical layout: panels stacked, each as tall as its number of terms.
     const top = 1, gap = panels.length > 1 ? 46 / height : 0
     const usable = top - gap * (panels.length - 1)
@@ -103,8 +109,8 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
 
     const traces: Record<string, unknown>[] = []
     const layout: Record<string, unknown> = {
-      margin: { l: 20, r: 20, t: 20, b: 110 }, showlegend: true, barmode: 'overlay', bargap: 0.3,
-      legend: { orientation: 'h', y: -70 / height, yanchor: 'top', x: 0, xanchor: 'left', groupclick: 'toggleitem', traceorder: 'grouped', entrywidth: 0, tracegroupgap: 24 },
+      margin: { l: 20, r: 20, t: 20, b: bottom }, showlegend: true, barmode: 'overlay', bargap: 0.3,
+      legend: { orientation: 'h', yref: 'container', y: 6 / height, yanchor: 'bottom', x: 0, xanchor: 'left', groupclick: 'toggleitem', traceorder: 'grouped', entrywidth: 0, tracegroupgap: 24 },
       annotations: [] as unknown[], shapes: [] as unknown[],
     }
     const binShown = new Set<number>()
@@ -180,7 +186,7 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
     return { traces, layout, height, title: panels.length === 1 && panels[0].source ? panels[0].source : undefined, key: panels.map((p) => p.source ?? 'all').join('|') }
     }
     return standalone ? panels.map((p) => build([p])) : [build(panels)]
-  }, [panels, runs, labels, selected, pm, M, barMode, standalone])
+  }, [panels, runs, labels, selected, pm, M, barMode, standalone, tickSize, titleSize, legendSize])
 
   if (!rows) {
     return <Note kind="warning">{data.minAgreement == null ? 'No terms match the current filters.' : `No term was reported by ${ruleText(data, M)} under the current filters. Lower “Found by at least”.`}</Note>
