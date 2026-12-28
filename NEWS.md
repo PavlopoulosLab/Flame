@@ -1,4 +1,4 @@
-# Flame 3.0.1
+# Flame 3.0.0
 
 Release used for the validation reported with the manuscript.
 

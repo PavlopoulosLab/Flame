@@ -34,7 +34,7 @@ LABEL org.opencontainers.image.title="Flame 3.0" \
       org.opencontainers.image.description="Functional enrichment analysis and integration of multiple gene lists: web app and REST API" \
       org.opencontainers.image.source="https://github.com/PavlopoulosLab/Flame" \
       org.opencontainers.image.licenses="GPL-3.0" \
-      org.opencontainers.image.version="3.0.1"
+      org.opencontainers.image.version="3.0.0"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Etc/UTC \

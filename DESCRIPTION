@@ -1,6 +1,6 @@
 Package: flame
 Title: Functional and Literature Analysis of Multi-omics Enrichment
-Version: 3.0.1
+Version: 3.0.0
 Authors@R: c(
     person("Evangelos", "Karatzas", email = "karatzas@fleming.gr", role = "aut"),
     person("Fotis A.", "Baltoumas", email = "baltoumas@fleming.gr", role = "aut"),
