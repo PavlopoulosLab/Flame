@@ -7,6 +7,7 @@ import type { AnalyteList, CustomSource, ToolConfig } from '../api/types'
 import { BusyBar, ErrorNote, Field, Modal, Note, Segmented } from '../components/ui'
 import { ToolLogo } from '../components/ToolLogo'
 import { SplitUpDown, offersAny } from './UpDownRunPanel'
+import { genomeWarning, linkedBackground, MEASURED } from './background'
 
 const METRIC_HELP: Record<string, string> = {
   gSCS: 'g:SCS — g:Profiler’s own correction, accounts for the GO structure',
@@ -35,9 +36,10 @@ export function perToolFor(perTool: Record<string, ToolSettings>, l: AnalyteList
   keys: string[] = [], background?: string) {
   return Object.fromEntries([...new Set([...Object.keys(perTool), ...keys])].map((k) => {
     const v = perTool[k] ?? {}
-    const want = v.backgroundListId === GENOME ? undefined : v.backgroundListId ?? background
+    const want = v.backgroundListId === GENOME ? undefined : v.backgroundListId ?? (background === MEASURED ? linkedBackground(l, lists)?.id : background)
     const bg = lists.find((x) => x.id === want)
-    const ok = !!bg && bg.organismTaxId === l.organismTaxId && !listIds.includes(bg.id)
+    // The list's own measured genes stay its background even when they (a ranked list) are analysed too.
+    const ok = !!bg && bg.organismTaxId === l.organismTaxId && (!listIds.includes(bg.id) || (want === linkedBackground(l, lists)?.id))
     return [k, { ...v, threshold: v.threshold ?? threshold, backgroundListId: ok ? bg.id : undefined }]
   }))
 }
@@ -152,7 +154,9 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
   const [datasources, setDatasources] = useState<string[]>([])
   const [threshold, setThreshold] = useState(0.05)
   const [perTool, setPerTool] = useState<Record<string, ToolSettings>>({})
-  const [background, setBackground] = useState('')   // a list id: the background for every tool that takes one
+  // The background for every tool that takes one: a list id, MEASURED (each list's own measured genes) or '' (whole genome).
+  // null: not chosen by the user, so MEASURED when Flame knows the measured genes of a picked list.
+  const [chosenBackground, setBackground] = useState<string | null>(null)
   const [showBgUpload, setShowBgUpload] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [result, setResult] = useState<{ created: string[]; reused: string[]; skipped: { tool: string; reason: string }[] } | null>(null)
@@ -194,9 +198,16 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
   const bgOptionIds = backgroundOptions.map((l) => l.id).join(',')
   useEffect(() => {
     setPerTool((p) => dropHiddenBackgrounds(p, bgOptionIds.split(',')))
-    setBackground((b) => (b && !bgOptionIds.split(',').includes(b) ? '' : b))
+    setBackground((b) => (b && b !== MEASURED && !bgOptionIds.split(',').includes(b) ? null : b))
   }, [bgOptionIds])
-  const bgList = backgroundOptions.find((l) => l.id === background)
+  const linked = picked.map((l) => linkedBackground(l, lists))
+  const hasLinked = linked.some(Boolean)
+  const background = chosenBackground === MEASURED && !hasLinked ? '' : chosenBackground ?? (hasLinked ? MEASURED : '')
+  const linkedNames = [...new Map(linked.filter((l): l is AnalyteList => !!l).map((l) => [l.id, l])).values()]
+  const bgList = background === MEASURED ? linkedNames[0] : backgroundOptions.find((l) => l.id === background)
+  // Picked lists that would be tested against the whole genome although they may come from an experiment.
+  const onGenome = picked.filter((_, i) => (background === MEASURED ? !linked[i] : !background))
+  const warnings = onGenome.map((l) => ({ l, why: genomeWarning(l) })).filter((x) => x.why !== null)
   // With a background chosen, tools that cannot use one (Enrichr, Reactome) cannot be picked: they would ignore it.
   const bgActive = paradigm === 'ORA' && !!bgList
   const noBgTools = (config?.tools ?? []).filter((t) => toolOffers(t.key) && !t.supportsBackground)
@@ -308,6 +319,7 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
               <span className="field-label">Background <span className="muted small">(Optional but recommended)</span></span>
               <div className="row wrap">
                 <select className="input" aria-label="Background for all tools" value={background} onChange={(e) => setBackground(e.target.value)}>
+                  {hasLinked && <option value={MEASURED}>Measured genes of {linkedNames.length === 1 ? `the experiment: ${linkedNames[0].name.replace(/^Measured genes: /, '')} (${linkedNames[0].size.toLocaleString()} genes)` : `each list's own experiment`} · recommended</option>}
                   <option value="">Whole genome (each tool's default)</option>
                   {backgroundOptions.length > 0 && <optgroup label="Your lists">
                     {backgroundOptions.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.size.toLocaleString()} IDs){isBackgroundList(l) ? ' · background' : ''}</option>)}
@@ -319,9 +331,12 @@ export function NewRunPanel({ lists, sources, initialListId, initialListIds, onC
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowBgUpload(true)}
                   title="Paste or upload the genes your experiment measured, to use as the background">Upload a background list…</button>
               </div>
-              <span className="field-hint">{bgList
+              <span className="field-hint">{background === MEASURED
+                ? `Your list was picked from a table of measured genes, so it is compared with those genes. Against the whole genome, genes that are merely active in your sample would look enriched.${picked.length > linked.filter(Boolean).length ? ' Lists without known measured genes use the whole genome.' : ''}`
+                : bgList
                 ? `Every chosen tool that accepts a background compares your list with these ${bgList.size.toLocaleString()} IDs instead of the whole genome.${mixedOrganisms ? ' Lists of another organism use the whole genome.' : ''}`
                 : 'By default, each tool compares your list with all annotated genes of the organism. Upload the genes your experiment could detect (e.g. all genes expressed or measured) for a fairer test.'}</span>
+              {warnings.length > 0 && <Note kind="warning"><strong>{warnings.length === 1 && picked.length === 1 ? 'This list' : warnings.map((x) => x.l.name).join(', ')} will be compared with the whole genome.</strong> If it comes from an experiment, upload or choose the genes the experiment measured: otherwise genes that are merely active in the sample look enriched, and all tools can report the same false terms.{warnings.some((x) => x.why) ? ` ${warnings.find((x) => x.why)!.why}` : ''}</Note>}
               {bgActive && noBgTools.length > 0 && <Note kind="info">{noBgTools.map((t) => t.name).join(' and ')} cannot use your own background, so {noBgTools.length === 1 ? 'it is' : 'they are'} not available below. Choose <em>Whole genome</em> to use {noBgTools.length === 1 ? 'it' : 'them'}.</Note>}
             </div>
           )}

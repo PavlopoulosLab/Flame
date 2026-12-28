@@ -296,6 +296,8 @@ export interface ComparisonRunMeta {
   metric: string
   inputSize?: number
   mappedSize?: number
+  /** Name of the background list, or "genome". */
+  background?: string
 }
 
 export interface OverviewChart {

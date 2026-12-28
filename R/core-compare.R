@@ -351,7 +351,8 @@ comparison_runs_meta <- function(cs) {
          label = compare_run_label(m), custom = length(m$runLabel) > 0 && nzchar(m$runLabel[1]),
          paradigm = m$paradigm, organism = m$organism, listName = m$listName,
          datasources = as.list(m$datasources), threshold = m$threshold, metric = m$metric,
-         inputSize = m$inputSize, mappedSize = m$mappedSize)
+         inputSize = m$inputSize, mappedSize = m$mappedSize,
+         background = if (identical(m$backgroundMode, "custom")) as.character(m$backgroundList %||% "custom")[1] else "genome")
   })
   # The name the run gets as an Arena3D node or NORMA group (letters, digits and ()_.- only), shown in the export dialog.
   ex <- compare_export_labels(out)

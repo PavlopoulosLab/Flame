@@ -136,6 +136,7 @@ export function SaveList({
   showOrganism = true,
   showFormat = true,
   meta,
+  measured,
   onCreated,
   extra,
 }: {
@@ -149,6 +150,8 @@ export function SaveList({
   showOrganism?: boolean
   showFormat?: boolean
   meta?: Record<string, unknown>
+  /** Every gene of the table the list was picked from: becomes its background. */
+  measured?: { ids: string[]; name: string }
   onCreated: (l: AnalyteList) => void
   extra?: React.ReactNode
 }) {
@@ -183,7 +186,7 @@ export function SaveList({
           disabled={!ids.length || !name.trim() || create.isPending}
           onClick={() =>
             create.mutate(
-              { name: name.trim(), ids, scores, organismTaxId: organism, idFormat, meta, uniqueName: !edited },
+              { name: name.trim(), ids, scores, organismTaxId: organism, idFormat, meta, uniqueName: !edited, ...(measured && !scores ? { measuredIds: measured.ids, measuredName: measured.name } : {}) },
               { onSuccess: onCreated },
             )
           }
@@ -194,6 +197,10 @@ export function SaveList({
     </div>
   )
 }
+
+/** Gene IDs of an expression matrix: the first cell of every row below the header. */
+// eslint-disable-next-line react-refresh/only-export-components -- exported for its test
+export const matrixGenes = (text: string) => [...new Set(text.split(/\r\n|\n|\r/).slice(1).map((l) => (l.split(/[\t,;]/)[0] ?? '').trim().replace(/^["']|["']$/g, '')).filter(Boolean))]
 
 // ---- Paste / upload ---------------------------------------------------------
 
@@ -801,7 +808,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
             onClear={() => setSel(new Set())} />
           <h3 className="save-heading">Save the selected genes as a list</h3>
           <SaveList ids={selectedIds} defaultName={isVolcano ? 'Volcano selection' : 'Cluster selection'} organism={organism}
-            setOrganism={setOrganism} idFormat={idFormat} setIdFormat={setIdFormat} meta={{ method: kind }} onCreated={onCreated} />
+            setOrganism={setOrganism} idFormat={idFormat} setIdFormat={setIdFormat} meta={{ method: kind }} measured={{ ids: tableGeneIds, name: fileName || (isVolcano ? 'volcano table' : '2D plot table') }} onCreated={onCreated} />
           {isVolcano && <UpDownFromVolcano points={points.points as VolcanoPoint[]} p={p} lfc={lfc} organism={organism} idFormat={idFormat} listCount={lists.length} onCreated={onCreated} />}
           {isVolcano && <RankedFromVolcano points={points.points as VolcanoPoint[]} organism={organism} idFormat={idFormat} onCreated={onCreated} />}
         </>
@@ -929,7 +936,7 @@ function UpDownFromVolcano({ points, p, lfc, organism, idFormat, listCount, onCr
       const cutoffs = { log2fc: lfc, pvalue: p }
       const base = name.trim() || 'Volcano'
       const mk = (dir: 'up' | 'down', ids: string[]) => create.mutateAsync({ name: `${base} ${dir}`, ids, organismTaxId: organism, idFormat,
-        uniqueName: true, meta: { method: 'volcano', direction: dir, pairId, cutoffs } })
+        uniqueName: true, meta: { method: 'volcano', direction: dir, pairId, cutoffs }, measuredIds: ranked.map((r) => r.id), measuredName: base })
       // All or none: a failure (e.g. the list limit) removes the lists already saved, so a retry starts clean.
       const [upList] = await createAllOrNone([() => mk('up', up), () => mk('down', down),
         ...(withRanked ? [() => create.mutateAsync({ name: `${base} ranked (GSEA)`, ids: ranked.map((r) => r.id), scores: ranked.map((r) => r.score), organismTaxId: organism, idFormat,
@@ -1430,7 +1437,7 @@ function ExpressionInput({ example, onClose, onCreated, title, onOpenVolcano, in
                   defaultName={pickedClusters.length && pickedClusters.reduce((n, c) => n + ov.clusterSizes[String(c)], 0) === sel.size
                     ? `Expression cluster${pickedClusters.length > 1 ? 's' : ''} ${pickedClusters.join('+')}` : 'Expression selection'}
                   organism={organism} setOrganism={setOrganism}
-                  idFormat={idFormat} setIdFormat={setIdFormat} meta={{ method: 'expression', view, clusters: pickedClusters }} onCreated={onCreated} />
+                  idFormat={idFormat} setIdFormat={setIdFormat} meta={{ method: 'expression', view, clusters: pickedClusters }} measured={{ ids: matrixGenes(text), name: fileName || 'expression matrix' }} onCreated={onCreated} />
               </>
             )}
           </>
@@ -1740,7 +1747,8 @@ function CorrelationView({ text, fileName, log, groups, organism, setOrganism, i
               </div>
               <h3 className="save-heading">Save the selected genes as a list</h3>
               <SaveList ids={[...sel]} defaultName={`Co-expressed with ${res.gene}`} organism={organism} setOrganism={setOrganism}
-                idFormat={idFormat} setIdFormat={setIdFormat} meta={{ method: 'expression-correlation', gene: res.gene, methods: res.methods, minR, maxQ }} onCreated={onCreated} />
+                idFormat={idFormat} setIdFormat={setIdFormat} meta={{ method: 'expression-correlation', gene: res.gene, methods: res.methods, minR, maxQ }}
+                measured={{ ids: [res.gene, ...res.genes], name: `correlation with ${res.gene}` }} onCreated={onCreated} />
               <div className="note note-info">
                 <strong>Use every gene instead of a selection?</strong> Save all genes ranked by their {CORR_LABEL[plotMethod]} with {res.gene} and run GSEA on it — no cut-offs needed.
                 <div className="row end">

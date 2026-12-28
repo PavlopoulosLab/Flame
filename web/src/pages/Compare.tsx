@@ -8,6 +8,7 @@ import type { ComparisonData, ComparisonFilters, ComparisonRunMeta, ComparisonTe
 import { NetworkGraph, Plot, type NetworkHandle, type PlotHandle } from '../components/charts'
 import { LayoutSelect, NetworkOptions } from '../components/NetworkOptions'
 import { useNetworkStyle } from '../lib/networkStyle'
+import { mixedBackgrounds } from '../features/background'
 import { BackToWorkspace, CopyButton, ErrorNote, Field, Modal, Note, OpenExternalButton, Segmented, Spinner } from '../components/ui'
 import { ExportMenu } from './Results'
 import { ChordDiagram, CircosBundle, SetOverlapUpSet } from '../components/viz'
@@ -196,6 +197,7 @@ function ComparePageBody() {
   // The source tab that is open: 'all', one source, or none when several (but not all) are ticked in the filters.
   const sourceTab = !filters.sources || filters.sources.length === allSources.length ? 'all' : filters.sources.length === 1 ? filters.sources[0] : null
   const activeRuns = filters.runs ?? runs.map((r) => r.id)
+  const mixed = mixedBackgrounds((q.data?.runs ?? []).filter((r) => activeRuns.includes(r.id)))
   // Pathway maps of a term: the genes of the active runs that found it (KEGG: one map coloured by run, one per run).
   const linksFrom = useMemo<PathwayLinksSource>(() => ({ runIds, runs: activeRuns }), [runIds.join(), activeRuns.join()])  // eslint-disable-line react-hooks/exhaustive-deps
   const [linksOpen, setLinksOpen] = useState<Set<string>>(new Set())
@@ -235,7 +237,7 @@ function ComparePageBody() {
           </button>
         </span>
       </header>
-      <p className="muted small">Agreement = how many of the active runs found a term, out of those that searched its annotation source (a tool without KEGG does not count against a KEGG term). Runs are ranked together by consensus: each run's terms are ranked by its own p-values and the rankings are combined (Robust Rank Aggregation), because p-values from different tools are not on one scale. Fisher's combined p-value is shown for exploration only: runs of the same list are not independent tests, as the method assumes, and runs that did not report a term are ignored, so it is usually too small.</p>
+      <p className="muted small">Agreement = how many of the active runs found a term, out of those that searched its annotation source (a tool without KEGG does not count against a KEGG term). It describes the results and does not confirm a term: the tools share annotation databases and, often, the same background, so they can agree on a false term. Runs are ranked together by consensus: each run's terms are ranked by its own p-values and the rankings are combined (Robust Rank Aggregation), because p-values from different tools are not on one scale. Fisher's combined p-value is shown for exploration only: runs of the same list are not independent tests, as the method assumes, and runs that did not report a term are ignored, so it is usually too small.</p>
 
       {exportTo && (
         <ExportNetworkDialog target={exportTo} onClose={() => setExportTo(null)} runIds={runIds} filters={f} sortBy={sortBy}
@@ -248,6 +250,7 @@ function ComparePageBody() {
             { table: 'Table', top: 'Top terms', ranks: 'Ranks', themes: 'Themes', overview: 'Overview', stats: 'Statistics', upset: 'Overlap (UpSet)', network: 'Network (runs–terms)', chord: 'Chord (shared terms)', circos: 'Circos (bundled)', bubble: 'Bubble plot', heatmap: 'Heatmap' }[v]}</button></span>
         ))}
       </nav>
+      {mixed && <Note kind="warning"><strong>These runs use different backgrounds.</strong> {mixed.genome.join(', ')}: whole genome; {mixed.own.join(', ')}: your own background. Terms that only the whole-genome runs find can be genes that are merely active in your sample. Untick those runs to count agreement among tests of the same background.</Note>}
       {view === 'table' && allSources.length > 1 && (
         <nav className="source-tabs sub-tabs" role="tablist" aria-label="Annotation source">
           <button type="button" role="tab" aria-selected={sourceTab === 'all'} className={`source-tab${sourceTab === 'all' ? ' active' : ''}`}

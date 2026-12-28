@@ -106,6 +106,7 @@ CombinationSession <- R6::R6Class(
           metric = params$metric,
           namespace = params$namespace,
           backgroundMode = params$backgroundMode,
+          backgroundList = params$backgroundList,
           analyteType = if (!is.null(inputObj)) inputObj$analyteType else NULL,
           listName = if (!is.null(inputObj)) inputObj$name else params$geneListName,
           inputSize = private$inputSizes(s, inputObj)$input,

@@ -8,6 +8,7 @@ import { ErrorNote, Field, Modal, Note } from '../components/ui'
 import { ToolLogo } from '../components/ToolLogo'
 import { plural } from '../lib/format'
 import { splitByScore } from '../lib/updown'
+import { linkedBackground } from './background'
 
 const GO = [
   { id: 'GO:BP', label: 'Biological process (BP)' },
@@ -43,6 +44,7 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
   const [tools, setTools] = useState<string[]>(DEFAULT_TOOLS)
   const [sources, setSources] = useState<string[]>(['GO:BP', 'GO:MF', 'GO:CC'])
   const [threshold, setThreshold] = useState(0.05)
+  const [useMeasured, setUseMeasured] = useState(true)
   // Started runs per list (ids from the server; reused ones count too).
   const [started, setStarted] = useState<{ up: string[]; down: string[] } | null>(null)
   const [skipped, setSkipped] = useState<{ tool: string; reason: string }[]>([])
@@ -57,7 +59,12 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
   const goTools = (config?.tools ?? []).filter((t) => t.paradigms.includes('ORA') && t.datasources.some((d) => GO.some((g) => g.id === d)))
   // A tool with a list-size limit (PANTHER) needs both lists within it: the figure shows the two together.
   const tooLong = (key: string) => { const m = goTools.find((t) => t.key === key)?.maxIds; return !!m && !!up && !!down && (up.size > m || down.size > m) }
-  const picked = tools.filter((k) => offersAny(goTools.find((t) => t.key === k), sources) && supported(k) && !tooLong(k))
+  // Both lists were picked from one table: its genes are the background, for the tools that accept one.
+  const bg = linkedBackground(up, lists) && linkedBackground(down, lists)
+  const withBg = !!bg && useMeasured
+  const takesBg = (key: string) => !!goTools.find((t) => t.key === key)?.supportsBackground
+  const picked = tools.filter((k) => offersAny(goTools.find((t) => t.key === k), sources) && supported(k) && !tooLong(k) && (!withBg || takesBg(k)))
+  const leftOut = withBg ? goTools.filter((t) => tools.includes(t.key) && !t.supportsBackground).map((t) => t.name) : []
   const cutoffs = (up?.meta?.cutoffs ?? {}) as { log2fc?: number; pvalue?: number; score?: number; top?: number }
 
   if (!up || !down) {
@@ -69,7 +76,8 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
   }
 
   const run = async () => {
-    const body = (listId: string) => ({ listId, paradigm: 'ORA' as const, tools: picked, sourceIds: [], datasources: sources, threshold, perTool: {} })
+    const body = (listId: string) => ({ listId, paradigm: 'ORA' as const, tools: picked, sourceIds: [], datasources: sources, threshold,
+      perTool: withBg ? Object.fromEntries(picked.map((k) => [k, { backgroundListId: bg!.id }])) : {} })
     const a = await start.mutateAsync(body(up.id))
     const b = await start.mutateAsync(body(down.id))
     setStarted({ up: [...a.created, ...a.reused], down: [...b.created, ...b.reused] })
@@ -149,11 +157,11 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
           <h3>2 · Tools <span className="muted small">(tick several to compare them)</span></h3>
           <div className="chip-grid">
             {goTools.map((t) => {
-              const long = tooLong(t.key), ok = supported(t.key) && !long, on = tools.includes(t.key) && ok
+              const long = tooLong(t.key), noBg = withBg && !t.supportsBackground, ok = supported(t.key) && !long && !noBg, on = tools.includes(t.key) && ok
               return (
                 <button key={t.key} type="button" className={`tool-chip${on ? ' on' : ''}`} disabled={!ok} aria-pressed={on}
                   style={{ ['--chip-color' as string]: t.color }} onClick={() => toggle(tools, setTools, t.key)}>
-                  <ToolLogo tool={t.key} size={18} />{t.name}{long ? <span className="small"> (lists up to {t.maxIds!.toLocaleString()} IDs)</span> : !ok && <span className="small"> (not for this organism)</span>}
+                  <ToolLogo tool={t.key} size={18} />{t.name}{noBg ? <span className="small"> (no custom background)</span> : long ? <span className="small"> (lists up to {t.maxIds!.toLocaleString()} IDs)</span> : !ok && <span className="small"> (not for this organism)</span>}
                 </button>
               )
             })}
@@ -168,6 +176,13 @@ export function UpDownRunPanel({ ws, lists, pairId, onClose }: { ws: string; lis
           <div className="row wrap">
             <span className="field-label">Also pathways <span className="muted small">optional</span></span>
             {PATHWAYS.map((g) => <label key={g.id} className="check"><input type="checkbox" checked={sources.includes(g.id)} onChange={() => toggle(sources, setSources, g.id)} /> {g.label}</label>)}
+          </div>
+          <div className="field">
+            <span className="field-label">Background</span>
+            {bg ? <label className="check"><input type="checkbox" checked={useMeasured} onChange={(e) => setUseMeasured(e.target.checked)} /> Compare with the {bg.size.toLocaleString()} measured genes of the experiment (recommended)</label>
+              : <Note kind="warning">Both lists are compared with the whole genome. {String(up.meta?.backgroundNote ?? '')} To use the genes your experiment measured, start the runs from <em>New run</em> and upload them there.</Note>}
+            {bg && !useMeasured && <Note kind="warning">Against the whole genome, genes that are merely active in your sample look enriched, and all tools can report the same false terms.</Note>}
+            {leftOut.length > 0 && <span className="field-hint">{leftOut.join(' and ')} cannot use a background and {leftOut.length === 1 ? 'is' : 'are'} left out. Untick the background to use {leftOut.length === 1 ? 'it' : 'them'}.</span>}
           </div>
           <Field label="Significance threshold (adjusted p)">
             <input className="input input-sm input-narrow" type="number" min={0.0001} max={1} step={0.01} value={threshold} onChange={(e) => setThreshold(Number(e.target.value) || 0.05)} />

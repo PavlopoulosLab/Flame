@@ -451,7 +451,7 @@ TOOLS[[ToolId$GPROFILER]] <- list(
   ),
 
   defaultMetricGenome = "fdr",
-  defaultMetricBackground = "bonferroni",
+  defaultMetricBackground = "fdr",   # as without a background: choosing the background must not change the correction
   supportsBackground = TRUE
 )
 
