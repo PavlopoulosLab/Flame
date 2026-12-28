@@ -75,10 +75,12 @@ test('workspace sections switch and keep their colours', async ({ page }) => {
   await newWorkspace(page)
   // A new workspace has no lists, so it opens on the Input tab with the ways to add one.
   await expect(page.getByRole('tab', { name: /Input/ })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.locator('.method-card')).toHaveCount(16)
+  await expect(page.locator('.method-card')).toHaveCount(18)
+  // Below them, the robustness check of a list.
+  await expect(page.locator('.tool-tile', { hasText: 'Robustness check' })).toHaveCount(1)
   await page.getByRole('tab', { name: /Regulators & drugs/ }).click()
   await expect(page.getByRole('heading', { name: 'Regulators, drugs and more' })).toBeVisible()
-  await expect(page.locator('.tool-tile')).toHaveCount(5)
+  await expect(page.locator('.tool-tile')).toHaveCount(4)
   await page.getByRole('tab', { name: /Gene tools/ }).click()
   await expect(page.getByRole('heading', { name: 'Gene and protein tools' })).toBeVisible()
   expect(errors).toEqual([])

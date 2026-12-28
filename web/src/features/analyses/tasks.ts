@@ -111,6 +111,18 @@ export interface RobustTerm { id: string; name: string; source: string; padj: nu
 export interface RobustnessResult {
   query: number; universe: number; sets: number; significant: number; randomSignificant: number[]; medianRandom: number; stable: number
   terms: RobustTerm[]; thresholds: { fdr: number; terms: number }[]; nBoot: number; nRandom: number; method: string
+  /** Absent in results made before robustness checks had a background (they used the whole genome). */
+  backgroundMode?: 'genome' | 'custom'; backgroundList?: string | null; backgroundSize?: number | null; outsideBackground?: number
+}
+/** The background a robustness check inherits when none is chosen. */
+export interface InheritedBackground {
+  origin: 'run' | 'measured' | 'genome'; listId?: string | null; name?: string | null; size?: number | null; run?: string | null
+  /** Other runs of the same list that used another background. */
+  mixed: { run: string; background: string }[]
+}
+export const inheritedBackgroundLabel = (b: InheritedBackground) => {
+  const what = b.name ? `${b.name}${b.size ? ` (${b.size.toLocaleString()} IDs)` : ''}` : 'Whole genome'
+  return b.origin === 'run' ? `Same as ${b.run}: ${what}` : b.origin === 'measured' ? `Measured genes of this list: ${what}` : what
 }
 
 export const TASK_INFO: Record<TaskType, { title: string; icon: string; text: string; tool: string }> = {
@@ -118,6 +130,6 @@ export const TASK_INFO: Record<TaskType, { title: string; icon: string; text: st
   kinase: { title: 'Kinases', icon: 'kinase', tool: 'KEA3', text: 'Kinases whose substrates and interactors are over-represented in your list (KEA3), or kinases upstream of its transcription factors (X2K).' },
   drugs: { title: 'Drugs & perturbations', icon: 'drugs', tool: 'LINCS L1000', text: 'Compounds or CRISPR knock-outs that reverse or mimic an up/down signature (LINCS L1000).' },
   modules: { title: 'Network modules', icon: 'modules', tool: 'STRING', text: 'Split the STRING network of a list into modules and find what each module does.' },
-  robustness: { title: 'Robustness check', icon: 'robust', tool: 'MSigDB', text: 'Are the enriched terms stable? Bootstrap subsamples, random lists and FDR thresholds.' },
+  robustness: { title: 'Robustness check', icon: 'robust', tool: 'MSigDB', text: 'Are the enriched terms stable? Random subsamples, random lists and FDR thresholds.' },
   metabolites: { title: 'Metabolite pathways', icon: 'metabolites', tool: 'KEGG', text: 'Pathway enrichment of metabolites or lipids (names, KEGG or ChEBI IDs) against KEGG pathways.' },
 }

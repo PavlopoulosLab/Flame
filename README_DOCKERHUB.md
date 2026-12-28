@@ -58,7 +58,7 @@ reverse proxy needed to get started.
   or as two panels.
 * **Beyond term lists**: transcription factors (ChEA3; RcisTarget motif enrichment for fly lists) and kinases (KEA3, or X2K upstream of the transcription factors), drug and CRISPR signatures that mimic or
   reverse a response (LINCS L1000), the STRING protein network with module detection and per-module enrichment,
-  and robustness checks (bootstrap stability, random-list control, FDR thresholds).
+  and robustness checks (subsampling stability, random-list control, FDR thresholds).
 * **Redundancy reduction**: one representative term per group of similar terms, by shared genes (any source), by GO
   semantic similarity (Wang measure, as in GOSemSim) or through the REVIGO web service.
 * **Results**: all annotation sources together or one tab per source (GO:BP, GO:CC, KEGG…); table, dot plot, lollipop plot, bar chart

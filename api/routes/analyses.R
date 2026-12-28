@@ -91,7 +91,12 @@ function(req, res) {
         if (!length(src) && "KEGG" %in% asked) api_abort(400, "Robustness checks cannot use KEGG, because MSigDB has no current KEGG sets. Choose GO, Reactome or another source.")
         if (!length(src)) src <- c("GO:BP", "REAC")
         label <- paste0("Robustness of ", g$name, " (", paste(src, collapse = ", "), ")")
-        submit_task(ws, type, "enrichment_robustness", list(ids = g$ids, taxid = g$taxid, sources = c(src, intersect("KEGG", asked))), label, b$listId, list(sources = as.list(src)))
+        # The same background as the enrichment it checks, unless the request names one.
+        bg <- robustness_background(ws, g$row, b$backgroundListId)
+        args <- list(ids = g$ids, taxid = g$taxid, sources = c(src, intersect("KEGG", asked)))
+        if (!is.null(bg$row)) args <- c(args, list(background = as.character(unlist(from_json(bg$row$ids_json))), backgroundName = bg$row$name))
+        submit_task(ws, type, "enrichment_robustness", args, label, b$listId,
+                    list(sources = as.list(src), background = bg$row$name, backgroundOrigin = bg$origin, backgroundRun = bg$run))
       },
       metabolites = {
         text <- paste(as.character(unlist(b$text %||% "")), collapse = "\n")
@@ -133,6 +138,19 @@ function(req, res) {
       st$result <- NULL
       st
     })
+  })
+}
+
+#* Background a robustness check of a list uses when none is chosen: that of the list's latest enrichment run, else its
+#* measured genes, else the whole genome. origin = run | measured | genome.
+#* @get /robustness-background
+#* @serializer flamejson
+function(req, res, listId = "") {
+  api_handle(res, {
+    ws <- require_workspace(req)
+    bg <- robustness_background(ws, get_list(ws, as.character(listId)[1]))
+    list(origin = bg$origin, listId = bg$row$id, name = bg$row$name, size = if (!is.null(bg$row)) length(from_json(bg$row$ids_json)),
+         run = bg$run, mixed = bg$mixed %||% list())
   })
 }
 

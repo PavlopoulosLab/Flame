@@ -73,8 +73,10 @@ class Flame:
         return self._check(self.http.post(self.api + path, json=body, params=params, timeout=300))
 
     # ---- helpers -------------------------------------------------------
-    def add_list(self, name, text=None, ids=None, organism=9606, ranked=False):
+    def add_list(self, name, text=None, ids=None, organism=9606, ranked=False, meta=None):
         body = {"name": name, "organismTaxId": organism, "uniqueName": True}
+        if meta:
+            body["meta"] = meta
         if ids is not None:
             body["ids"] = ids
         else:
@@ -274,6 +276,8 @@ def cmd_analysis(fl, a):
             body["score"] = a.score
         if a.type == "robustness":
             body["sources"] = a.sources.split(",")
+            if a.background:
+                body["backgroundListId"] = fl.add_list(a.background, text=_read(a.background), organism=a.organism, meta={"role": "background"})["id"]
     task = fl.post("/analyses", body)
     print(f"{task['label']}", end="", flush=True)
     while True:
@@ -407,6 +411,7 @@ def main():
     p.add_argument("--kind", default="chemical", choices=["chemical", "crispr"], help="drugs: compound or CRISPR signatures")
     p.add_argument("--score", type=int, default=700, choices=[150, 400, 700, 900], help="modules: minimum STRING score (150, 400, 700 or 900)")
     p.add_argument("--sources", default="GO:BP,REAC", help="robustness: MSigDB collections (KEGG is not available)")
+    p.add_argument("--background", help="robustness: file with the genes your experiment measured (default: whole genome)")
     p.set_defaults(func=cmd_analysis)
 
     p = sub.add_parser("fetch", parents=[common], help="gene lists from a disease, PubMed, GEO or dbSNP")
