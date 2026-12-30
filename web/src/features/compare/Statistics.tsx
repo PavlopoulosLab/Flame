@@ -217,7 +217,7 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
             </select>
           </div>
           <p className="muted small">{METRICS.find((m) => m.value === metric)?.hint} Click a cell to compare that pair below and select their shared terms.</p>
-          <Plot colorKey="flame_stats_similarity" data={heat as never} height={Math.max(300, 70 * runs.length + 140)} layout={{ margin: { l: 140, r: 20, t: 10, b: 120 }, xaxis: { tickangle: -30 } }}
+          <Plot colorKey="flame_stats_similarity" data={heat as never} height={Math.max(300, 70 * runs.length + 140)} layout={{ margin: { l: 140, r: 20, t: 10, b: 120 }, xaxis: { tickangle: -30 }, yaxis: { autorange: 'reversed' } /* same order on both axes, diagonal from top left */ }}
             onSelect={(keys) => {
               const [a, b] = (keys[0] ?? '').split('|')
               if (a && b && a !== b) { setPairSel([a, b]); onSelect(shared(a, b), false) }

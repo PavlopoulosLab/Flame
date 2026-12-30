@@ -437,7 +437,7 @@ function ComparePageBody() {
                 marker: { size: ts.map((t) => 10 + 8 * (t.agreement ?? 1)), color: categoricalColor(pm, src, q.data!.availableSources, config.datasourceColors[src]), opacity: 0.8,
                   line: { width: ts.map((t) => (shownSel.has(t.id) ? 3 : 0)), color: '#f97316' } },
               }
-            })} layout={{ xaxis: { title: { text: 'Mean fold enrichment (active runs)' } }, yaxis: { title: { text: '−log10 combined p-value' } }, legend: { orientation: 'h', y: -0.2 } }} />
+            })} layout={{ xaxis: { title: { text: 'Mean fold enrichment (active runs)' } }, yaxis: { title: { text: '−log10 combined p-value (Fisher, exploratory)' } }, legend: { orientation: 'h', y: -0.2 } }} />
           )}
           {q.data && q.data.terms.length > 0 && view === 'network' && (() => {
             // Runs (tools) as boxes, the shown terms as dots; a link means "this run found this term".

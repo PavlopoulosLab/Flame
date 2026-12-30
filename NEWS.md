@@ -26,6 +26,7 @@ Release used for the validation reported with the manuscript.
 - g:Profiler keeps the FDR correction when a background is chosen (it changed to Bonferroni).
 
 ## Figures
+- Themes of several runs have a colour scale (terms found by each run). The pairwise similarity heatmap lists the runs in the same order on both axes. UpSet plots show the full tool names. The bubble plot names its axis as Fisher's combined p-value, exploratory.
 - Themes of several runs use the full width, with every run named; labels of the map of runs are no longer cut off; random lists without significant terms are visible in the robustness chart.
 
 ## Wording

@@ -403,7 +403,7 @@ a:hover { color: var(--link-hover); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
 
 /* UpSet plot (comparison) */
-.upset-plot { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 12px; align-items: end; overflow-x: auto; }
+.upset-plot { display: grid; grid-template-columns: minmax(240px, 280px) 1fr; gap: 12px; align-items: end; overflow-x: auto; }
 .upset-sets { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
 .upset-set-row { display: grid; grid-template-columns: 70px 1fr 36px; gap: 6px; align-items: center; font-size: 0.8rem; }
 .upset-set-bar { height: 10px; display: flex; justify-content: flex-end; background: var(--border-color-light); border-radius: var(--radius-full); overflow: hidden; }
