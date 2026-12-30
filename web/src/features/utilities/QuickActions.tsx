@@ -538,6 +538,7 @@ function Ppi({ list, onDone }: { list: AnalyteList; onDone: () => void }) {
           </div>
           {modTask && <ModuleSearchStatus mod={mod} />}
           <NetworkGraph exportName={`${list.name}_string_network`} nodes={graph.nodes} edges={graph.edges} handleRef={net} style={ppiStyle.style} height={480} selected={picked}
+            legend={edgesMode === 'evidence' ? evidence.filter(([k]) => !hidden.has(k) && res.edges.some((e) => Number(e[k] ?? 0) > 0)).map(([, label, color]) => ({ kind: 'link' as const, label, color })) : undefined}
             onSelect={(ids, add) => setPicked((cur) => (add ? [...new Set([...cur, ...ids])] : ids))} />
           {picked.length > 0 && (
             <div className="row wrap">

@@ -96,8 +96,10 @@ export function NetworkOptions({ style, onChange, onReset, handle, layoutSelect 
           {style.labels && (
             <>
               <label>Names <NamePlaceSelect style={style} onChange={onChange} /></label>
-              <label>Label size <input type="range" min={6} max={32} step={1} value={style.labelSize} onChange={(e) => set('labelSize', Number(e.target.value))} /></label>
+              <label>Label size <input type="range" min={6} max={60} step={1} value={style.labelSize} onChange={(e) => set('labelSize', Number(e.target.value))} /></label>
               <label className="check"><input type="checkbox" checked={style.labelOutline} onChange={(e) => set('labelOutline', e.target.checked)} /> Label outline</label>
+              <label className="check"><input type="checkbox" checked={style.labelBold} onChange={(e) => set('labelBold', e.target.checked)} /> Bold names</label>
+              <label className="check" title="Move nodes just enough that no name covers another node or name"><input type="checkbox" checked={style.spread} onChange={(e) => set('spread', e.target.checked)} /> Keep names apart</label>
             </>
           )}
           <label className="check"><input type="checkbox" checked={style.shadows} onChange={(e) => set('shadows', e.target.checked)} /> Shadows</label>

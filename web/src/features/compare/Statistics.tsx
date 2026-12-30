@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { getChartText, useChartText } from '../../lib/chartText'
 import { useMemo, useState } from 'react'
 import { api, getWorkspaceId, saveText } from '../../api/client'
 import type { ComparisonFilters } from '../../api/types'
@@ -48,6 +49,22 @@ export function activePair(pairSel: [string, string] | null, ids: string[]): [st
   return ids.length >= 2 ? [ids[0], ids[1]] : null
 }
 
+/** Where each point's name goes (above, below, left or right), so that names in a tight group do not cover each other or a point. */
+export function namePositions(pts: { x: number; y: number; text: string }[], w = 560, h = 260, size = getChartText().labels.size || 12) {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y), x0 = Math.min(...xs), y0 = Math.min(...ys)
+  const P = pts.map((p) => ({ x: ((p.x - x0) / (Math.max(...xs) - x0 || 1)) * w, y: h - ((p.y - y0) / (Math.max(...ys) - y0 || 1)) * h, w: p.text.length * size * 0.6 }))
+  type Box = [number, number, number, number]
+  const dots: Box[] = P.map((p) => [p.x - 8, p.y - 8, p.x + 8, p.y + 8])
+  const area = (a: Box, b: Box) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]))
+  const boxes = (p: (typeof P)[number]): [string, Box][] => [
+    ['top center', [p.x - p.w / 2, p.y - 10 - size * 1.2, p.x + p.w / 2, p.y - 10]], ['bottom center', [p.x - p.w / 2, p.y + 10, p.x + p.w / 2, p.y + 10 + size * 1.2]],
+    ['middle right', [p.x + 11, p.y - size * 0.6, p.x + 11 + p.w, p.y + size * 0.6]], ['middle left', [p.x - 11 - p.w, p.y - size * 0.6, p.x - 11, p.y + size * 0.6]]]
+  const out = P.map(() => 0), cost = (i: number, k: number) => { const b = boxes(P[i])[k][1]
+    return dots.reduce((s, d, j) => s + (j === i ? 0 : 2 * area(b, d)), 0) + P.reduce((s, p, j) => s + (j === i ? 0 : area(b, boxes(p)[out[j]][1])), 0) + k * 0.01 }
+  for (let r = 0; r < 6; r++) P.forEach((_, i) => { out[i] = [0, 1, 2, 3].reduce((m, k) => (cost(i, k) < cost(i, m) ? k : m), 0) })
+  return out.map((k, i) => boxes(P[i])[k][0])
+}
+
 export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
   runIds: string[]; filters: ComparisonFilters; colors: Record<string, string>; onSelect: (ids: string[], additive: boolean) => void
 }) {
@@ -59,6 +76,7 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
   const [metric, setMetric] = useState<Metric>('jaccard')
   const [pairSel, setPairSel] = useState<[string, string] | null>(null)
   const [onlyShared, setOnlyShared] = useState(false)
+  const text = useChartText()
   const d = q.data
   const runs = d?.runs ?? []
   const label = useMemo(() => new Map(runs.map((r) => [r.id, r.label])), [runs])
@@ -229,9 +247,9 @@ export function ComparisonStatistics({ runIds, filters, colors, onSelect }: {
             <h3>Map of runs (MDS)</h3>
             <p className="muted small">Runs close together report similar terms (distance = 1 − Jaccard). Click a run to select its terms.</p>
             <Plot colorKey="flame_stats_mds" height={360} data={[{
-              type: 'scatter', mode: 'text+markers', x: d.mds.map((m) => m.x), y: d.mds.map((m) => m.y), text: d.mds.map((m) => label.get(m.id)!), textposition: 'top center', cliponaxis: false,
+              type: 'scatter', mode: 'text+markers', x: d.mds.map((m) => m.x), y: d.mds.map((m) => m.y), text: d.mds.map((m) => label.get(m.id)!), textposition: namePositions(d.mds.map((m) => ({ x: m.x, y: m.y, text: label.get(m.id)! }))) as never, cliponaxis: false,
               marker: { size: 16, color: d.mds.map((m) => colors[m.id]) }, customdata: d.mds.map((m) => `run|${m.id}`), hoverinfo: 'text',
-            }]} layout={{ margin: { l: 60, r: 60, t: 30, b: 40 }, xaxis: { zeroline: false, showticklabels: false, title: { text: 'MDS 1' } }, yaxis: { zeroline: false, showticklabels: false, title: { text: 'MDS 2' } } }}
+            }]} layout={{ margin: { l: 60, r: Math.max(60, Math.round(Math.max(...d.mds.map((m) => label.get(m.id)!.length)) * 0.62 * (text.labels.size || 12)) + 16), t: 30, b: 40 }, xaxis: { zeroline: false, showticklabels: false, title: { text: 'MDS 1' } }, yaxis: { zeroline: false, showticklabels: false, title: { text: 'MDS 2' } } }}
               onSelect={(keys, add) => onSelect(keys.flatMap((k) => { const r = k.split('|')[1]; return d.terms.filter((t) => pOf(t, r) != null).map((t) => t.id) }), add)} />
           </section>
         )}

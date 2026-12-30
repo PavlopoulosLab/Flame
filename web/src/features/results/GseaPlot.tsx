@@ -95,9 +95,9 @@ function GseaPlot({ term, data, exportName }: { term: GseaPlotTerm; data: GseaPl
   const layout: Partial<Plotly.Layout> = {
     showlegend: false, hovermode: 'closest', margin: { l: 70, r: 20, t: 20, b: 50 },
     xaxis: { anchor: 'y3', range: [0, data.n], title: { text: 'Rank in ordered gene list' }, zeroline: false, showgrid: false },
-    yaxis: { domain: [0.42, 1], title: { text: 'Running enrichment score' }, zeroline: false },
+    yaxis: { domain: [0.42, 1], title: { text: 'Enrichment score' }, zeroline: false },
     yaxis2: { domain: [0.3, 0.4], range: [-1.1, 1], showticklabels: false, ticks: '', showline: false, showgrid: false, zeroline: false, fixedrange: true },
-    yaxis3: { domain: [0, 0.27], title: { text: 'Ranked list metric' }, zeroline: false },
+    yaxis3: { domain: [0, 0.27], title: { text: 'Score' }, zeroline: false },
     shapes, annotations,
   }
   return (

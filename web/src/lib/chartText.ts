@@ -8,7 +8,7 @@ import { useSyncExternalStore } from 'react'
  */
 /** color: '' = the chart's own (grey, or the theme's text colour). */
 export interface TextStyle { size: number; bold: boolean; italic: boolean; color: string }
-export type TextPart = 'title' | 'yTitle' | 'xTitle' | 'yTick' | 'xTick' | 'legend'
+export type TextPart = 'title' | 'yTitle' | 'xTitle' | 'yTick' | 'xTick' | 'legend' | 'labels'
 export interface ChartText extends Record<TextPart, TextStyle> {
   /** '' = the chart's own font. */
   family: string
@@ -19,16 +19,16 @@ export interface ChartText extends Record<TextPart, TextStyle> {
 const plain: TextStyle = { size: 0, bold: false, italic: false, color: '' }
 export const DEFAULT_CHART_TEXT: ChartText = {
   family: '', tickAngle: 0,
-  title: { size: 0, bold: true, italic: false, color: '' }, yTitle: plain, xTitle: plain, yTick: plain, xTick: plain, legend: plain,
+  title: { size: 0, bold: true, italic: false, color: '' }, yTitle: plain, xTitle: plain, yTick: plain, xTick: plain, legend: plain, labels: plain,
 }
 export const TEXT_PARTS: { key: TextPart; label: string }[] = [
   { key: 'title', label: 'Plot title' }, { key: 'yTitle', label: 'Y axis title' }, { key: 'xTitle', label: 'X axis title' },
-  { key: 'yTick', label: 'Y tick labels' }, { key: 'xTick', label: 'X tick labels' }, { key: 'legend', label: 'Legend' },
+  { key: 'yTick', label: 'Y tick labels' }, { key: 'xTick', label: 'X tick labels' }, { key: 'legend', label: 'Legend' }, { key: 'labels', label: 'Labels in the plot' },
 ]
 export const FONTS: [string, string][] = [['', 'Default'], ['Arial, Helvetica, sans-serif', 'Arial'], ['Helvetica, Arial, sans-serif', 'Helvetica'],
   ['Calibri, Carlito, sans-serif', 'Calibri'], ['Verdana, sans-serif', 'Verdana'], ['"Times New Roman", Times, serif', 'Times New Roman'],
   ['Georgia, serif', 'Georgia'], ['"Courier New", monospace', 'Courier New']]
-export const TEXT_SIZES = [9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32]
+export const TEXT_SIZES = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32, 36, 40]
 export const TICK_ANGLES: [number, string][] = [[0, 'Horizontal'], [30, 'Slanted 30°'], [45, 'Slanted 45°'], [90, 'Vertical']]
 
 export const CHART_TEXT_KEY = 'flame-chart-text'
@@ -49,7 +49,7 @@ export function sanitizeChartText(v: unknown): ChartText {
   return {
     family: typeof o.family === 'string' && FONTS.some(([f]) => f === o.family) ? o.family : '',
     tickAngle: typeof o.tickAngle === 'number' && TICK_ANGLES.some(([a]) => a === o.tickAngle) ? o.tickAngle : 0,
-    title: style('title'), yTitle: style('yTitle'), xTitle: style('xTitle'), yTick: style('yTick'), xTick: style('xTick'), legend: style('legend'),
+    title: style('title'), yTitle: style('yTitle'), xTitle: style('xTitle'), yTick: style('yTick'), xTick: style('xTick'), legend: style('legend'), labels: style('labels'),
   }
 }
 
@@ -65,7 +65,7 @@ export function setChartText(t: ChartText | ((t: ChartText) => ChartText)) {
   listeners.forEach((l) => l())
 }
 export function useChartText(): ChartText {
-  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => current)
+  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => current, () => current)
 }
 
 type Obj = Record<string, unknown>
@@ -113,10 +113,38 @@ export function applyChartText<L extends Obj>(layout: L, t: ChartText): L {
     const ax = asObj(out[k]), x = k.startsWith('x')
     const ti = ax.title == null ? null : asObj(ax.title)
     out[k] = { ...ax, tickfont: font(ax.tickfont, x ? t.xTick : t.yTick, t.family), ...(ti ? { title: { ...ti, font: font(ti.font, x ? t.xTitle : t.yTitle, t.family) } } : {}),
-      ...(x && t.tickAngle ? { tickangle: -t.tickAngle, automargin: true } : {}) }
+      ...(x && t.tickAngle ? { tickangle: -t.tickAngle, automargin: true } : {}),
+      // Larger text needs more room: the axis makes it, and its title keeps clear of the tick labels.
+      ...((x ? t.xTick : t.yTick).size || (x ? t.xTitle : t.yTitle).size ? { automargin: true } : {}) }
+    if (ti && (x ? t.xTick : t.yTick).size) (out[k] as Obj).title = { standoff: 10, ...asObj((out[k] as Obj).title) }
   }
-  out.legend = { ...asObj(out.legend), font: font(asObj(out.legend).font, t.legend, t.family) }
+  const lg = asObj(out.legend)
+  out.legend = { ...lg, font: font(lg.font, t.legend, t.family), ...(lg.grouptitlefont || t.legend.size || t.legend.bold ? { grouptitlefont: font(lg.grouptitlefont, t.legend, t.family) } : {}) }
+  // A legend in a row under the plot goes to the bottom edge, below the axis title, however large the text is.
+  if (lg.orientation === 'h' && Number(lg.y) < 0 && lg.yref !== 'container' && (t.legend.size || t.xTitle.size || t.xTick.size)) {
+    const m = asObj(out.margin), room = 12 + 1.5 * (t.xTick.size || 12) + (asObj(out.xaxis).title ? 2 * (t.xTitle.size || 14) : 0) + 2 * (t.legend.size || 12)
+    out.legend = { ...out.legend as Obj, yref: 'container', y: 0.005, yanchor: 'bottom' }
+    out.margin = { ...m, b: Math.max(Number(m.b ?? 50), Math.round(room)) }
+  }
+  // Notes written in the plot; a hand-drawn legend ("legend…") follows the legend's style. Labels with an arrow (highlighted genes) have their own controls.
+  if (Array.isArray(out.annotations)) out.annotations = (out.annotations as Obj[]).map((a) => (a.showarrow === false
+    ? { ...a, font: font(a.font, String(a.name ?? '').startsWith('legend') ? t.legend : { ...t.labels, color: asObj(a.font).color ? '' : t.labels.color }, t.family) } : a))
   return out as L
+}
+
+/** The traces with the text style applied to what is drawn with them: colour bars (as the legend), point names and cell values. */
+export function applyDataText(data: Obj[], t: ChartText): Obj[] {
+  const L = t.legend, P = t.labels
+  const bar = (b: unknown): Obj => { const c = asObj(b), ti = asObj(c.title); return { ...c, tickfont: font(c.tickfont, L, t.family), title: { ...ti, ...(ti.text && L.size > 13 ? { text: `${ti.text}<br>\u00a0` } : {}), font: font(ti.font, L, t.family) } } }   // an empty line keeps a large title clear of the top number
+  if (!t.family && !L.size && !L.bold && !L.italic && !L.color && !P.size && !P.bold && !P.italic && !P.color) return data
+  return data.map((d) => {
+    const m = asObj(d.marker), out: Obj = { ...d }
+    if (d.type === 'heatmap' && d.showscale !== false) out.colorbar = bar(d.colorbar)
+    if (d.marker && m.colorbar) out.marker = { ...m, colorbar: bar(m.colorbar) }
+    if (d.legendgrouptitle) out.legendgrouptitle = { ...asObj(d.legendgrouptitle), font: font(asObj(d.legendgrouptitle).font, L, t.family) }
+    if (d.type === 'sankey' || d.texttemplate || (typeof d.mode === 'string' && d.mode.includes('text')) || (d.type === 'bar' && typeof d.textposition === 'string' && d.textposition !== 'none')) out.textfont = font(d.textfont, P, t.family)
+    return out
+  })
 }
 
 // ---- Colours typed by the user ----

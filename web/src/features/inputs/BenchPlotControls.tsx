@@ -47,6 +47,7 @@ export function PlotControls({ o, set, hasComparisons, canStack, colours, colour
           {colours && <div className="field"><span className="field-label">Colours</span>{colours}{coloursHint && <span className="field-hint bench-field-hint">{coloursHint}</span>}</div>}
           {(o.kind === 'bar' || o.kind === 'dots') && <Field label="Error bars">{sel('errBar', [['sd', 'Mean ± SD'], ['sem', 'Mean ± SEM'], ['ci', 'Mean ± 95% CI']], 'Error bars')}</Field>}
           {hasComparisons && <Field label="P-values on the plot">{sel('pvals', [['stars', 'Stars (* ** ***)'], ['exact', 'Exact p'], ['off', 'Hide']], 'P-values')}</Field>}
+          {hasComparisons && <label className="check small bench-check" title="Write the test on the figure"><input type="checkbox" checked={o.testNote} onChange={(e) => up('testNote')(e.target.checked)} /> Test on the plot</label>}
         </div>
       </section>
       <section className="bench-plot-group" aria-label="Titles">

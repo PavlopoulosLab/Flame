@@ -26,6 +26,13 @@ Release used for the validation reported with the manuscript.
 - g:Profiler keeps the FDR correction when a background is chosen (it changed to Bonferroni).
 
 ## Figures
+- *Aa Text* now also styles colour bars, legends of networks and circos plots, names and notes inside the plot, and chord, hive, circos and UpSet plots. Larger text makes its own room; legends no longer cover axis titles.
+- The *Image* dialog can draw a chart at an exact size in pixels.
+- Written on the plot if wanted: numbers of up- and down-regulated genes (volcano), coefficient, P-value and n (correlation), the test (bench data).
+- Compounds: number of bars, and own colours for compounds you name (*+ Highlight*). X2K network: only the connecting proteins with the most links. UpSet plots: number of combinations.
+- Keys: sizes in the bubble plot, evidence colours in STRING networks, names of the network modules.
+- Networks: bold names, *Keep names apart*, larger names, and the same layout at every opening.
+- Comparison table: a short version without the columns per run. Ways to add a list: *Short cards*.
 - Themes of several runs have a colour scale (terms found by each run). The pairwise similarity heatmap lists the runs in the same order on both axes. UpSet plots show the full tool names. The bubble plot names its axis as Fisher's combined p-value, exploratory.
 - Themes of several runs use the full width, with every run named; labels of the map of runs are no longer cut off; random lists without significant terms are visible in the robustness chart.
 

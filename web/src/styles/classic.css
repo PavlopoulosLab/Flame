@@ -375,8 +375,10 @@ h1 { letter-spacing: -0.01em; }
 .upset-controls .segmented button + button { border-left: 1px solid var(--border-color); }
 .upset-controls .segmented button.active { background: var(--select-bg); color: var(--link-color); font-weight: 600; }
 /* Keep each run's row level with its row of dots under the bars (12px dots, 6px apart). */
-.upset-pick .upset-sets { gap: 6px; padding-bottom: 5px; }
-.upset-pick .upset-set-row { height: 12px; line-height: 12px; font-size: 0.74rem; }
+.upset-pick .upset-sets { display: grid; grid-template-columns: 70px max-content max-content; gap: 6px; padding-bottom: 5px; }
+.upset-pick .upset-set-row { grid-column: 1 / -1; grid-template-columns: subgrid; height: var(--upset-row, 12px); line-height: var(--upset-row, 12px); font-size: 0.74rem; }
+.upset-pick .upset-set-label { max-width: 24em; padding-right: 6px; }
+.upset-pick .upset-col-dots { gap: calc(var(--upset-row, 12px) - 6px); padding-bottom: calc((var(--upset-row, 12px) - 12px) / 2); }
 .upset-pick .upset-set-bar { height: 8px; }
 .export-sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; }
 

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { DataSet } from 'vis-data/peer'
 import { Network } from 'vis-network/peer'
 import 'vis-network/styles/vis-network.css'
-import { DEFAULT_STYLE, bundlingOn, visOptions, type NetworkStyle } from '../lib/networkStyle'
+import { DEFAULT_STYLE, bundlingOn, separateBoxes, visOptions, type NetworkStyle } from '../lib/networkStyle'
 import { MAX_BUNDLE_EDGES, blendPath, bundleEdges, pathData, tracePath, type BundlePath } from '../lib/edgeBundling'
 import { BrushModes, pointInPolygon, useBrush, type BrushMode } from '../lib/brush'
 import { categorical, usePaletteMode, type PaletteMode } from '../lib/palette'
@@ -11,7 +11,7 @@ import { ExportImageButton } from './ExportImage'
 import { ChartTextButton } from './ChartTextControls'
 import { ChartColorButton } from './ChartColorControls'
 import { applyChartColours, colourRoles, setChartColours, useChartColours, type ChartColours } from '../lib/chartColors'
-import { applyChartLabels, applyChartText, chartLabels, NO_LABELS, useChartText, type ChartLabels } from '../lib/chartText'
+import { applyChartLabels, applyChartText, applyDataText, chartLabels, getChartText, NO_LABELS, useChartText, type ChartLabels } from '../lib/chartText'
 import { LIGHT, openImageExport, textHaloToStroke, type ImageSource, type RenderOptions } from '../lib/imageExport'
 import { plotlySafeDeep } from '../lib/format'
 
@@ -61,6 +61,20 @@ function exportFigure(gd: Gd, o: RenderOptions) {
       layout[k] = { ...(layout[k] as object), gridcolor: LIGHT.grid, zerolinecolor: LIGHT.grid, linecolor: LIGHT.grid }
     })
   }
+  if (o.width) layout.width = o.width
+  if (o.height) {
+    layout.height = o.height
+    // Hand-drawn legends and short colour bars are placed in fractions of the plot height: keep their size in pixels.
+    const was = (gd._fullLayout?._size as { h?: number } | undefined)?.h ?? 0, now = was + o.height - gd.clientHeight
+    if (was > 0 && now > 0) {
+      const r = was / now, y = (v: number) => 1 - (1 - v) * r
+      for (const x of [...(Array.isArray(layout.shapes) ? layout.shapes : []), ...(Array.isArray(layout.annotations) ? layout.annotations : [])] as Record<string, unknown>[]) {
+        if (!isLegendItem(x) || x.yref !== 'paper') continue
+        for (const k of ['y', 'yanchor']) if (typeof x[k] === 'number') x[k] = y(x[k] as number)
+      }
+      data.forEach((t) => { for (const c of [t.colorbar, (t.marker as Record<string, unknown> | undefined)?.colorbar] as (Record<string, unknown> | undefined)[]) if (c && typeof c.len === 'number' && c.len < 1) c.len = Math.min(1, c.len * r) })
+    }
+  }
   if (!o.legend) {
     layout.showlegend = false
     data.forEach((t) => { t.showscale = false; if (t.marker) (t.marker as Record<string, unknown>).showscale = false })
@@ -76,9 +90,9 @@ export function plotSource(el: HTMLElement, name: string, selectable: boolean): 
   return {
     name,
     size: () => ({ w: gd.clientWidth, h: gd.clientHeight }),
-    features: { legend: plotHasLegend(gd), selection: selectable },
+    features: { legend: plotHasLegend(gd), selection: selectable, resize: true },
     svg: async (o) => {
-      const url = await Plotly.toImage(exportFigure(gd, o) as never, { format: 'svg', width: gd.clientWidth, height: gd.clientHeight })
+      const url = await Plotly.toImage(exportFigure(gd, o) as never, { format: 'svg', width: o.width ?? gd.clientWidth, height: o.height ?? gd.clientHeight })
       return textHaloToStroke(decodeURIComponent(url.replace(/^data:image\/svg\+xml,/, '')))
     },
   }
@@ -194,7 +208,7 @@ export function Plot({
     const merged = applyChartLabels(styled, labels, text) as Partial<Plotly.Layout>
     redrawing.current = true
     Promise.resolve(
-      Plotly.react(el, plotlySafeDeep(recoloured.data) as Plotly.Data[], plotlySafeDeep(merged), {
+      Plotly.react(el, plotlySafeDeep(applyDataText(recoloured.data, text)) as Plotly.Data[], plotlySafeDeep(merged), {
         responsive: true,
         displaylogo: false,
         ...(tools ? {} : { displayModeBar: false }),
@@ -286,23 +300,33 @@ interface VisEdge { id: string; from: VisNode; to: VisNode; selected?: boolean; 
 const LABEL_INSIDE = new Set(['box', 'circle', 'ellipse', 'database', 'text'])
 /** Height (px) of the title band drawn above a network in its exported image. */
 const TITLE_BAND = 40
-/** Height (px) of the legend band drawn above a network (under its title) in its exported image. */
-const LEGEND_BAND = 28
 /** One key of a network's legend: a kind of node (dot) or of link (line). */
 export interface NetworkLegendItem { label: string; color: string; kind: 'node' | 'link' }
-/** Height of the bands above a network in its exported image: title and legend. */
-const headerBand = (title?: string, legend?: NetworkLegendItem[]) => (title ? TITLE_BAND : 0) + (legend?.length ? LEGEND_BAND : 0)
-/** Size of a network's exported image at 1×: the network plus the title and legend bands when it has them. */
-export const networkExportSize = (el: HTMLElement | null, title?: string, legend?: NetworkLegendItem[]) => ({ w: el?.clientWidth ?? 0, h: (el?.clientHeight ?? 0) + headerBand(title, legend) })
-/** Where each legend key goes (x of its mark, in px at 1×): keys in one row, spaced by an estimate of their text width. */
-const legendSlots = (legend: NetworkLegendItem[], fontSize = 13) => {
-  let x = 12
-  return legend.map((it) => { const at = x; x += 22 + it.label.length * fontSize * 0.58 + 18; return at })
+/** Text size of a network's legend in its exported image (the Legend size of "Aa Text"). */
+const legendFont = () => getChartText().legend.size || 13
+/** Where each legend key goes in a figure `w` px wide (x of its mark and its row): rows wrap, with an estimate of the text width. */
+export function legendSlots(legend: NetworkLegendItem[], w = Infinity, fontSize = legendFont()) {
+  let x = 12, row = 0
+  const slots = legend.map((it) => {
+    const need = 22 + it.label.length * fontSize * 0.55 + 18
+    if (x > 12 && x + need > w) { x = 12; row++ }
+    const at = { x, row }
+    x += need
+    return at
+  })
+  return { slots, row: Math.max(28, fontSize * 1.7), rows: row + 1 }
 }
+/** Height of the bands above a network in its exported image: title and legend. */
+const headerBand = (w: number, title?: string, legend?: NetworkLegendItem[]) => {
+  const l = legend?.length ? legendSlots(legend, w) : null
+  return (title ? TITLE_BAND : 0) + (l ? l.rows * l.row : 0)
+}
+/** Size of a network's exported image at 1×: the network plus the title and legend bands when it has them. */
+export const networkExportSize = (el: HTMLElement | null, title?: string, legend?: NetworkLegendItem[]) => ({ w: el?.clientWidth ?? 0, h: (el?.clientHeight ?? 0) + headerBand(el?.clientWidth || Infinity, title, legend) })
 
 /** Rebuild a vis-network as SVG markup from its node and edge positions; `bundle` gives an edge's bundled path. */
 export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: number, h: number, title?: string,
-  bundle?: (e: VisEdge) => { d: string; opacity: number } | null, legend?: NetworkLegendItem[]) {
+  bundle?: (e: VisEdge) => { d: string; opacity: number } | null, legend?: NetworkLegendItem[], bold = false) {
   const body = (net as unknown as { body: { nodes: Record<string, VisNode>; edges: Record<string, VisEdge>; nodeIndices: string[]; edgeIndices: string[] } }).body
   const nodes = body.nodeIndices.map((id) => body.nodes[id]).filter((n) => n && !n.options.hidden)
   const edges = body.edgeIndices.map((id) => body.edges[id]).filter((e) => e && !e.options.hidden && e.from && e.to)
@@ -326,20 +350,21 @@ export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: n
   const textColor = (c: string) => (o.light ? LIGHT.heading : c)
   // Title: extra room above the network, in canvas units (k = canvas units per output pixel).
   const k = Math.max(vb.w / w, vb.h / h)
-  const band = headerBand(title, legend)
-  if (band) { vb = { ...vb, y: vb.y - band * k, h: vb.h + band * k } }
+  const band = headerBand(w, title, legend), legendStyle = getChartText().legend, family = (getChartText().family || 'Inter, system-ui, sans-serif').replace(/"/g, "'")
+  // As wide as the figure, so that the title and the legend rows fit above a narrow network.
+  if (band) { const W = Math.max(vb.w, w * k); vb = { x: vb.x - (W - vb.w) / 2, y: vb.y - band * k, w: W, h: vb.h + band * k } }
   const out: string[] = []
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h + band}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" preserveAspectRatio="xMidYMid meet" font-family="Inter, system-ui, sans-serif">`)
+  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h + band}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" preserveAspectRatio="xMidYMid meet" font-family="${family}">`)
   if (o.background) out.push(`<rect x="${vb.x - vb.w}" y="${vb.y - vb.h}" width="${vb.w * 3}" height="${vb.h * 3}" fill="${e2(o.background)}"/>`)
   if (title) out.push(`<text x="${vb.x + 12 * k}" y="${vb.y + 26 * k}" font-size="${16 * k}" font-weight="700" fill="${e2(textColor(themeColors().fg))}">${e2(title)}</text>`)
   if (legend?.length) {
-    const cy = vb.y + ((title ? TITLE_BAND : 0) + LEGEND_BAND / 2) * k
-    legendSlots(legend).forEach((x0, i) => {
-      const it = legend[i], x = vb.x + x0 * k
+    const l = legendSlots(legend, w)
+    l.slots.forEach((slot, i) => {
+      const it = legend[i], x = vb.x + slot.x * k, cy = vb.y + ((title ? TITLE_BAND : 0) + (slot.row + 0.5) * l.row) * k
       out.push(it.kind === 'node'
         ? `<circle cx="${x + 7 * k}" cy="${cy}" r="${7 * k}" fill="${e2(it.color)}"/>`
         : `<line x1="${x}" y1="${cy}" x2="${x + 14 * k}" y2="${cy}" stroke="${e2(it.color)}" stroke-width="${3 * k}"/>`)
-      out.push(`<text x="${x + 22 * k}" y="${cy}" font-size="${13 * k}" dominant-baseline="central" fill="${e2(textColor(themeColors().fg))}">${e2(it.label)}</text>`)
+      out.push(`<text x="${x + 22 * k}" y="${cy}" font-size="${legendFont() * k}"${legendStyle.bold ? ' font-weight="700"' : ''} dominant-baseline="central" fill="${e2(textColor(themeColors().fg))}">${e2(it.label)}</text>`)
     })
   }
   out.push('<g fill="none" stroke-linecap="round">')
@@ -392,8 +417,9 @@ export function networkSvg(net: Network, el: HTMLElement, o: RenderOptions, w: n
       const ls = n.labelModule?.size
       const y = inside ? n.y : ls && ls.height ? ls.top + f.size * 0.6 : bb.bottom + f.size * 0.9
       const outline = f.strokeWidth ? ` stroke="${e2(o.light ? '#ffffff' : f.strokeColor ?? '#ffffff')}" stroke-width="${f.strokeWidth}" paint-order="stroke"` : ''
-      n.options.label.split('\n').forEach((line, i, all) => {
-        out.push(`<text x="${n.x}" y="${y + (i - (inside ? (all.length - 1) / 2 : 0)) * f.size * 1.15}" font-size="${f.size}" fill="${e2(textColor(f.color))}" text-anchor="middle" dominant-baseline="central"${outline}>${e2(line)}</text>`)
+      const name = bold ? n.options.label.replace(/^<b>|<\/b>$/g, '').replace(/&lt;/g, '<').replace(/&amp;/g, '&') : n.options.label
+      name.split('\n').forEach((line, i, all) => {
+        out.push(`<text x="${n.x}" y="${y + (i - (inside ? (all.length - 1) / 2 : 0)) * f.size * 1.15}" font-size="${f.size}"${bold ? ' font-weight="700"' : ''} fill="${e2(textColor(f.color))}" text-anchor="middle" dominant-baseline="central"${outline}>${e2(line)}</text>`)
       })
     }
   })
@@ -450,7 +476,7 @@ function graphData(nodes: GraphNode[], edges: GraphEdge[], style: NetworkStyle, 
   const n = nodes.map((nd) => {
     const p = positions?.[nd.id]
     const out: Record<string, unknown> = {
-      id: nd.id, label: style.labels ? nd.label : undefined, title: nd.title ? String(nd.title) : nd.label, color: nd.color,
+      id: nd.id, label: style.labels ? (style.labelBold ? `<b>${nd.label.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</b>` : nd.label) : undefined, title: nd.title ? String(nd.title) : nd.label, color: nd.color,
       shape: style.shape === 'auto' ? nd.shape ?? 'dot' : style.shape,
     }
     if (style.sizeBy === 'degree') out.value = degree.get(nd.id) ?? 0
@@ -630,7 +656,7 @@ export function NetworkGraph({
       name: name ?? nameRef.current,
       size: () => networkExportSize(ref.current, titleRef.current, legendRef.current),
       features: { area: true, selection: !!selectRef.current },
-      svg: (o) => withExportState(o, (net, el) => networkSvg(net, el, o, el.clientWidth, el.clientHeight, titleRef.current, svgBundle(), legendRef.current)),
+      svg: (o) => withExportState(o, (net, el) => networkSvg(net, el, o, el.clientWidth, el.clientHeight, titleRef.current, svgBundle(), legendRef.current, styleRef.current.labelBold)),
       raster: (o) => withExportState(o, (net, el) => {
         const W = el.clientWidth, H = el.clientHeight, k = o.scale
         const view = { position: net.getViewPosition(), scale: net.getScale() }
@@ -641,7 +667,7 @@ export function NetworkGraph({
         else net.moveTo({ position: view.position, scale: view.scale * k, animation: false })
         net.redraw()
         const out = document.createElement('canvas')
-        const tH = headerBand(titleRef.current, legendRef.current) * k
+        const tH = headerBand(W, titleRef.current, legendRef.current) * k
         out.width = W * k; out.height = H * k + tH
         const ctx = out.getContext('2d')!
         if (o.background) { ctx.fillStyle = o.background; ctx.fillRect(0, 0, out.width, out.height) }
@@ -655,11 +681,11 @@ export function NetworkGraph({
         }
         const lg = legendRef.current
         if (lg?.length) {
-          const cy = ((titleRef.current ? TITLE_BAND : 0) + LEGEND_BAND / 2) * k
-          ctx.font = `${13 * k}px Inter, system-ui, sans-serif`
+          const l = legendSlots(lg, W), ts = getChartText()
+          ctx.font = `${ts.legend.bold ? '700 ' : ''}${legendFont() * k}px ${ts.family || 'Inter, system-ui, sans-serif'}`
           ctx.textBaseline = 'middle'
-          legendSlots(lg).forEach((x0, i) => {
-            const it = lg[i], x = x0 * k
+          l.slots.forEach((slot, i) => {
+            const it = lg[i], x = slot.x * k, cy = ((titleRef.current ? TITLE_BAND : 0) + (slot.row + 0.5) * l.row) * k
             ctx.globalAlpha = 1
             if (it.kind === 'node') { ctx.beginPath(); ctx.arc(x + 7 * k, cy, 7 * k, 0, 2 * Math.PI); ctx.fillStyle = it.color; ctx.fill() }
             else { ctx.beginPath(); ctx.moveTo(x, cy); ctx.lineTo(x + 14 * k, cy); ctx.strokeStyle = it.color; ctx.lineWidth = 3 * k; ctx.stroke() }
@@ -674,6 +700,22 @@ export function NetworkGraph({
       }),
     }
   })
+  /** "Keep names apart": move nodes just enough that no node or name covers another. */
+  const spreadNames = (net: Network) => {
+    const st = styleRef.current
+    if (!st.spread || !st.labels || st.engine === 'hierarchical') return
+    setTimeout(() => {   // after vis-network has drawn (and so measured) every name
+      if (netRef.current !== net) return
+      const at = net.getPositions(), ids = Object.keys(at)
+      if (ids.length > 400) return
+      const boxes = ids.map((id) => { const b = net.getBoundingBox(id), body = (net as unknown as { body: { nodes: Record<string, VisNode> } }).body.nodes[id], ls = body?.labelModule?.size
+        const x0 = Math.min(b.left, ls?.width ? ls.left : b.left), x1 = Math.max(b.right, ls?.width ? ls.left + ls.width : b.right)
+        const y1 = Math.max(b.bottom, ls?.height ? ls.top + ls.height : b.bottom)
+        return { x: (x0 + x1) / 2, y: (b.top + y1) / 2, w: x1 - x0 + st.labelSize, h: y1 - b.top + 6 } })
+      separateBoxes(boxes).forEach(([dx, dy], i) => { if (dx || dy) net.moveNode(ids[i], at[ids[i]].x + dx, at[ids[i]].y + dy) })
+      net.fit()
+    }, 60)
+  }
   const [brushMode, setBrushMode] = useState<BrushMode>('click')
   const brush = useBrush(brushMode, (x, y) => {
     const r = ref.current!.getBoundingClientRect()
@@ -708,9 +750,10 @@ export function NetworkGraph({
       if (id !== undefined && net.isCluster(id)) net.openCluster(id)
     })
     net.on('stabilizationIterationsDone', () => {
-      if (styleRef.current.freeze) net.setOptions({ physics: { enabled: false } })
+      if (styleRef.current.freeze || styleRef.current.spread) net.setOptions({ physics: { enabled: false } })
+      spreadNames(net)
     })
-    net.once('afterDrawing', () => net.fit())
+    net.once('afterDrawing', () => { if (st.engine === 'precomputed') spreadNames(net); net.fit() })
     if (handleRef) {
       let clusterSeq = 0
       const clusterNode = (label: string) => ({ shape: 'database', color: '#8b5cf6', font: { color: themeColors().fg }, label, borderWidth: 2 })
@@ -786,6 +829,7 @@ export function NetworkGraph({
     net.setData(graphData(nodes, edges, style, positions, bundled))
     engineRef.current = style.engine
     if (!sameEngine) net.once('afterDrawing', () => net.fit())
+    if (style.spread && (!prev.spread || prev.labelSize !== style.labelSize || prev.labelBold !== style.labelBold)) net.once('afterDrawing', () => spreadNames(net))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [style])
 

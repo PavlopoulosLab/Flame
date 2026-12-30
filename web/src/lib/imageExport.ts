@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import { saveBlob } from '../api/client'
 import { encodeTiff } from './tiff'
+import { getChartText } from './chartText'
 
 export type ImageFormat = 'png' | 'svg' | 'pdf' | 'jpeg' | 'webp' | 'tiff'
 export type Background = 'theme' | 'white' | 'transparent'
@@ -39,6 +40,9 @@ export interface RenderOptions {
   area: Area
   /** Leave out selection highlighting (figures that draw selections themselves, e.g. networks). */
   plain: boolean
+  /** Figure size in CSS px for charts that can be drawn at any size (default: as on screen). */
+  width?: number
+  height?: number
 }
 
 export interface ImageSource {
@@ -47,7 +51,7 @@ export interface ImageSource {
   /** Size of the exported image in CSS px at 1×; `legend` says whether the legend is drawn (default: yes). */
   size: (area: Area, legend?: boolean) => { w: number; h: number }
   /** Which options apply to this figure. */
-  features: { legend?: boolean; area?: boolean; selection?: boolean }
+  features: { legend?: boolean; area?: boolean; selection?: boolean; /** The chart is drawn again at a chosen width and height. */ resize?: boolean }
   /** Vector rendering (also rasterised for PNG/JPEG/WebP/TIFF/PDF unless `raster` is given). */
   svg: (o: RenderOptions) => Promise<string> | string
   /** Native raster rendering (canvas-based figures). */
@@ -152,12 +156,12 @@ export interface LegendItem { label: string; color: string }
 
 /** Rows of legend items under a figure of width `w` (px); returns markup and height. */
 function legendRows(items: LegendItem[], w: number, textColor: string) {
-  const parts: string[] = []
-  let x = 8, y = 14
+  const parts: string[] = [], t = getChartText(), fs = t.legend.size || 12, step = Math.max(20, fs * 1.5)
+  let x = 8, y = Math.max(14, fs)
   items.forEach((it) => {
-    const iw = 18 + it.label.length * 6.6 + 14
-    if (x + iw > w && x > 8) { x = 8; y += 20 }
-    parts.push(`<circle cx="${x + 5}" cy="${y}" r="5" fill="${esc(it.color)}"/><text x="${x + 15}" y="${y}" font-size="12" dominant-baseline="central" fill="${esc(textColor)}">${esc(it.label)}</text>`)
+    const iw = 18 + it.label.length * 0.55 * fs + 14
+    if (x + iw > w && x > 8) { x = 8; y += step }
+    parts.push(`<circle cx="${x + 5}" cy="${y}" r="5" fill="${esc(it.color)}"/><text x="${x + 15}" y="${y}" font-size="${fs}"${t.legend.bold ? ' font-weight="700"' : ''} dominant-baseline="central" fill="${esc(t.legend.color || textColor)}">${esc(it.label)}</text>`)
     x += iw
   })
   return { markup: parts.join(''), height: items.length ? y + 14 : 0 }
@@ -221,7 +225,7 @@ export function svgElementToString(svg: SVGSVGElement, o: RenderOptions, legend?
       const rows = legendRows(items, w, getComputedStyle(svg).color)
       const g = document.createElementNS(SVGNS, 'g')
       g.setAttribute('transform', `translate(${f.x},${f.y + f.h}) scale(${1 / f.k})`)
-      g.setAttribute('font-family', 'Inter, system-ui, sans-serif')
+      g.setAttribute('font-family', getChartText().family || 'Inter, system-ui, sans-serif')
       g.innerHTML = (o.background ? `<rect width="${w}" height="${rows.height}" fill="${esc(o.background)}"/>` : '') + rows.markup
       clone.appendChild(g)
       clone.setAttribute('viewBox', `${f.x} ${f.y} ${f.w} ${f.h + rows.height / f.k}`)
@@ -303,7 +307,7 @@ export function htmlElementToString(el: HTMLElement, o: RenderOptions): string {
       })
     }
     walk(el, 1)
-    return `<svg xmlns="${SVGNS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="Inter, system-ui, sans-serif">` +
+    return `<svg xmlns="${SVGNS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="${esc(getChartText().family || 'Inter, system-ui, sans-serif')}">` +
       (o.background ? `<rect width="${w}" height="${h}" fill="${esc(o.background)}"/>` : '') + out.join('') + '</svg>'
   })
 }
@@ -396,7 +400,7 @@ export function backgroundColor(mode: Background, format: ImageFormat): { backgr
 /** Render the figure and return the file (also used by tests through the dialog). `onNote` hears what the user should know about the file. */
 export async function renderImage(src: ImageSource, req: ExportRequest, onNote?: (note: string) => void): Promise<Blob> {
   const { background, light } = backgroundColor(req.backgroundMode, req.format)
-  const o: RenderOptions = { scale: req.scale, background, light, legend: req.legend, area: req.area, plain: req.plain }
+  const o: RenderOptions = { scale: req.scale, background, light, legend: req.legend, area: req.area, plain: req.plain, ...(src.features.resize ? { width: req.width, height: req.height } : {}) }
   const store = useImageExport.getState()
   if (req.plain && src.features.selection) {
     store.setPlain(true)
@@ -415,7 +419,7 @@ export async function renderImage(src: ImageSource, req: ExportRequest, onNote?:
       }
     }
     // The size of what is drawn: without the legend when it is left out, so the canvas and PDF page are not stretched.
-    const { w, h } = src.size(req.area, req.legend)
+    const own = src.size(req.area, req.legend), w = o.width ?? own.w, h = o.height ?? own.h
     let canvas: HTMLCanvasElement
     if (src.raster) canvas = await src.raster(o)
     else canvas = await rasterise(await src.svg(o), w, h, o.scale, background)

@@ -3,6 +3,8 @@ import { useMemo, useRef, useState } from 'react'
 import { BrushModes, pointInPolygon, useBrush, type BrushMode, type Pt } from '../lib/brush'
 import { saveBlob } from '../api/client'
 import { ExportImageButton } from './ExportImage'
+import { ChartTextButton } from './ChartTextControls'
+import { useChartText, type TextStyle } from '../lib/chartText'
 import { htmlElementToString, htmlFigureSize, svgElementToString, svgFigureSize, usePlainSelection, type ImageSource, type LegendItem } from '../lib/imageExport'
 import { saveXlsx } from '../lib/xlsx'
 
@@ -13,6 +15,10 @@ const toSvgPoint = (svg: SVGSVGElement | null, x: number, y: number): Pt => {
   const p = new DOMPoint(x, y).matrixTransform(m.inverse())
   return [p.x, p.y]
 }
+
+/** SVG text attributes for a part of the chart text; `size` is the figure's own size (Auto). */
+const textAttrs = (s: TextStyle, family: string, size: number, weight = 400) => ({ fontSize: s.size || size, fontWeight: s.bold ? 700 : weight,
+  fill: s.color || 'currentColor', ...(s.italic ? { fontStyle: 'italic' } : {}), ...(family ? { style: { fontFamily: family } } : {}) })
 
 /** Export source for an inline SVG figure (optionally with a legend drawn underneath). */
 export function svgSource(svg: SVGSVGElement | null, name: string, opts: { selection?: boolean; legend?: LegendItem[] } = {}): ImageSource | null {
@@ -41,6 +47,7 @@ export function ChordDiagram({ names, matrix, colors, onSelect, selected, size =
   title?: string
 }) {
   const own = useRef<SVGSVGElement | null>(null)
+  const text = useChartText()
   const outer = size / 2 - 150
   const inner = outer - 14
   const chords = useMemo(() => d3chord().padAngle(0.03).sortSubgroups(descending)(matrix), [matrix])
@@ -49,7 +56,7 @@ export function ChordDiagram({ names, matrix, colors, onSelect, selected, size =
   const anySel = !!selected && selected.size > 0
   return (
     <div className="figure">
-    <div className="plot-tools"><ExportImageButton source={() => svgSource(own.current, exportName, { selection: !!onSelect })} /></div>
+    <div className="plot-tools"><ChartTextButton parts={['labels']} /><ExportImageButton source={() => svgSource(own.current, exportName, { selection: !!onSelect })} /></div>
     <svg ref={(el) => { own.current = el; if (svgRef) svgRef.current = el }} viewBox={`${-size / 2} ${-size / 2} ${size} ${size}`} width="100%" style={{ maxWidth: size }} role="img"
       aria-label={`Chord diagram of ${names.length} items; ribbons show ${unit}`}>
       {title && <text x={-size / 2 + 8} y={-size / 2 + 22} fontSize={16} fontWeight={700} fill="currentColor">{title}</text>}
@@ -75,7 +82,7 @@ export function ChordDiagram({ names, matrix, colors, onSelect, selected, size =
                 <title>{`${names[g.index]}: ${Math.round(g.value)} ${unit}, summed over its ribbons (an item shared with several others counts once per ribbon)`}</title>
               </path>
               <text transform={`rotate(${(angle * 180) / Math.PI - 90}) translate(${outer + 8},0)${flip ? ' rotate(180)' : ''}`}
-                textAnchor={flip ? 'end' : 'start'} dominantBaseline="middle" fontSize={11} fill="currentColor">{label}</text>
+                textAnchor={flip ? 'end' : 'start'} dominantBaseline="middle" {...textAttrs(text.labels, text.family, 11)}>{label}</text>
             </g>
           )
         })}
@@ -94,6 +101,7 @@ export function HivePlot({ axes, nodes, links, onSelect, selected, size = 640, s
   axes: { name: string; color: string }[]; nodes: HiveNode[]; links: { source: string; target: string }[]
   onSelect?: (ids: string[]) => void; selected?: Set<string>; size?: number; svgRef?: { current: SVGSVGElement | null }; exportName?: string
 }) {
+  const text = useChartText()
   const r0 = 40, r1 = size / 2 - 70
   const angleOf = (axis: string) => (2 * Math.PI * axes.findIndex((a) => a.name === axis)) / axes.length - Math.PI / 2
   const maxRank = useMemo(() => {
@@ -123,6 +131,7 @@ export function HivePlot({ axes, nodes, links, onSelect, selected, size = 640, s
     <div className="circos">
     <div className="plot-tools">
       {onSelect && <BrushModes mode={mode} onChange={setMode} />}
+      <ChartTextButton parts={['labels']} />
       <ExportImageButton source={() => svgSource(inner.current, exportName, { selection: !!onSelect })} />
     </div>
     <svg ref={(el) => { inner.current = el; if (svgRef) svgRef.current = el }} viewBox={`${-size / 2} ${-size / 2} ${size} ${size}`} width="100%" style={{ maxWidth: size }} role="img"
@@ -132,7 +141,7 @@ export function HivePlot({ axes, nodes, links, onSelect, selected, size = 640, s
         return (
           <g key={a.name}>
             <line x1={Math.cos(ang) * r0} y1={Math.sin(ang) * r0} x2={Math.cos(ang) * r1} y2={Math.sin(ang) * r1} stroke={a.color} strokeWidth={3} strokeOpacity={0.6} />
-            <text x={Math.cos(ang) * (r1 + 24)} y={Math.sin(ang) * (r1 + 24)} textAnchor="middle" dominantBaseline="middle" fontSize={12} fontWeight={600} fill="currentColor">{a.name}</text>
+            <text x={Math.cos(ang) * (r1 + 24)} y={Math.sin(ang) * (r1 + 24)} textAnchor="middle" dominantBaseline="middle" {...textAttrs(text.labels, text.family, 12, 600)}>{a.name}</text>
           </g>
         )
       })}
@@ -210,6 +219,11 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
   const shownPicked = usePlainSelection(picked, NO_KEYS)   // none while an image is saved without highlighting
   const n = sets.length
   const MAX_BARS = 48
+  const [bars, setBars] = useState(MAX_BARS)
+  const text = useChartText()
+  const css = (s: TextStyle) => ({ ...(s.size ? { fontSize: s.size } : {}), ...(s.bold ? { fontWeight: 700 } : {}), ...(s.italic ? { fontStyle: 'italic' as const } : {}), ...(s.color ? { color: s.color } : {}), ...(text.family ? { fontFamily: text.family } : {}) })
+  // Larger names need higher rows: the dots under the bars follow, so each run stays level with its dots.
+  const rowH = Math.max(12, Math.round((text.yTick.size || 0) * 1.25))
   const comboName = (key: string, m: UpsetBarMode = mode) => {
     const names = sets.filter((_, i) => key[i] === '1').map((s) => s.label)
     return m === 'distinct' ? `Only ${names.join(' + ')}` : m === 'intersection' ? names.join(' ∩ ') : names.join(' ∪ ')
@@ -222,7 +236,7 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
     return m
   }, [keyed])
   // Only the drawn bars use `combos`. Selections and exports use `all`, so bars past the 48 largest are not lost.
-  const { all, combos, hidden } = useMemo(() => upsetCombos(mode, keyed, n, MAX_BARS), [mode, keyed, n])
+  const { all, combos, hidden } = useMemo(() => upsetCombos(mode, keyed, n, bars), [mode, keyed, n, bars])
   const sizes = sets.map((_, i) => keyed.filter((x) => x.key[i] === '1').length)
   const max = Math.max(1, ...combos.map((c) => c.items.length))
   const maxSize = Math.max(1, ...sizes)
@@ -260,15 +274,18 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
           {n > 2 && <button type="button" className="btn btn-secondary btn-sm" title={`The ${itemNoun} found by two or more sets`} onClick={() => quick((d) => d >= 2)}>In 2 or more</button>}
           {n > 2 && <button type="button" className="btn btn-secondary btn-sm" title={`The ${itemNoun} found by some sets but not by all`} onClick={() => quick((d) => d < n)}>Not in all</button>}
           {picked.length > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => apply([])}>Clear</button>}
+          <label className="small">Show <select className="input input-sm" aria-label="Number of combinations" value={bars} onChange={(e) => setBars(Number(e.target.value))}>
+            {[5, 8, 10, 12, 15, 20, 30, MAX_BARS].map((k) => <option key={k} value={k}>the {k} largest</option>)}</select></label>
+          <ChartTextButton parts={['yTick', 'labels']} />
         </span>
       </div>
-      <div className="upset-plot upset-pick" ref={ref}>
+      <div className="upset-plot upset-pick" ref={ref} style={{ '--upset-row': `${rowH}px` } as React.CSSProperties}>
         <div className="upset-sets">
           {sets.map((s, i) => (
             <div key={s.id} className="upset-set-row">
               <span className="upset-set-bar"><span style={{ width: `${(sizes[i] / maxSize) * 100}%`, background: colors[i % colors.length] }} /></span>
-              <span className="upset-set-label" title={s.label}>{s.label}</span>
-              <span className="upset-count">{sizes[i]}</span>
+              <span className="upset-set-label" style={css(text.yTick)} title={s.label}>{s.label}</span>
+              <span className="upset-count" style={css(text.yTick)}>{sizes[i]}</span>
             </div>
           ))}
         </div>
@@ -278,7 +295,7 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
             return (
               <button key={c.key} type="button" aria-pressed={on} className={`upset-col${on ? ' active' : ''}`} onClick={() => toggle(c.key)}
                 title={`${comboName(c.key)}: ${c.items.length} ${itemNoun} — click to ${on ? 'remove from' : 'add to'} the selection`}>
-                <span className="upset-col-count">{c.items.length}</span>
+                <span className="upset-col-count" style={css(text.labels)}>{c.items.length}</span>
                 <span className="upset-col-bar"><span style={{ height: `${(c.items.length / max) * 100}%` }} /></span>
                 <span className="upset-col-dots">{[...c.key].map((b, i) => <i key={i} className={b === '1' ? 'on' : ''} style={b === '1' ? { background: colors[i % colors.length] } : undefined} />)}</span>
               </button>
@@ -286,7 +303,7 @@ export function SetOverlapUpSet({ sets, membership, colors, onSelect, describe, 
           })}
         </div>
       </div>
-      {hidden > 0 && <p className="muted small">Showing the {MAX_BARS} largest of {MAX_BARS + hidden} combinations. Selections and exports include them all.</p>}
+      {hidden > 0 && <p className="muted small">Showing the {bars} largest of {bars + hidden} combinations. Selections and exports include them all.</p>}
       <div className="upset-copy stack-sm" data-no-export="">
         <div className="row wrap">
           <ExportImageButton source={() => htmlSource(ref.current, exportName)} />
@@ -351,6 +368,7 @@ export function CircosBundle({ sectors, items, links, onSelect, selected, size =
   const [tension, setTension] = useState(0.85)
   const [labels, setLabels] = useState(defaultLabels && items.length <= 160)
   const [hover, setHover] = useState<string | null>(null)
+  const text = useChartText()
   const [mode, setMode] = useState<BrushMode>('click')
   const inner = useRef<SVGSVGElement | null>(null)
   const margin = labels ? 190 : 64
@@ -406,6 +424,7 @@ export function CircosBundle({ sectors, items, links, onSelect, selected, size =
         <label title="0 = straight lines, 1 = tightly bundled">Bundling <input type="range" min={0} max={1} step={0.05} value={tension} onChange={(e) => setTension(Number(e.target.value))} /></label>
         <label className="check"><input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /> Labels</label>
         {onSelect && <BrushModes mode={mode} onChange={setMode} />}
+        <ChartTextButton parts={['labels', 'legend']} />
         <ExportImageButton source={() => svgSource(inner.current, exportName, {
           selection: !!onSelect,
           legend: layout.arcs.map(({ s }) => ({ label: `${s.label} (${items.filter((i) => i.sector === s.id).length})`, color: s.color })),
@@ -450,9 +469,8 @@ export function CircosBundle({ sectors, items, links, onSelect, selected, size =
               <circle cx={x} cy={y} r={on ? 4.5 : 3} fill={color} stroke={on ? 'currentColor' : 'none'} strokeWidth={1.5} />
               {labels && (
                 <text transform={`rotate(${deg(a) - 90}) translate(${trackIn + trackH + 6},0)${flip ? ' rotate(180)' : ''}`}
-                  textAnchor={flip ? 'end' : 'start'} dominantBaseline="middle" fontSize={Math.max(7, Math.min(11, ((layout.width.get(it.id) ?? 0.01) * (trackIn + trackH)) * 0.9))}
-                  fill="currentColor" fontWeight={on || hover === it.id ? 700 : 400}>
-                  {it.label.length > 26 ? `${it.label.slice(0, 25)}…` : it.label}
+                  textAnchor={flip ? 'end' : 'start'} dominantBaseline="middle" {...textAttrs({ ...text.labels, size: 0 }, text.family, Math.max(7, Math.min(text.labels.size || 11, ((layout.width.get(it.id) ?? 0.01) * (trackIn + trackH)) * 1.15)), on || hover === it.id ? 700 : 400)}>
+                  {it.label.length > 34 ? `${it.label.slice(0, 33)}…` : it.label}
                 </text>
               )}
             </g>

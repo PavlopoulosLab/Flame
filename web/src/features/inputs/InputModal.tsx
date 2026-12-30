@@ -638,6 +638,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
   const yTop = Math.max(maxY, -Math.log10(p)) * 1.06
   // Optional right-hand axis: the same scale labelled with the original p-values (off by default).
   const [pAxis, setPAxis] = useState(false)
+  const [countNotes, setCountNotes] = useState(false)   // numbers of up and down genes written on the volcano plot
   // Its ticks: decades (thinned on tall plots) plus the current cut-off.
   const pTicks = useMemo(() => {
     const step = Math.max(1, Math.ceil(yTop / 8))
@@ -780,6 +781,7 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
               <span className="muted small">p {signs.p} {fmtP(p)}, |log2FC| {signs.above} {lfc} · drag the red dotted lines to change the cut-offs</span>
               <button className="btn btn-ghost btn-sm" onClick={() => setSel(new Set())}>Clear</button>
               <label className="check small" title="A second y axis on the right, labelled with the p-values themselves"><input type="checkbox" checked={pAxis} onChange={(e) => setPAxis(e.target.checked)} /> p-value axis on the right</label>
+              <label className="check small" title="Write the numbers of up- and down-regulated genes on the plot"><input type="checkbox" checked={countNotes} onChange={(e) => setCountNotes(e.target.checked)} /> Counts on the plot</label>
             </div>
           )}
           {!isVolcano && <div className="row"><button className="btn btn-ghost btn-sm" onClick={() => setSel(new Set())}>Clear selection</button></div>}
@@ -805,7 +807,8 @@ function TableInput({ kind, example, lists, onClose, onCreated, title, initialTe
                 { type: 'line', yref: 'paper', y0: 0, y1: 1, x0: lfc, x1: lfc, line: { color: '#dc2626', dash: 'dot', width: 1 } },
                 { type: 'line', yref: 'paper', y0: 0, y1: 1, x0: -lfc, x1: -lfc, line: { color: '#dc2626', dash: 'dot', width: 1 } },
               ] : [],
-              ...(isVolcano && hlLabels.annotations.length ? { annotations: hlLabels.annotations } : {}) }}
+              ...(isVolcano && (hlLabels.annotations.length || (countNotes && liveCounts)) ? { annotations: [...hlLabels.annotations, ...(countNotes && liveCounts ? ([['Down', liveCounts.down, 0.01, 'left'], ['Up', liveCounts.up, 0.99, 'right']] as const).map(([n, k, x, a]) => (
+                { name: `count-${n}`, xref: 'paper' as const, yref: 'paper' as const, x, y: 0.01, xanchor: a, yanchor: 'bottom' as const, showarrow: false, text: `${n}: ${k.toLocaleString('en-US')}`, font: { size: 13, color: n === 'Up' ? roleColors(pm).up : roleColors(pm).down } })) : [])] } : {}) }}
             onSelect={(ids, add) => setSel((s) => new Set(add ? [...s, ...ids] : ids))} />
           <p className="muted small">Plotted {points.plotted.toLocaleString()} of {points.total.toLocaleString()} rows · {plural(selectedIds.length, 'gene')} selected{selectedIds.length > maxIds ? ` (a list holds at most ${maxIds.toLocaleString()} IDs)` : ''}</p>
           {isVolcano && <VolcanoHighlights value={hl} onChange={setHl} geneIds={tableGeneIds} selectedGenes={selectedIds} labelsDropped={hlLabels.dropped} />}
@@ -1502,6 +1505,7 @@ function PairPlot({ text, fileName, log, geneA, geneB, methods, groups, fdr }: {
   const [res, setRes] = useState<PairResult | null>(null)
   const [err, setErr] = useState<unknown>(null)
   const [labels, setLabels] = useState(true)
+  const [statNote, setStatNote] = useState(false)   // coefficient, p-value and number of samples written on the plot
   const pm = usePaletteMode()
   const rc = roleColors(pm)
   useEffect(() => {
@@ -1545,6 +1549,7 @@ function PairPlot({ text, fileName, log, geneA, geneB, methods, groups, fdr }: {
             <span className="toolbar-spacer" />
             <PaletteSelect />
             <label className="row"><input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /> Sample labels</label>
+            <label className="row" title="Write the correlation, its p-value and the number of samples on the plot"><input type="checkbox" checked={statNote} onChange={(e) => setStatNote(e.target.checked)} /> Statistics on the plot</label>
           </div>
           <table className="table compact">
             <thead><tr><th>Method</th><th className="num">Coefficient</th><th className="num">95% CI</th><th className="num">p-value</th>{fdr && <th className="num">FDR (vs all genes)</th>}</tr></thead>
@@ -1555,7 +1560,9 @@ function PairPlot({ text, fileName, log, geneA, geneB, methods, groups, fdr }: {
             ))}</tbody>
           </table>
           <Plot height={420} exportName={`flame_correlation_${res.geneA}_${res.geneB}`} colorKey="flame_correlation_pair" data={traces as never}
-            layout={{ xaxis: { title: { text: `${res.geneA} (${unit})` } }, yaxis: { title: { text: `${res.geneB} (${unit})` } }, legend: { orientation: 'h', y: -0.2 } }} />
+            layout={{ xaxis: { title: { text: `${res.geneA} (${unit})` } }, yaxis: { title: { text: `${res.geneB} (${unit})` } }, legend: { orientation: 'h', y: -0.2 },
+              ...(statNote ? { annotations: [{ xref: 'paper', yref: 'paper', x: 0.02, y: 0.98, xanchor: 'left', yanchor: 'top', align: 'left', showarrow: false, font: { size: 13 },
+                text: `${res.stats.map((s) => `${CORR_LABEL[s.method]} = ${s.r.toFixed(3)}, p = ${fmtP(s.p)}`).join('<br>')}<br>n = ${res.n} samples` }] } : {}) } as never} />
           <p className="muted small">Each point is a sample. p-values from <code>cor.test</code> for this pair (exact for Spearman and Kendall in small samples without ties); 95% CI for Pearson only.{fdr ? ' The FDR column comes from testing this gene against every gene.' : ''} {res.note}</p>
         </>
       )}

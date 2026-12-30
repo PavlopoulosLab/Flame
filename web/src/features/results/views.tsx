@@ -208,7 +208,7 @@ export function DotplotView({ data, settings, selected, onSelect, plotRef, expor
     layout={{
       margin: { l: 320, r: 20, t: 10, b: 50 },
       xaxis: ud ? ud.xaxis : { title: { text: xLabel } },
-      yaxis: { automargin: true, categoryorder: 'array', categoryarray: rows },
+      yaxis: { automargin: true, categoryorder: 'array', categoryarray: rows, ...(rows.length <= 60 ? { dtick: 1 } : {}) },
       // Size legend under the colour bar, drawn as pixel-sized circles (Plotly's legend caps marker sizes).
       showlegend: false,
       shapes: [...(ud ? ud.shapes : []), ...legendCounts.map((k, i) => {
@@ -264,7 +264,7 @@ export function BarchartView({ data, config, settings, selected, onSelect, plotR
   return <Plot title={title} exportName={exportName} colorKey="flame_results_barchart" data={plot as never} height={Math.max(360, 24 * rows.length + 80)} handleRef={plotRef} onSelect={onSelect}
     layout={{ barmode: 'relative', margin: { l: 320, r: 20, t: 10, b: 50 },
       xaxis: ud ? ud.xaxis : { title: { text: metricLabel } }, shapes: (ud?.shapes ?? []) as never,
-      yaxis: { automargin: true, categoryorder: 'array', categoryarray: rows }, legend: { orientation: 'h', y: -0.15 },
+      yaxis: { automargin: true, categoryorder: 'array', categoryarray: rows, ...(rows.length <= 60 ? { dtick: 1 } : {}) }, legend: { orientation: 'h', y: -0.15 },
       showlegend: (colors === 'direction' && upDown) || ((colors === 'source' || colors === 'direction') && new Set(terms.map((t) => t.source)).size > 1) }} />
 }
 
@@ -363,7 +363,7 @@ export function LollipopView({ data, config, settings, selected, onSelect, plotR
     layout={{
       barmode: 'overlay', margin: { l: 320, r: scaled ? 20 : bySize ? 90 : 20, t: 10, b: legendBelow ? 80 : 50 },
       xaxis: ud ? ud.xaxis : { title: { text: xLabel }, rangemode: 'tozero', zeroline: true },
-      yaxis: { automargin: true, categoryorder: 'array', categoryarray: rows },
+      yaxis: { automargin: true, categoryorder: 'array', categoryarray: rows, ...(rows.length <= 60 ? { dtick: 1 } : {}) },
       showlegend: legendBelow, legend: { orientation: 'h', y: -0.12, yanchor: 'top' },
       shapes: [...(ud ? ud.shapes : []), ...legendCounts.map((k, i) => {
         const d = sizeOf(k), y = legendY - (28 + i * (DOT_MAX + 8) + DOT_MAX / 2) / area
@@ -452,7 +452,7 @@ export function HeatmapView({ data, settings, onSelect, plotRef, exportName, tit
     onSelect([...out], additive)
   }
   return <Plot title={title} exportName={exportName} colorKey={`flame_results_${data.view}`} data={plot} height={Math.max(420, 18 * n + 160)} handleRef={plotRef} onSelect={resolve}
-    layout={{ margin: { l: 260, r: 20, t: 10, b: 160 }, xaxis: { tickangle: -45, automargin: true }, yaxis: { automargin: true } }} />
+    layout={{ margin: { l: 260, r: 20, t: 10, b: 160 }, xaxis: { tickangle: -45, automargin: true, ...(data.view === 'heatmap-tt' && n <= 40 ? { dtick: 1 } : {}) }, yaxis: { automargin: true, ...(data.view !== 'heatmap-gg' && n <= 40 ? { dtick: 1 } : {}) } }} />
 }
 
 const SHAPES: Record<string, string> = {

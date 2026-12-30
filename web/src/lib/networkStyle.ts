@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { getChartText } from './chartText'
 import type { Options } from 'vis-network/peer'
 
 /**
@@ -23,6 +24,9 @@ export interface NetworkStyle {
   labelPlace: 'below' | 'inside'
   labelSize: number
   labelOutline: boolean
+  labelBold: boolean
+  /** Move nodes so that no name covers another node or name. */
+  spread: boolean
   curve: EdgeCurve
   edgeWidth: 'auto' | 'weight' | 'fixed'
   edgeOpacity: number           // 0.1–1
@@ -59,7 +63,7 @@ export const CURVES: { value: EdgeCurve; label: string }[] = [
 
 export const DEFAULT_STYLE: NetworkStyle = {
   engine: 'precomputed', spacing: 1, freeze: true, direction: 'UD', sortMethod: 'hubsize',
-  shape: 'auto', nodeSize: 14, sizeBy: 'fixed', labels: true, labelPlace: 'below', labelSize: 14, labelOutline: true,
+  shape: 'auto', nodeSize: 14, sizeBy: 'fixed', labels: true, labelPlace: 'below', labelSize: 14, labelOutline: true, labelBold: false, spread: false,
   curve: 'straight', edgeWidth: 'auto', edgeOpacity: 0.8, dashes: false, bundling: 0, shadows: false,
   navigation: true, dragNodes: true, hideEdgesOnDrag: false,
 }
@@ -109,6 +113,8 @@ export function visOptions(s: NetworkStyle, fg: string, bg: string, bundled = fa
       ? { enabled: true, solver: s.engine, [s.engine]: solvers[s.engine as keyof typeof solvers], stabilization: { enabled: true, iterations: 300, fit: true } }
       : { enabled: false },
     layout: {
+      // The same start every time, so a network looks the same whenever it is opened.
+      randomSeed: 7,
       improvedLayout: physics,
       hierarchical: s.engine === 'hierarchical'
         ? { enabled: true, direction: s.direction, sortMethod: s.sortMethod, levelSeparation: 150 * k, nodeSpacing: 120 * k, treeSpacing: 200 * k, shakeTowards: 'roots' }
@@ -121,7 +127,7 @@ export function visOptions(s: NetworkStyle, fg: string, bg: string, bundled = fa
     nodes: {
       borderWidth: 1, size: s.nodeSize, shadow: s.shadows,
       scaling: { min: s.nodeSize * 0.6, max: s.nodeSize * 2.6, label: { enabled: false } },
-      font: { color: fg, size: s.labelSize, strokeWidth: s.labelOutline ? 3 : 0, strokeColor: bg },
+      font: { color: fg, size: s.labelSize, multi: s.labelBold ? 'html' : false, face: getChartText().family.replace(/"/g, '') || 'Inter, system-ui, sans-serif', strokeWidth: s.labelOutline ? 3 : 0, strokeColor: bg },
     },
     edges: {
       color: { color: '#9ca3af', highlight: '#f97316', hover: '#8b5cf6', opacity: bundled ? 0 : s.edgeOpacity },
@@ -130,4 +136,25 @@ export function visOptions(s: NetworkStyle, fg: string, bg: string, bundled = fa
       scaling: { min: 1, max: 8, label: { enabled: false } },
     },
   }
+}
+
+/**
+ * Shifts (dx, dy) that take overlapping boxes (centre x, y and size w, h) apart, each pair along the
+ * direction where it overlaps least. Boxes that overlap nothing stay where they are.
+ */
+export function separateBoxes(boxes: { x: number; y: number; w: number; h: number }[], rounds = 400): [number, number][] {
+  const p = boxes.map((b) => ({ ...b }))
+  for (let r = 0; r < rounds; r++) {
+    let moved = false
+    for (let i = 0; i < p.length; i++) for (let j = i + 1; j < p.length; j++) {
+      const a = p[i], b = p[j]
+      const ox = (a.w + b.w) / 2 - Math.abs(a.x - b.x), oy = (a.h + b.h) / 2 - Math.abs(a.y - b.y)
+      if (ox <= 0.5 || oy <= 0.5) continue
+      moved = true
+      if (ox < oy) { const d = (a.x <= b.x ? 1 : -1) * ox * 0.5; a.x -= d; b.x += d }
+      else { const d = (a.y < b.y || (a.y === b.y && i < j) ? 1 : -1) * oy * 0.5; a.y -= d; b.y += d }
+    }
+    if (!moved) break
+  }
+  return p.map((q, i) => [q.x - boxes[i].x, q.y - boxes[i].y])
 }

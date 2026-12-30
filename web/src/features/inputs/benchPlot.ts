@@ -39,6 +39,8 @@ export interface PlotOpts {
   figW: number
   /** Title above the figure, written by the user ('' = none). */
   title: string
+  /** Write the test on the figure (top right). */
+  testNote: boolean
   figH: number
   /** Font of all the text ('' = the app's font; Arial in black & white). */
   family: string
@@ -63,7 +65,7 @@ export const pairShown = (o: Pick<PlotOpts, 'hideNs' | 'hiddenPairs'>, c: { a: s
 export const DEFAULT_PLOT: PlotOpts = {
   kind: 'bar', errBar: 'sd', cap: 6, width: 0.8, points: true, shape: 'circle', shapePerGroup: false, hollow: false, pointSize: 8, jitter: 0.5,
   pvals: 'stars', hideNs: false, hiddenPairs: [], style: 'color', yTitle: '', xTitle: '', yMin: '', yMax: '', logY: false, font: 13,
-  brk: 'off', brkFrom: '', brkTo: '', figW: 0, figH: 420, title: '',
+  brk: 'off', brkFrom: '', brkTo: '', figW: 0, figH: 420, title: '', testNote: false,
   family: '', titleSize: 0, titleBold: true, titleItalic: false, yTitleSize: 0, yTitleBold: false, yTitleItalic: false, xTitleSize: 0, xTitleBold: false, xTitleItalic: false,
   legendPos: 'bottom', legendSize: 0, legendBold: false, legendItalic: false,
   tickSize: 0, tickBold: false, tickItalic: false, tickAngle: 0, yTickSize: 0, yTickBold: false, yTickItalic: false,
@@ -73,6 +75,13 @@ export const SHAPES: { value: Shape; label: string }[] = [
   { value: 'diamond', label: '◆ Diamond' }, { value: 'triangle-down', label: '▼ Triangle down' }, { value: 'cross', label: '✚ Cross' },
   { value: 'x', label: '✖ X' }, { value: 'star', label: '★ Star' },
 ]
+
+/** A sentence on lines of at most `n` characters, for a note on the figure. */
+export function wrapNote(s: string, n = 44): string {
+  const out: string[] = ['']
+  for (const w of s.split(/\s+/)) { const l = out[out.length - 1]; if (l && l.length + w.length + 1 > n) out.push(w); else out[out.length - 1] = l ? `${l} ${w}` : w }
+  return out.map((l) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join('<br>')
+}
 
 /** The figure options with the text style shared by all charts (font; title, axis, tick and legend text). */
 export function withChartText(o: PlotOpts, t: ChartText): PlotOpts {
