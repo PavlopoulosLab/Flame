@@ -36,6 +36,7 @@ Release used for the validation reported with the manuscript.
 - Themes of several runs have a colour scale (terms found by each run). The pairwise similarity heatmap lists the runs in the same order on both axes. UpSet plots show the full tool names. The bubble plot names its axis as Fisher's combined p-value, exploratory.
 - Themes of several runs use the full width, with every run named; labels of the map of runs are no longer cut off; random lists without significant terms are visible in the robustness chart.
 - GSEA plot: when the enrichment score is negative, the box with NES, adjusted P-value and leading edge sits inside the enrichment panel instead of over the row of gene positions.
+- Compounds: every bar is named. The chart used a fixed height per bar, so with larger text the names of every second compound were dropped.
 
 ## Wording
 - The robustness check speaks of subsamples, not bootstrap: genes are left out, not drawn again with replacement. The calculation is unchanged.

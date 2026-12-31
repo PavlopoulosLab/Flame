@@ -24,6 +24,7 @@ import {
 } from './tasks'
 import { genomeWarning } from '../background'
 import { usePlainSelection } from '../../lib/imageExport'
+import { useChartText } from '../../lib/chartText'
 import { RenameTitle } from '../../components/RenameTitle'
 const NO_IDS: string[] = []
 
@@ -622,6 +623,8 @@ export const inGroup = (agent: string, names: string) => names.split(/[,;\n]/).m
 
 function DrugsView({ r }: { r: DrugResult }) {
   const [dir, setDir] = useState<'reverse' | 'mimic'>(r.reverse.length ? 'reverse' : 'mimic')
+  // A bar needs at least the height of its own name, or the chart drops every second compound.
+  const rowH = Math.max(20, Math.round((useChartText().yTick.size || 12) * 1.8))
   const [sel, setSel] = useState<string | null>(null)
   const selV = usePlainSelection(sel, null) // none while an image is exported without highlighting
   const [limit, setLimit] = useState(30)
@@ -659,11 +662,11 @@ function DrugsView({ r }: { r: DrugResult }) {
         </div>
       ))}
       {rows.length === 0 ? <Note kind="info">No signature {dir === 'reverse' ? 'reverses' : 'mimics'} this response significantly.</Note> : (
-        <Plot colorKey="flame_analysis_rows" height={Math.max(300, rows.length * 20 + 80)} onSelect={(ids) => setSel(ids[0] ?? null)} data={(lit.length ? [...lit.map((g, k) => ({ k, name: g.label.trim() || `Group ${k + 1}`, color: g.color })), { k: -1, name: 'Other', color: '#B6BCC6' }] : [{ k: -1, name: '', color: dir === 'reverse' ? '#2563eb' : '#e11d48' }]).map((s) => {
+        <Plot colorKey="flame_analysis_rows" height={Math.max(300, rows.length * rowH + 80)} onSelect={(ids) => setSel(ids[0] ?? null)} data={(lit.length ? [...lit.map((g, k) => ({ k, name: g.label.trim() || `Group ${k + 1}`, color: g.color })), { k: -1, name: 'Other', color: '#B6BCC6' }] : [{ k: -1, name: '', color: dir === 'reverse' ? '#2563eb' : '#e11d48' }]).map((s) => {
           const own = rows.filter((x) => (lit.length ? groupOf(x.agent) : -1) === s.k)
           return { type: 'bar', orientation: 'h', name: s.name, showlegend: lit.length > 0, y: own.map((x) => x.agent), x: own.map((x) => x[dir]), customdata: own.map((x) => x.agent),
             marker: { color: own.map((x) => (x.agent === selV ? '#f97316' : s.color)) }, hovertemplate: '%{y}<br>score %{x}<extra></extra>' }
-        }) as never} layout={{ barmode: 'overlay', legend: { orientation: 'h', y: -0.15 }, yaxis: { autorange: 'reversed', automargin: true, categoryorder: 'array', categoryarray: rows.map((x) => x.agent) }, xaxis: { title: { text: `${dir} score (−log10 adj. p, up + down)` } }, margin: { l: 160, r: 20, t: 10, b: 50 } }} />
+        }) as never} layout={{ barmode: 'overlay', legend: { orientation: 'h', y: -0.15 }, yaxis: { autorange: 'reversed', automargin: true, tickmode: 'linear', dtick: 1, categoryorder: 'array', categoryarray: rows.map((x) => x.agent) }, xaxis: { title: { text: `${dir} score (−log10 adj. p, up + down)` } }, margin: { l: 160, r: 20, t: 10, b: 50 } }} />
       )}
       {picked && (
         <div className="chart-card stack-sm">
