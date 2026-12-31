@@ -83,7 +83,7 @@ function GseaPlot({ term, data, exportName }: { term: GseaPlotTerm; data: GseaPl
   if (data.zeroCross != null) shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: data.zeroCross, x1: data.zeroCross, y0: 0, y1: 0.27, line: { color: '#666', width: 1, dash: 'dot' } })
   const annotations: Partial<Plotly.Annotations>[] = [
     {
-      xref: 'paper', yref: 'paper', x: up ? 0.99 : 0.01, y: up ? 0.98 : 0.36, xanchor: up ? 'right' : 'left', yanchor: up ? 'top' : 'bottom', showarrow: false, align: up ? 'right' : 'left',
+      xref: 'paper', yref: 'paper', x: up ? 0.99 : 0.01, y: up ? 0.98 : 0.45, xanchor: up ? 'right' : 'left', yanchor: up ? 'top' : 'bottom', showarrow: false, align: up ? 'right' : 'left',
       text: `NES = ${term.nes.toFixed(2)}<br>adj. p = ${formatP(term.padj)}<br>Leading edge: ${term.leadingEdge.length} of ${term.setSize} genes`,
       font: { size: 12 }, bgcolor: 'rgba(255,255,255,0.75)',
     },

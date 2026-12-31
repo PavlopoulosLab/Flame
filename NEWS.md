@@ -35,11 +35,13 @@ Release used for the validation reported with the manuscript.
 - Comparison table: a short version without the columns per run. Ways to add a list: *Short cards*.
 - Themes of several runs have a colour scale (terms found by each run). The pairwise similarity heatmap lists the runs in the same order on both axes. UpSet plots show the full tool names. The bubble plot names its axis as Fisher's combined p-value, exploratory.
 - Themes of several runs use the full width, with every run named; labels of the map of runs are no longer cut off; random lists without significant terms are visible in the robustness chart.
+- GSEA plot: when the enrichment score is negative, the box with NES, adjusted P-value and leading edge sits inside the enrichment panel instead of over the row of gene positions.
 
 ## Wording
 - The robustness check speaks of subsamples, not bootstrap: genes are left out, not drawn again with replacement. The calculation is unchanged.
 - Agreement between tools is described as descriptive, not as confirmation.
 - Fisher's combined P-value is labelled exploratory: runs of the same list are not independent tests.
+- *Top terms*: the bar axis says *Runs reporting the term* and the colour key *Rank within run*. A comparison is over runs, which are several tools only in the common case; the runs can equally be one tool on several gene lists.
 
 ## Known limitations
 - Enrichr and Reactome cannot use a custom background.
