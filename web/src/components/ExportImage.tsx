@@ -34,13 +34,18 @@ function ExportImageDialog({ source, onClose }: { source: ImageSource; onClose: 
   // JPEG and PDF have no transparency: fall back to white.
   const background: Background = bgChoice === 'transparent' && !transparentOk ? 'white' : bgChoice
   // Same size as the saved file: without the legend when it is left out.
-  const { w, h } = source.size(area, legend)
+  const own = source.size(area, legend)
+  // A chart can be drawn at another size: text, lines and points keep theirs, only the plot area grows or shrinks.
+  const [widthText, setWidth] = useState(''), [heightText, setHeight] = useState('')
+  const px = (s: string) => { const n = Math.round(Number(s)); return s.trim() && n >= 100 && n <= 4000 ? n : undefined }
+  const width = source.features.resize ? px(widthText) : undefined, height = source.features.resize ? px(heightText) : undefined
+  const w = width ?? own.w, h = height ?? own.h
 
   const save = async () => {
     Object.assign(last, { format, scale, background, area, legend, plain })
     setBusy(true); setError(null); setNote(null)
     try {
-      const n = await exportImage(source, { format, scale, backgroundMode: background, area, legend, plain, filename })
+      const n = await exportImage(source, { format, scale, backgroundMode: background, area, legend, plain, filename, width, height })
       if (n) setNote(n); else onClose() // the file is saved either way
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -72,6 +77,16 @@ function ExportImageDialog({ source, onClose }: { source: ImageSource; onClose: 
               <option value="all">Whole network</option>
               <option value="view">Current view (as zoomed on screen)</option>
             </select>
+          </>}
+          {source.features.resize && <>
+            <span>Figure size</span>
+            <div>
+              <span className="row" style={{ gap: 6 }}>
+                <input className="input" type="number" min={100} max={4000} style={{ width: 90 }} aria-label="Figure width in pixels" placeholder={String(Math.round(own.w))} value={widthText} onChange={(e) => setWidth(e.target.value)} /> ×
+                <input className="input" type="number" min={100} max={4000} style={{ width: 90 }} aria-label="Figure height in pixels" placeholder={String(Math.round(own.h))} value={heightText} onChange={(e) => setHeight(e.target.value)} /> px
+              </span>
+              <p className="small muted">Empty = as on screen. The text keeps its size (set with “Aa Text”), so figures drawn at one scale have equal text.</p>
+            </div>
           </>}
           <label htmlFor="export-scale">Resolution</label>
           <div>

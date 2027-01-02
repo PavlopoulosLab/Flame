@@ -6,7 +6,7 @@ import { Plot } from '../../components/charts'
 import { BusyBar, CopyButton, ErrorNote, Field, FileDrop, Modal, Note, Segmented } from '../../components/ui'
 import { roleColors, usePaletteMode } from '../../lib/palette'
 import { PaletteSelect } from '../../components/PaletteSelect'
-import { benchFigure, DEFAULT_PLOT, figWidths, withChartText, type PlotOpts } from './benchPlot'
+import { benchFigure, DEFAULT_PLOT, figWidths, withChartText, type PlotOpts, wrapNote } from './benchPlot'
 import { useChartText } from '../../lib/chartText'
 import { PairPicker, PlotControls } from './BenchPlotControls'
 import { BenchTestControls } from './BenchTestControls'
@@ -440,7 +440,7 @@ export function BenchInput({ title, example, onClose, onCreated }: { title: stri
                 {/* A small window scrolls the figure sideways instead of squeezing the groups into each other (automatic width only). */}
                 <div className="bench-figure-scroll">
                   <div style={{ ...(w ? { width: w } : {}), maxWidth: '100%', minWidth: fw.minWidth }}>
-                    <Plot data={figure.data as never} layout={figure.layout as never} height={ap.figH} tools={false} textButton={false} exportName={`flame_bench_${ap.kind}`} />
+                    <Plot data={figure.data as never} layout={(ap.testNote ? { ...figure.layout, annotations: [...((figure.layout as { annotations?: unknown[] }).annotations ?? []), { xref: 'paper', yref: 'paper', x: 1, y: 1, xanchor: 'right', yanchor: 'top', align: 'right', showarrow: false, text: wrapNote(res.sentence) }] } : figure.layout) as never} height={ap.figH} tools={false} textButton={false} exportName={`flame_bench_${ap.kind}`} />
                   </div>
                 </div>
                 <p className="muted small">{ap.points && ap.kind !== 'stacked' ? 'Points = replicates. ' : ''}{tested.length > 0 && ap.pvals !== 'off'

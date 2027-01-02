@@ -133,6 +133,9 @@ body.modal-open { overflow: hidden; }
 .example-card.featured { border-color: var(--accent-color); background: var(--accent-color-light); }
 .example-card h3, .method-card h3 { font-size: 1rem; }
 .example-cta { margin-top: auto; color: var(--accent-color-hover); font-weight: 500; }
+.method-short { justify-content: flex-end; width: 100%; }
+.method-grid.short { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.method-grid.short .method-card { padding: 12px; }
 .method-card:disabled { opacity: 0.55; cursor: not-allowed; }
 .tool-card, .view-card { padding: var(--spacing-md); border: 1px solid var(--card-border); border-radius: var(--radius-lg); background: var(--card-bg); border-top: 3px solid var(--border-color-dark); display: flex; flex-direction: column; gap: 4px; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--spacing-xl); }
@@ -403,7 +406,7 @@ a:hover { color: var(--link-hover); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
 
 /* UpSet plot (comparison) */
-.upset-plot { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 12px; align-items: end; overflow-x: auto; }
+.upset-plot { display: grid; grid-template-columns: max-content 1fr; gap: 12px; align-items: end; overflow-x: auto; }
 .upset-sets { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
 .upset-set-row { display: grid; grid-template-columns: 70px 1fr 36px; gap: 6px; align-items: center; font-size: 0.8rem; }
 .upset-set-bar { height: 10px; display: flex; justify-content: flex-end; background: var(--border-color-light); border-radius: var(--radius-full); overflow: hidden; }

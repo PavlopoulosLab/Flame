@@ -165,7 +165,11 @@ export function ChartTextControls({ inputs = {}, parts = TEXT_PARTS.map((p) => p
  * "Aa Text" next to a chart's Image button: this chart's title and axis titles (written by the user; empty = the
  * chart's own, shown greyed), and the font, size, bold and italic of titles, tick labels and legends of all charts.
  */
-export function ChartTextButton({ labels, setLabels, own }: { labels: ChartLabels; setLabels: (l: ChartLabels) => void; own: ChartLabels }) {
+export function ChartTextButton({ labels = NO_LABELS, setLabels, own = NO_LABELS, parts }: {
+  labels?: ChartLabels; own?: ChartLabels
+  /** Without it the figure has no titles of its own to write (chord, circos, UpSet…). */ setLabels?: (l: ChartLabels) => void
+  /** The parts of the text this figure has. */ parts?: TextPart[]
+}) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const popRef = useRef<HTMLDivElement>(null)
@@ -179,16 +183,16 @@ export function ChartTextButton({ labels, setLabels, own }: { labels: ChartLabel
   }, [open])
   const box = (k: keyof ChartLabels, label: string, fallback: string, width: number) => (
     <input className="input input-sm" value={labels[k]} maxLength={160} aria-label={label} placeholder={own[k] || fallback} style={{ width }}
-      onChange={(e) => setLabels({ ...labels, [k]: e.target.value })} />
+      onChange={(e) => setLabels?.({ ...labels, [k]: e.target.value })} />
   )
   return (
     <div className="chart-text-button" ref={ref}>
       <button type="button" className="btn btn-ghost btn-sm" data-no-export="" aria-expanded={open} title="Title, axis titles and the font, size, bold and italic of the text" onClick={() => setOpen((v) => !v)}>Aa Text</button>
       {open && (
         <div ref={popRef} className="chart-text-pop card stack-sm" role="dialog" aria-label="Chart text">
-          <ChartTextControls inputs={{ title: box('title', 'Plot title', 'no title', 220), yTitle: box('yTitle', 'Y axis title', 'none', 170), xTitle: box('xTitle', 'X axis title', 'none', 170) }} />
+          <ChartTextControls parts={parts} inputs={!setLabels ? {} : { title: box('title', 'Plot title', 'no title', 220), yTitle: box('yTitle', 'Y axis title', 'none', 170), xTitle: box('xTitle', 'X axis title', 'none', 170) }} />
           <div className="row">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLabels(NO_LABELS)} disabled={!labels.title && !labels.xTitle && !labels.yTitle}>Clear titles</button>
+            {setLabels && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLabels(NO_LABELS)} disabled={!labels.title && !labels.xTitle && !labels.yTitle}>Clear titles</button>}
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setChartText(DEFAULT_CHART_TEXT)}>Reset style</button>
           </div>
         </div>

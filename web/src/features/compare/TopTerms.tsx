@@ -132,7 +132,7 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
       layout[`xaxis${bx}`] = {
         domain: [0.62, 0.98], anchor: yId, gridcolor: grid, zeroline: false, showticklabels: last,
         ...(barMode === 'tools'
-          ? { range: [0, M + 0.2], dtick: 1, title: last ? { text: 'Tools that reported the term' } : undefined }
+          ? { range: [0, M + 0.2], dtick: 1, title: last ? { text: 'Runs reporting the term' } : undefined }
           : { range: [0, maxScore * 1.05], title: last ? { text: 'Consensus: −log10 RRA score (dashed: 0.05)' } : undefined }),
         ...(i > 0 ? { matches: 'x2' } : {}),
       }
@@ -174,7 +174,7 @@ export function TopTerms({ data, labels, barMode, collapseCutoff, selected, onSe
     RANK_BINS.forEach((bin, bi) => {
       if (!binShown.has(bi)) return
       traces.push({ type: 'scatter', mode: 'markers', xaxis: 'x', yaxis: 'y', x: [null], y: [null], name: bin.label, legendgroup: 'rank', legendrank: bi,
-        legendgrouptitle: { text: 'Rank in that tool:' }, marker: { size: 11, color: ramp[bi], line: { width: 0.6, color: 'rgba(0,0,0,0.45)' } }, hoverinfo: 'skip' })
+        legendgrouptitle: { text: 'Rank within run:' }, marker: { size: 11, color: ramp[bi], line: { width: 0.6, color: 'rgba(0,0,0,0.45)' } }, hoverinfo: 'skip' })
     })
     // Size legend: reference dots without data.
     const refs = [...new Set([maxSize, maxSize / 2, maxSize / 8].map((v) => (useRatio ? Number(v.toPrecision(1)) : Math.max(1, Math.round(v)))))].filter((v) => v > 0)

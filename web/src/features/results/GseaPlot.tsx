@@ -83,7 +83,7 @@ function GseaPlot({ term, data, exportName }: { term: GseaPlotTerm; data: GseaPl
   if (data.zeroCross != null) shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: data.zeroCross, x1: data.zeroCross, y0: 0, y1: 0.27, line: { color: '#666', width: 1, dash: 'dot' } })
   const annotations: Partial<Plotly.Annotations>[] = [
     {
-      xref: 'paper', yref: 'paper', x: up ? 0.99 : 0.01, y: up ? 0.98 : 0.36, xanchor: up ? 'right' : 'left', yanchor: up ? 'top' : 'bottom', showarrow: false, align: up ? 'right' : 'left',
+      xref: 'paper', yref: 'paper', x: up ? 0.99 : 0.01, y: up ? 0.98 : 0.45, xanchor: up ? 'right' : 'left', yanchor: up ? 'top' : 'bottom', showarrow: false, align: up ? 'right' : 'left',
       text: `NES = ${term.nes.toFixed(2)}<br>adj. p = ${formatP(term.padj)}<br>Leading edge: ${term.leadingEdge.length} of ${term.setSize} genes`,
       font: { size: 12 }, bgcolor: 'rgba(255,255,255,0.75)',
     },
@@ -95,9 +95,9 @@ function GseaPlot({ term, data, exportName }: { term: GseaPlotTerm; data: GseaPl
   const layout: Partial<Plotly.Layout> = {
     showlegend: false, hovermode: 'closest', margin: { l: 70, r: 20, t: 20, b: 50 },
     xaxis: { anchor: 'y3', range: [0, data.n], title: { text: 'Rank in ordered gene list' }, zeroline: false, showgrid: false },
-    yaxis: { domain: [0.42, 1], title: { text: 'Running enrichment score' }, zeroline: false },
+    yaxis: { domain: [0.42, 1], title: { text: 'Enrichment score' }, zeroline: false },
     yaxis2: { domain: [0.3, 0.4], range: [-1.1, 1], showticklabels: false, ticks: '', showline: false, showgrid: false, zeroline: false, fixedrange: true },
-    yaxis3: { domain: [0, 0.27], title: { text: 'Ranked list metric' }, zeroline: false },
+    yaxis3: { domain: [0, 0.27], title: { text: 'Score' }, zeroline: false },
     shapes, annotations,
   }
   return (

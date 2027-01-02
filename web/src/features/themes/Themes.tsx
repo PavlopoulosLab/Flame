@@ -95,8 +95,8 @@ export function ThemesView({ path, body, terms, onSelect, colorOf, baseName }: {
               type: 'heatmap', x: runs.map((r) => r.label), y: themeRowLabels(d.themes.slice(0, 20)),
               z: d.themes.slice(0, 20).map((t) => runs.map((r) => t.runs?.[r.id]?.terms ?? 0)),
               customdata: d.themes.slice(0, 20).map((t) => runs.map(() => t.id)), colorscale: [[0, '#f5f3ff'], [1, '#6d28d9']],
-              hovertemplate: '%{y}<br>%{x}: %{z} terms<extra></extra>', showscale: false,
-            } as never]} layout={{ margin: { l: 265, r: 10, t: 10, b: 95 }, xaxis: { type: 'category', dtick: 1, tickangle: -45, automargin: true }, yaxis: { autorange: 'reversed', dtick: 1, automargin: true } }}
+              hovertemplate: '%{y}<br>%{x}: %{z} terms<extra></extra>', showscale: true, colorbar: { title: { text: 'Terms' }, tickformat: 'd', thickness: 14 },
+            } as never]} layout={{ margin: { l: 265, r: 70, t: 10, b: 95 }, xaxis: { type: 'category', dtick: 1, tickangle: -45, automargin: true }, yaxis: { autorange: 'reversed', dtick: 1, automargin: true } }}
               onSelect={(keys) => { const t = d.themes.find((x) => x.id === keys[0]); if (t) onSelect(t.terms, false) }} />
           )}
         </div>

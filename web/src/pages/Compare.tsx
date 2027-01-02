@@ -138,6 +138,23 @@ function ExportNetworkDialog({ target, onClose, runIds, filters, sortBy, sources
   )
 }
 
+/** Bubble plot: diameter (px) for the number of runs that found the term. */
+const bubbleSize = (runs: number) => 10 + 8 * runs
+/** Key of the bubble sizes right of the plot, drawn as shapes in pixels (Plotly's own legend caps marker sizes). */
+export function bubbleSizeKey(found: number[]) {
+  const all = [...new Set(found)].sort((a, b) => a - b), ns = all.length > 4 ? [all[0], all[Math.floor(all.length / 2)], all[all.length - 1]] : all
+  const max = bubbleSize(ns[ns.length - 1] ?? 1)
+  let y = -44
+  const at = ns.map((n) => { const d = bubbleSize(n); y -= d / 2; const c = y; y -= d / 2 + 6; return { n, d, c } })
+  return {
+    margin: { l: 60, r: Math.max(120, max + 50), t: 20, b: 50 },
+    shapes: at.map(({ n, d, c }) => ({ name: `legend-size-${n}`, type: 'circle', xref: 'paper', yref: 'paper', xsizemode: 'pixel', ysizemode: 'pixel', xanchor: 1, yanchor: 1,
+      x0: 12 + max / 2 - d / 2, x1: 12 + max / 2 + d / 2, y0: c - d / 2, y1: c + d / 2, fillcolor: 'rgba(128,128,128,0.3)', line: { color: 'rgba(128,128,128,0.9)', width: 1 } })),
+    annotations: [{ name: 'legend-title', xref: 'paper', yref: 'paper', x: 1, y: 1, xshift: 12, xanchor: 'left', yanchor: 'top', align: 'left', text: 'Runs that<br>found it', showarrow: false },
+      ...at.map(({ n, c }) => ({ name: `legend-label-${n}`, xref: 'paper', yref: 'paper', x: 1, y: 1, xshift: 12 + max + 8, yshift: c, xanchor: 'left', yanchor: 'middle', text: String(n), showarrow: false }))],
+  }
+}
+
 function ComparePageBody() {
   const ws = getWorkspaceId()!
   const [params] = useSearchParams()
@@ -434,10 +451,10 @@ function ComparePageBody() {
                 type: 'scatter' as const, mode: (showLabels ? 'text+markers' : 'markers') as 'markers', name: src, x: ts.map((t) => t.foldEnrichment ?? 0), y: ts.map((t) => t.negLog10p ?? 0),
                 customdata: ts.map((t) => t.id), text: ts.map(label), textposition: 'top center' as const, textfont: { size: 10 },
                 hovertext: ts.map((t) => `${t.name}<br>${t.id}<br>found by ${t.agreement} run(s)<br>combined p = ${formatP(t.activeCombPvalue)}`), hoverinfo: 'text' as const,
-                marker: { size: ts.map((t) => 10 + 8 * (t.agreement ?? 1)), color: categoricalColor(pm, src, q.data!.availableSources, config.datasourceColors[src]), opacity: 0.8,
+                marker: { size: ts.map((t) => bubbleSize(t.agreement ?? 1)), color: categoricalColor(pm, src, q.data!.availableSources, config.datasourceColors[src]), opacity: 0.8,
                   line: { width: ts.map((t) => (shownSel.has(t.id) ? 3 : 0)), color: '#f97316' } },
               }
-            })} layout={{ xaxis: { title: { text: 'Mean fold enrichment (active runs)' } }, yaxis: { title: { text: '−log10 combined p-value' } }, legend: { orientation: 'h', y: -0.2 } }} />
+            })} layout={{ xaxis: { title: { text: 'Mean fold enrichment (active runs)' } }, yaxis: { title: { text: '−log10 combined p-value (Fisher, exploratory)' } }, legend: { orientation: 'h', y: -0.2 }, ...bubbleSizeKey(q.data.terms.map((t) => t.agreement ?? 1)) } as never} />
           )}
           {q.data && q.data.terms.length > 0 && view === 'network' && (() => {
             // Runs (tools) as boxes, the shown terms as dots; a link means "this run found this term".

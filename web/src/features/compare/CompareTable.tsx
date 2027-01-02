@@ -33,7 +33,7 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
   linksFrom?: PathwayLinksSource
 }) {
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: 'rank', dir: 1 })
-  const [cells, setCells] = useState<'p' | 'rank'>('p')
+  const [cells, setCells] = useState<'p' | 'rank' | 'none'>('p')
   const [only, setOnly] = useState<'all' | 'consensus' | 'unique'>('all')
   const [limit, setLimit] = useState(300)
   const ids = runs.map((r) => r.id)
@@ -73,6 +73,7 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
       {label}{sort.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}
     </th>
   )
+  const wide = cells !== 'none'   // the short table leaves out the columns per run and the genes
   const exportRows = rows.map((t) => {
     const r: Record<string, unknown> = { term_id: t.id, term: t.name, source: t.source, found_by: found(t).map((x) => runs.find((y) => y.id === x)?.label).join('; '),
       agreement: `${found(t).length}/${eligible(t)}`, runs_that_searched_the_source: eligible(t), consensus_rank: agg.get(t.id)?.consensus, rra_score: agg.get(t.id)?.rra, mean_rank: agg.get(t.id)?.meanRank, combined_p: t.combPvalue,
@@ -87,8 +88,8 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
         <label>Show <select className="input input-sm" value={only} onChange={(e) => setOnly(e.target.value as typeof only)}>
           <option value="all">all terms</option><option value="consensus">found by every run that searched them</option><option value="unique">found by one run only</option>
         </select></label>
-        <label>Run columns show <select className="input input-sm" value={cells} onChange={(e) => setCells(e.target.value as 'p' | 'rank')}>
-          <option value="p">p-value · genes</option><option value="rank">rank in that run</option>
+        <label>Run columns show <select className="input input-sm" value={cells} onChange={(e) => setCells(e.target.value as 'p' | 'rank' | 'none')}>
+          <option value="p">p-value · genes</option><option value="rank">rank in that run</option><option value="none">nothing (short table)</option>
         </select></label>
         <span className="muted small">{rows.length.toLocaleString()} terms · click a header to sort, a row to select (Shift adds)</span>
         <span className="toolbar-spacer" />
@@ -107,15 +108,15 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
               {head('rank', <span title="Consensus rank across runs: Robust Rank Aggregation of each run's p-value ranks (Kolde et al. 2012)">Consensus rank</span>)}
               {head('agree', <span title="Runs that found the term, out of the runs that searched its annotation source">Agreement</span>, -1)}
               {head('comb', <span title="Fisher's method over the runs that found the term. Exploratory: runs of one list are not independent, so it is too small to be read as a p-value">Combined p</span>)}
-              {runs.map((r) => (
+              {wide && runs.map((r) => (
                 <th key={r.id} className="sortable run-col" onClick={() => setSort((s) => (s.key === r.id ? { key: r.id, dir: (s.dir * -1) as 1 | -1 } : { key: r.id, dir: 1 }))}
                   style={{ borderTop: `3px solid ${colors[r.id]}` }} title={`${r.label} on ${r.listName}: p-value and genes found`}>
                   <span className="run-col-head"><ToolLogo tool={r.tool} size={16} /> {r.label}{sort.key === r.id ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</span>
                   <span className="muted small">{r.listName}</span>
                 </th>
               ))}
-              {head('genes', 'Shared genes', -1)}
-              <th title="Genes found in the term by any run; genes found by every run that reported the term come first">Genes</th>
+              {wide && head('genes', 'Shared genes', -1)}
+              {wide && <th title="Genes found in the term by any run; genes found by every run that reported the term come first">Genes</th>}
             </tr>
           </thead>
           <tbody>
@@ -133,9 +134,9 @@ export function CompareTable({ terms, runs, colors, selected, onSelect, linksFro
                   <td title={`RRA score ${agg.get(t.id)?.rra.toExponential(2)} · mean rank ${agg.get(t.id)?.meanRank.toFixed(1)}`}><strong>#{agg.get(t.id)?.consensus}</strong></td>
                   <td><span className={`agree${everyRun(t) ? ' all' : f.length === 1 ? ' one' : ''}`}>{f.length}/{eligible(t)}</span></td>
                   <td>{f.length > 1 ? formatP(t.combPvalue) : <span className="muted">{formatP(t.combPvalue)}</span>}</td>
-                  {runs.map((r) => { const h = hit(t, r.id); return <td key={r.id} className="run-col">{h ? (cells === 'rank' ? <>#{agg.get(t.id)?.ranks[r.id]}<span className="muted small"> · {formatP(h.p)}</span></> : <>{formatP(h.p)}<span className="muted small"> · {h.genes}</span></>) : searchedBy(t, r.id) ? <span className="muted">—</span> : <span className="muted small" title={`${r.label} did not search ${t.source}`}>n/a</span>}</td> })}
-                  <td>{t.intersectionCount ?? 0}<span className="muted small"> / {t.unionCount ?? 0}</span></td>
-                  <td className="genes-cell"><GeneList genes={orderedGenes(t)} /></td>
+                  {wide && runs.map((r) => { const h = hit(t, r.id); return <td key={r.id} className="run-col">{h ? (cells === 'rank' ? <>#{agg.get(t.id)?.ranks[r.id]}<span className="muted small"> · {formatP(h.p)}</span></> : <>{formatP(h.p)}<span className="muted small"> · {h.genes}</span></>) : searchedBy(t, r.id) ? <span className="muted">—</span> : <span className="muted small" title={`${r.label} did not search ${t.source}`}>n/a</span>}</td> })}
+                  {wide && <td>{t.intersectionCount ?? 0}<span className="muted small"> / {t.unionCount ?? 0}</span></td>}
+                  {wide && <td className="genes-cell"><GeneList genes={orderedGenes(t)} /></td>}
                 </tr>
               )
             })}

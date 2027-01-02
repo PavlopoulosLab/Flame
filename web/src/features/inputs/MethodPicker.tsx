@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { AnalyteList } from '../../api/types'
 import { ConceptIcon } from '../../components/Icons'
 
@@ -26,18 +27,24 @@ export const METHODS: { kind: InputKind; title: string; text: string; needsLists
 
 /** The ways to add a list, as a grid of cards (shown on the workspace's Input tab). */
 export function MethodGrid({ lists, onPick, disabledAll = false }: { lists: AnalyteList[]; onPick: (k: InputKind) => void; disabledAll?: boolean }) {
+  // Short cards: only the icon and name of each way, so that all of them fit on one screen (kept in this browser).
+  const [short, setShortState] = useState(() => { try { return localStorage.getItem('flame-short-cards') === '1' } catch { return false } })
+  const setShort = (v: boolean) => { setShortState(v); try { localStorage.setItem('flame-short-cards', v ? '1' : '0') } catch { /* storage unavailable */ } }
   return (
-    <div className="method-grid">
+    <>
+    <label className="check small method-short"><input type="checkbox" checked={short} onChange={(e) => setShort(e.target.checked)} /> Short cards</label>
+    <div className={`method-grid${short ? ' short' : ''}`}>
       {METHODS.map((m) => {
         const needsMore = !!m.needsLists && lists.length < m.needsLists
         return (
-          <button key={m.kind} className="method-card" disabled={needsMore || disabledAll} onClick={() => onPick(m.kind)}>
+          <button key={m.kind} className="method-card" disabled={needsMore || disabledAll} onClick={() => onPick(m.kind)} title={short ? (needsMore ? 'Add at least two lists first.' : m.text) : undefined}>
             <ConceptIcon name={m.kind} size={34} />
             <h3>{m.title}</h3>
-            <p>{needsMore ? 'Add at least two lists first.' : m.text}</p>
+            {!short && <p>{needsMore ? 'Add at least two lists first.' : m.text}</p>}
           </button>
         )
       })}
     </div>
+    </>
   )
 }

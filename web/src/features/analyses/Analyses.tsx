@@ -24,6 +24,7 @@ import {
 } from './tasks'
 import { genomeWarning } from '../background'
 import { usePlainSelection } from '../../lib/imageExport'
+import { useChartText } from '../../lib/chartText'
 import { RenameTitle } from '../../components/RenameTitle'
 const NO_IDS: string[] = []
 
@@ -492,10 +493,21 @@ function RegulatorsView({ r, onDone, taskId }: { r: RegulatorResult; onDone: () 
 }
 
 /** X2K's first two steps: the transcription factors of the list and the network that links them to the kinases. */
+/** Kinases, factors and the `top` connecting proteins with the most links to them (0 = all; equal numbers of links by name). */
+export function topConnecting<N extends { id: string; type: string }>(nodes: N[], edges: { from: string; to: string }[], top: number): N[] {
+  if (!top) return nodes
+  const key = (n: N) => n.type === 'tf' || n.type === 'kinase', kind = new Map(nodes.map((n) => [n.id, key(n)])), links = new Map<string, number>()
+  for (const e of edges) for (const [a, b] of [[e.from, e.to], [e.to, e.from]]) if (kind.get(a) === false && kind.get(b)) links.set(a, (links.get(a) ?? 0) + 1)
+  const keep = new Set(nodes.filter((n) => !key(n)).sort((a, b) => (links.get(b.id) ?? 0) - (links.get(a.id) ?? 0) || a.id.localeCompare(b.id)).slice(0, top).map((n) => n.id))
+  return nodes.filter((n) => key(n) || keep.has(n.id))
+}
+
 function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
   const [picked, setPicked] = useState<string[]>([])
   // Off at first, as on the X2K page; ticked, the genes of the list the factors target are added under them.
   const [withGenes, setWithGenes] = useState(false)
+  // Large networks: only the connecting proteins with the most links to kinases and factors (0 = all).
+  const [topOther, setTopOther] = useState(0)
   const net = useRef<NetworkHandle | null>(null)
   // Opens in the X2K page's own layout (kinases above, factors below); every other layout stays in the list.
   const x2kStyle = useNetworkStyle('x2k-layout', { engine: 'precomputed', labelSize: 14 })
@@ -508,7 +520,9 @@ function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
     const net = r.network ?? { nodes: [], edges: [] }
     // One node per protein and one edge per pair, also for results saved before the server merged them.
     const seen = new Set<string>(), pairs = new Set<string>()
-    const nodes = net.nodes.filter((n) => !seen.has(n.id) && !!seen.add(n.id))
+    const all = net.nodes.filter((n) => !seen.has(n.id) && !!seen.add(n.id))
+    const nodes = topConnecting(all, net.edges, topOther)
+    seen.clear(); nodes.forEach((n) => seen.add(n.id))
     const edges = net.edges.filter((e) => { const k = [e.from, e.to].sort().join('\r'); return e.from !== e.to && seen.has(e.from) && seen.has(e.to) && !pairs.has(k) && !!pairs.add(k) })
     const kindOf = new Map(nodes.map((n) => [n.id, n.type]))
     const gNodes: (GraphNode & { level: number; kind: X2KKind })[] = nodes.map((n) => ({ id: n.id, label: n.label, color: TYPE_COLOR[n.type] ?? TYPE_COLOR.other, shape: 'dot', level: LEVEL[n.type] ?? 1,
@@ -546,7 +560,8 @@ function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
     for (const n of gNodes) { const p = pos[n.id]; if (p) { n.x = p.x; n.y = p.y; n.size = p.r } }
     return { nodes: gNodes.map(({ kind: _k, ...n }) => n), edges: gEdges }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [r, withGenes])
+  }, [r, withGenes, topOther])
+  const nOther = (r.network?.nodes ?? []).filter((n) => n.type !== 'tf' && n.type !== 'kinase').length
   const legend: NetworkLegendItem[] = [
     { kind: 'node', label: 'Transcription factor', color: TYPE_COLOR.tf }, { kind: 'node', label: 'Connecting protein', color: TYPE_COLOR.other },
     { kind: 'node', label: 'Kinase', color: TYPE_COLOR.kinase }, ...(withGenes ? [{ kind: 'node' as const, label: 'Your genes', color: TYPE_COLOR.gene }] : []),
@@ -570,6 +585,8 @@ function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
             <NetworkOptions style={x2kStyle.style} onChange={x2kStyle.setStyle} onReset={x2kStyle.reset} handle={net} />
             <label className="check small" title="Add the genes of your list that the transcription factors target (ChEA), here and in the exports">
               <input type="checkbox" checked={withGenes} onChange={(e) => setWithGenes(e.target.checked)} /> Your genes</label>
+            <label className="small" title="Draw every connecting protein, or only those with the most links to kinases and transcription factors">Connecting proteins <select className="input input-sm" aria-label="Connecting proteins" value={topOther} onChange={(e) => setTopOther(Number(e.target.value))}>
+              <option value={0}>all ({nOther})</option>{[10, 15, 20, 30, 50].filter((k) => k < nOther).map((k) => <option key={k} value={k}>top {k}</option>)}</select></label>
             <span className="toolbar-spacer" />
             {taskId && <>
               <OpenExternalButton path={`/analyses/${encodeURIComponent(taskId)}/norma`} label="NORMA" caption="groups in these colours" icon={<NormaIcon />}
@@ -600,11 +617,21 @@ function X2KDetails({ r, taskId }: { r: RegulatorResult; taskId?: string }) {
   )
 }
 
+interface HighlightGroup { label: string; names: string; color: string }
+/** Does a compound belong to a group? A typed name matches the whole name of the compound, in any case. */
+export const inGroup = (agent: string, names: string) => names.split(/[,;\n]/).map((s) => s.trim().toLowerCase()).filter(Boolean).includes(agent.trim().toLowerCase())
+
 function DrugsView({ r }: { r: DrugResult }) {
   const [dir, setDir] = useState<'reverse' | 'mimic'>(r.reverse.length ? 'reverse' : 'mimic')
+  // A bar needs at least the height of its own name, or the chart drops every second compound.
+  const rowH = Math.max(20, Math.round((useChartText().yTick.size || 12) * 1.8))
   const [sel, setSel] = useState<string | null>(null)
   const selV = usePlainSelection(sel, null) // none while an image is exported without highlighting
-  const rows = (dir === 'reverse' ? r.reverse : r.mimic).slice(0, 30)
+  const [limit, setLimit] = useState(30)
+  const [groups, setGroups] = useState<HighlightGroup[]>([])
+  const rows = (dir === 'reverse' ? r.reverse : r.mimic).slice(0, limit)
+  const lit = groups.filter((g) => g.names.trim())
+  const groupOf = (agent: string) => lit.findIndex((g) => inGroup(agent, g.names))
   const picked = rows.find((x) => x.agent === sel)
   // Results saved before the server fix can hold a single gene as a bare string: always work with an array.
   const genesIn = (x: DrugRow, d: 'mimic' | 'reverse') => { const g: unknown = d === 'reverse' ? x.genesReverse : x.genesMimic; return Array.isArray(g) ? (g as string[]) : g ? [String(g)] : [] }
@@ -614,6 +641,8 @@ function DrugsView({ r }: { r: DrugResult }) {
     <div className="stack">
       <div className="toolbar">
         <Segmented label="Direction" value={dir} onChange={(v) => { setDir(v); setSel(null) }} options={[{ value: 'reverse', label: `Reverse (${r.reverse.length})` }, { value: 'mimic', label: `Mimic (${r.mimic.length})` }]} />
+        <select className="input input-sm" aria-label="Number of bars" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[10, 15, 20, 30].map((k) => <option key={k} value={k}>top {k}</option>)}</select>
+        <button type="button" className="btn btn-ghost btn-sm" title="Give the bars of compounds you name their own colour" onClick={() => setGroups((g) => [...g, { label: '', names: '', color: ['#C2410C', '#0F766E', '#6D28D9', '#B45309'][g.length % 4] }])}>+ Highlight</button>
         <span className="muted small">{r.library} · {r.upCount} up / {r.downCount} down genes</span>
         <span className="toolbar-spacer" />
         <CopyButton label="Copy names" text={rows.map((x) => x.agent).join('\n')} />
@@ -624,12 +653,20 @@ function DrugsView({ r }: { r: DrugResult }) {
             Genes: genesIn(x, d === 'reverse' ? 'reverse' : 'mimic').join(', ') })) })), 'flame_lincs_signatures.xlsx')}>Excel</button>
         <button className="btn btn-ghost btn-sm" onClick={() => saveText(toCsv(exp, Object.keys(exp[0] ?? {}).map((k) => ({ key: k, label: k }))), `flame_lincs_${dir}.csv`, 'text/csv')}>CSV</button>
       </div>
+      {groups.map((g, i) => (
+        <div className="row wrap" key={i} role="group" aria-label={`Highlighted group ${i + 1}`}>
+          <input className="input input-sm" aria-label="Group name (legend)" placeholder="Group name" value={g.label} onChange={(e) => setGroups((x) => x.map((y, j) => (j === i ? { ...y, label: e.target.value } : y)))} />
+          <input className="input input-sm" style={{ minWidth: 320 }} aria-label="Names to highlight" placeholder="Names, separated by commas" value={g.names} onChange={(e) => setGroups((x) => x.map((y, j) => (j === i ? { ...y, names: e.target.value } : y)))} />
+          <input type="color" aria-label="Highlight colour" value={g.color} onChange={(e) => setGroups((x) => x.map((y, j) => (j === i ? { ...y, color: e.target.value } : y)))} />
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGroups((x) => x.filter((_, j) => j !== i))}>Remove</button>
+        </div>
+      ))}
       {rows.length === 0 ? <Note kind="info">No signature {dir === 'reverse' ? 'reverses' : 'mimics'} this response significantly.</Note> : (
-        <Plot colorKey="flame_analysis_rows" height={Math.max(300, rows.length * 20 + 80)} onSelect={(ids) => setSel(ids[0] ?? null)} data={[{
-          type: 'bar', orientation: 'h', y: rows.map((x) => x.agent), x: rows.map((x) => x[dir]), customdata: rows.map((x) => x.agent),
-          marker: { color: rows.map((x) => (x.agent === selV ? '#f97316' : dir === 'reverse' ? '#2563eb' : '#e11d48')) },
-          hovertemplate: '%{y}<br>score %{x}<extra></extra>',
-        } as never]} layout={{ yaxis: { autorange: 'reversed', automargin: true }, xaxis: { title: { text: `${dir} score (−log10 adj. p, up + down)` } }, margin: { l: 160, r: 20, t: 10, b: 50 } }} />
+        <Plot colorKey="flame_analysis_rows" height={Math.max(300, rows.length * rowH + 80)} onSelect={(ids) => setSel(ids[0] ?? null)} data={(lit.length ? [...lit.map((g, k) => ({ k, name: g.label.trim() || `Group ${k + 1}`, color: g.color })), { k: -1, name: 'Other', color: '#B6BCC6' }] : [{ k: -1, name: '', color: dir === 'reverse' ? '#2563eb' : '#e11d48' }]).map((s) => {
+          const own = rows.filter((x) => (lit.length ? groupOf(x.agent) : -1) === s.k)
+          return { type: 'bar', orientation: 'h', name: s.name, showlegend: lit.length > 0, y: own.map((x) => x.agent), x: own.map((x) => x[dir]), customdata: own.map((x) => x.agent),
+            marker: { color: own.map((x) => (x.agent === selV ? '#f97316' : s.color)) }, hovertemplate: '%{y}<br>score %{x}<extra></extra>' }
+        }) as never} layout={{ barmode: 'overlay', legend: { orientation: 'h', y: -0.15 }, yaxis: { autorange: 'reversed', automargin: true, tickmode: 'linear', dtick: 1, categoryorder: 'array', categoryarray: rows.map((x) => x.agent) }, xaxis: { title: { text: `${dir} score (−log10 adj. p, up + down)` } }, margin: { l: 160, r: 20, t: 10, b: 50 } }} />
       )}
       {picked && (
         <div className="chart-card stack-sm">
@@ -693,9 +730,15 @@ export function ModuleList({ r, colorOf, onPick, picked, taxid, onDone, details 
   )
 }
 
+/** Key of the module colours: the largest modules, named after their most significant term. */
+const moduleKey = (r: ModulesResult, colorOf: (k: number) => string): NetworkLegendItem[] => [
+  ...r.modules.slice(0, 8).map((m) => ({ kind: 'node' as const, color: colorOf(m.id), label: m.label.length > 44 ? `${m.label.slice(0, 43)}…` : m.label })),
+  ...(r.modules.length > 8 ? [{ kind: 'node' as const, color: 'transparent', label: `and ${r.modules.length - 8} more` }] : []), { kind: 'node', color: '#a1a1aa', label: 'No module' }]
+
 function ModulesView({ r, taxid, onDone }: { r: ModulesResult; taxid: number; onDone: () => void }) {
   const pm = usePaletteMode()
   const [picked, setPicked] = useState<number | null>(null)
+  const [names, setNames] = useState(true)
   const modStyle = useNetworkStyle('modules')   // same look as before by default; the panel adds layouts, bundling…
   const net = useRef<NetworkHandle | null>(null)
   const pal = categorical(pm)
@@ -720,10 +763,11 @@ function ModulesView({ r, taxid, onDone }: { r: ModulesResult; taxid: number; on
         <div className="toolbar">
           <label>Layout <LayoutSelect style={modStyle.style} onChange={modStyle.setStyle} /></label>
           <NetworkOptions style={modStyle.style} onChange={modStyle.setStyle} onReset={modStyle.reset} handle={net} />
+          <label className="check small" title="Name the modules above the network and in its image, after their most significant term"><input type="checkbox" checked={names} onChange={(e) => setNames(e.target.checked)} /> Module names</label>
         </div>
       )}
       {graph.nodes.length > 0 && <NetworkGraph nodes={graph.nodes} edges={graph.edges} height={440} selected={sel} handleRef={net} style={modStyle.style}
-        exportName="flame_string_modules"
+        exportName="flame_string_modules" legend={names ? moduleKey(r, colorOf) : undefined}
         onSelect={(ids) => { const k = r.membership[ids[0]]; setPicked(r.modules.some((m) => m.id === k) ? k : null) }} />}
       <ModuleList r={r} colorOf={colorOf} picked={picked} onPick={setPicked} taxid={taxid} onDone={onDone} />
     </div>
